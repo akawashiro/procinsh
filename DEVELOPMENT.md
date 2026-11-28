@@ -753,7 +753,7 @@ locked-memory limit.
 
 On live `/space`, choose **Record**, continue observing, then choose **Stop & Download** to download one UTF-8 `.json` file. Recording stays in memory; nothing is uploaded or saved on the server. The initial full snapshot includes maps retained from earlier deltas.
 
-Recordings can contain process arguments, usernames, paths, and IP addresses; review them before sharing. Bundled **Chromium** and **Firefox** demos show real browser activity in Ubuntu 26.04 VMs. Both open the same eight sites in [`scripts/browser_sites.txt`](scripts/browser_sites.txt) and reload every 10 seconds. **Linux kernel build** records 30 seconds of actual clang compilation in a dedicated Ubuntu 26.04 QEMU/KVM guest.
+Recordings can contain process arguments, usernames, paths, and IP addresses; review them before sharing. Each bundled demo covers 10 seconds. **Chromium** and **Firefox** show real browser activity in Ubuntu 26.04 VMs. Both open the same eight sites in [`scripts/browser_sites.txt`](scripts/browser_sites.txt). **Linux kernel build** shows actual clang compilation in a dedicated Ubuntu 26.04 QEMU/KVM guest.
 
 A stream gap, reconnection, hidden tab, or page departure ends recording. The UI shows the reason and does not resume recording across gaps. Retained recordings can be saved with **Download recording** after redisplaying the tab. Navigating away or reloading with an unsaved recording triggers a browser confirmation. Memory is not persistent storage; save before closing the tab. Recording stops at 128 MiB and retains the completed portion. Local replay uses the same size limit; live display continues independently.
 

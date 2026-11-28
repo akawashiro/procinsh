@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Check packaged assets, excluded tests, and builds without Node/npm."""
+"""Check packaged assets, upload size, excluded tests, and builds without Node/npm."""
 
 import os
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+
+CRATES_IO_UPLOAD_LIMIT = 10 * 1024 * 1024
 
 
 def main():
@@ -46,7 +48,19 @@ def main():
             ["cargo", "package", "--locked", "--allow-dirty"],
             cwd=root, env=env, check=True,
         )
-    print(f"Verified crate packaging and Node-free build ({len(artifacts)} frontend artifacts)")
+    archive = (
+        Path(metadata["target_directory"])
+        / "package"
+        / f"{package['name']}-{package['version']}.crate"
+    )
+    size = archive.stat().st_size
+    if size >= CRATES_IO_UPLOAD_LIMIT:
+        raise SystemExit(
+            f"{archive.name} is {size:,} bytes; "
+            f"the crates.io upload limit is {CRATES_IO_UPLOAD_LIMIT:,} bytes"
+        )
+    print(f"Verified crate packaging and Node-free build "
+          f"({len(artifacts)} frontend artifacts, {size:,} bytes)")
 
 
 if __name__ == "__main__":
