@@ -581,8 +581,8 @@ handshake, the HTTP process sets `no_new_privs` before starting its worker threa
 Embedded web assets, IPC data and in-memory analysis require no file reads.
 Logs continue through inherited stderr; inherited descriptors other than stdio
 are closed at startup.
-The helper reads `/etc/passwd` for account names and runs reverse DNS, including
-libc/NSS configuration reads. Neither operation runs in HTTP workers.
+The helper reads `/etc/passwd` for account names. The HTTP process uses
+background workers for reverse DNS, including libc/NSS configuration reads.
 
 #### Ownership inventory
 
@@ -591,7 +591,7 @@ libc/NSS configuration reads. Neither operation runs in HTTP workers.
 | `process/{validate_process_id,procfs,collect_process,auxv,env,threads,maps}` | Protected procfs, PID/start-time checks, summaries/environment |
 | `process/{fds,socket_metadata,socket_namespace,sockets}`, `netlink` | pidfds, pidfd_getfd duplicates, namespace handles, setns and complete diagnostic socket queries |
 | `process/snapshot/{ptrace,registers,capture}`, `process/memory` | Ptrace guards, process_vm_readv, bounded register/stack/code capture |
-| `process/snapshot/{perf,sample}`, `process/elf` | Perf FDs/mmaps, raw samples and identity-verified ELF byte acquisition |
+| `process/snapshot/{perf,sample}`, `process/mapped_file` | Perf FDs/mmaps, raw samples and identity-verified ELF byte acquisition |
 | `process/monitoring` | Per-viewer samplers, cancellation/cleanup |
 | `users` | Read UID-to-user-name mappings from `/etc/passwd` |
 | `system/{activity,ipc,sched,files,signals}` | BPF loading/attachment, links/maps and polling |
@@ -607,7 +607,7 @@ parses bounded ELF/DWARF sections without loading external DWO/DWP files,
 unwinds stacks, resolves symbols and decodes instructions. Main also derives
 rates and histories, constructs FD relationships, aggregates BPF observations
 and interprets helper-acquired hardware attributes. The helper acquires account
-names and reverse DNS results.
+names, and Main fills socket and RDMA destination names from its reverse DNS cache.
 
 #### On-demand observations, threads, and maps
 
