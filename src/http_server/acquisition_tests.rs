@@ -240,10 +240,25 @@ async fn live_samples_are_interpreted_by_main() {
             if interpreted && advanced {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            let (next, closed) = poll_observation_session(&session).await.unwrap();
-            assert!(!closed);
-            event = next;
+            if name == "blocked_stack" && advanced {
+                // The fixture alternates shallow/deep stacks every 100 ms, while
+                // the helper publishes once per second. Fresh bootstrap captures
+                // sample both phases without aliasing the publication cadence.
+                drop(session);
+                tokio::time::sleep(Duration::from_millis(137)).await;
+                session = observe_monitor_client(
+                    &client,
+                    MonitorRequest::ObserveProcess { id: target.id },
+                )
+                .await
+                .unwrap();
+                event = session.initial.take();
+            } else {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let (next, closed) = poll_observation_session(&session).await.unwrap();
+                assert!(!closed);
+                event = next;
+            }
         }
         assert!(
             interpreted && advanced,
