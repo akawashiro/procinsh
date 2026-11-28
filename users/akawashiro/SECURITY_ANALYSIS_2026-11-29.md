@@ -1,6 +1,6 @@
 # ProcInSh の観測処理・公開範囲・権限に関するセキュリティ分析
 
-分析日 2026-11-29（JST）。著者 OpenAI Codex。対象は調査開始時に GitHub の main と照合した [edbd61e9（v0.2.1）](https://github.com/akawashiro/procinsh/tree/edbd61e9081b222861076b3c7ea6ccda0b7f113c)。比較対象は [2026-10-24 の分析](SECURITY_ANALYSIS_2026-10-24.md)。
+分析日 2026-11-29（JST）。著者 OpenAI Codex。対象は [edbd61e9（v0.2.1）](https://github.com/akawashiro/procinsh/tree/edbd61e9081b222861076b3c7ea6ccda0b7f113c)。
 
 ## 結論と優先度
 
@@ -26,7 +26,7 @@ agent の非 loopback 待受には公開許可と共有トークンの両方が�
 
 ## 2. privacy モードと録画の持ち出し
 
-privacy を有効にすると、helper は環境変数とプロセスメモリの直接読み取りを拒み、ptrace でのスタック取得を省き、perf のユーザースタック採取量をゼロにする。HTTP 側では一部の識別子全体を仮名化し、その他の文字列には選択したレベルの検出規則を適用する。レジスタ取得と対象スレッドの停止自体は続く。数値フィールド、検出対象外の独自識別子、同一実行内での値の対応関係から、作業内容を推定できる余地がある。[環境変数](../../src/privileged_helper/process/env.rs)、[メモリ取得](../../src/privileged_helper/process/memory.rs)、[perf 設定](../../src/privileged_helper/process/snapshot/perf.rs)、[応答のマスク](../../src/http_server/privacy.rs)
+privacy を有効にすると、helper は環境変数とプロセスメモリの直接読み取りを拒み、ptrace でのスタック取得を省き、perf のユーザースタック採取量をゼロにする。HTTP 側では一部の識別子全体を仮名化し、その他の文字列には選択したレベルの検出規則を適用する。privacy モードでも、レジスタを取得する際に対象スレッドを一時停止する。数値フィールド、検出対象外の独自識別子、同一実行内での値の対応関係から、作業内容を推定できる余地がある。[環境変数](../../src/privileged_helper/process/env.rs)、[メモリ取得](../../src/privileged_helper/process/memory.rs)、[perf 設定](../../src/privileged_helper/process/snapshot/perf.rs)、[応答のマスク](../../src/http_server/privacy.rs)
 
 hub は agent の応答にもマスクを適用できるが、hub に届くまでのデータは agent 側の設定で決まる。各 agent でも privacy を有効にし、明示的なホスト名には共有できる値を使う。SPACE 録画には開始時のスナップショットと以後のイベントが保存される。再生時の入力・展開サイズ制限はブラウザの資源保護に役立つが、録画を受け取った人は保存済みの内容を閲覧できる。共有前に録画自体のプロセス名・引数・パスなどを確認する。[応答処理](../../src/http_server/client.rs)、[ホスト名の扱い](../../src/http_server/hosts/identity.rs)、[録画形式](../../web/src/space/recording.ts)、[再生入力](../../web/src/space/recording-input.ts)
 
@@ -46,13 +46,13 @@ hub の agent 待受にはハンドシェイク期限とフレーム長・展開
 
 ## 5. 特権の分離、ELF 解析、配備
 
-HTTP 本体は capability を消去し、helper の起動後に no_new_privs を設定する。helper は専用 socketpair の相手の PID・UID と実親 PID を確認し、利用可能な capability を SYS_PTRACE、BPF、PERFMON、DAC_READ_SEARCH、SYS_ADMIN の範囲に絞る。HTTP 側の欠陥から直接これらを行使する範囲は狭まるが、許可済みの観測操作は引き続き HTTP 側から要求できる。起動ユーザーの通常のファイルアクセス権も残る。[HTTP 起動](../../src/http_server/launch.rs)、[helper 起動](../../src/privileged_helper/launch.rs)、[helper の権限](../../src/privileged_helper/privileges.rs)
+HTTP 本体は capability を消去し、helper の起動後に no_new_privs を設定する。helper は専用 socketpair の相手の PID・UID と実親 PID を確認し、利用可能な capability を SYS_PTRACE、BPF、PERFMON、DAC_READ_SEARCH、SYS_ADMIN の範囲に絞る。HTTP 本体は専用 IPC を通じて helper に許可済みの観測操作を要求できる。また、起動ユーザーの通常のファイルアクセス権を持つ。[HTTP 起動](../../src/http_server/launch.rs)、[helper 起動](../../src/privileged_helper/launch.rs)、[helper の権限](../../src/privileged_helper/privileges.rs)
 
-ELF/DWARF 解析、unwind、逆アセンブルは HTTP 側で行う。helper は対象プロセスの実行可能マッピングを再取得し、通常ファイルの device・inode を照合して FD を固定する。単一ファイルは 128 MiB、1 要求は最大 60 範囲・合計 64 MiB で、読み取り後にも同一性を検査する。これにより、対象ファイルの複雑な構造を解析するコードが特権プロセスから外れている。[マッピング選択](../../src/privileged_helper/process.rs)、[範囲読み取り](../../src/privileged_helper/process/mapped_file.rs)、[上限定義](../../src/ipc/elf.rs)、[逆アセンブル](../../src/http_server/disasm.rs)
+ELF/DWARF 解析、unwind、逆アセンブルは HTTP 側で行う。helper は対象プロセスの実行可能マッピングを再取得し、通常ファイルの device・inode を照合して FD を固定する。単一ファイルは 128 MiB、1 要求は最大 60 範囲・合計 64 MiB で、読み取り後にも同一性を検査する。[マッピング選択](../../src/privileged_helper/process.rs)、[範囲読み取り](../../src/privileged_helper/process/mapped_file.rs)、[上限定義](../../src/ipc/elf.rs)、[逆アセンブル](../../src/http_server/disasm.rs)
 
 HTTP 側のシンボルキャッシュには 64 ファイルと入力ファイルサイズ合計 128 MiB の予算があり、セクション展開量・シンボル数にも検査がある。キャッシュ用の入力サイズと、展開後の構造体、解析中の一時領域、unwinder が保持するモジュールの実メモリ量は異なる。可用性の判断には実際のピーク RSS が必要である。[キャッシュ](../../src/http_server/analysis/snapshot/symbol/cache.rs)、[unwinder](../../src/http_server/analysis/snapshot/unwind.rs)
 
-配備手順では helper だけに file capability を付ける。固定パスへの setcap を許す場合、そのファイルを用意するビルドアカウントと入力が信頼境界に入る。稼働サービスの実行ユーザー、配備先の書込権限、旧版に残る capability、および用途に必要な権限集合を配備先ごとに確認する。[プレビュー配備手順](PREVIEW.md)、[起動スクリプト](../../scripts/dev_run.sh)
+配備手順では helper だけに file capability を付ける。固定パスへの setcap を許す場合、そのファイルを用意するビルドアカウントと入力が信頼境界に入る。配備先ごとに、サービスの実行ユーザー、バイナリを書き換えられるユーザー、各実行ファイルに付与した capability を確認する。[プレビュー配備手順](PREVIEW.md)、[起動スクリプト](../../scripts/dev_run.sh)
 
 ## 検証範囲
 
