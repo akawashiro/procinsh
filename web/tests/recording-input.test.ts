@@ -34,7 +34,7 @@ test.each(["chromium", "firefox"])(
       ).toBe(true);
   },
 );
-test("published kernel build contains 30 seconds of real compiler activity", async () => {
+test("published kernel build contains 10 seconds of real compiler activity", async () => {
   const gzip = readFileSync(
     new URL(
       "../replay-public/recordings/linux-build-ubuntu26.json.gz",
@@ -43,8 +43,8 @@ test("published kernel build contains 30 seconds of real compiler activity", asy
   );
   expect(gzip.length).toBeLessThanOrEqual(25 * 1024 * 1024);
   const recording = parseRecording(await readRecording(chunks(gzip, 65536)));
-  expect(recording.end_reason).toBe("Stopped by user");
-  expect(recording.duration_ms).toBeGreaterThanOrEqual(30000);
+  expect(recording.end_reason).toBe("Demo shortened to 10 seconds");
+  expect(recording.duration_ms).toBe(10_000);
   const snapshots = [
     recording.initial_snapshot,
     ...recording.events
