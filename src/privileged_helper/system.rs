@@ -29,7 +29,6 @@ use crate::http_server::analysis::hardware::acquisition;
 mod ipc;
 mod ipoib;
 mod rdma;
-mod resolver;
 mod sched;
 mod service;
 mod signals;

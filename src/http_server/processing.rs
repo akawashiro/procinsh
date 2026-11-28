@@ -9,7 +9,10 @@
 //! | [`process_observation_processor`] | `pub(super)` | `async fn process_observation_processor( state: &mut `[`ObservationProcessor`]`, client: &`[`MonitorClient`]`, session: `[`Option`]`<u64>, response: &mut `[`MonitorResponse`]`, ) -> `[`Result`]`<()>` |
 //!
 
-use super::client::MonitorClient;
+use super::{
+    client::MonitorClient,
+    resolver::{ReverseDnsResolver, create_reverse_dns_resolver, lookup_reverse_dns_resolver},
+};
 use crate::{
     http_server::{
         analysis::snapshot::{
@@ -20,14 +23,22 @@ use crate::{
         protocol::{MonitorEvent, MonitorResponse},
     },
     ipc::{
-        model::memory::{MappingSnapshot, MemoryMap},
+        model::{
+            memory::{MappingSnapshot, MemoryMap},
+            system::SystemSnapshot,
+        },
+        rdma::ip_rdma_address,
         registers::RegisterSet,
         schema::ProcessId,
     },
 };
 use anyhow::Result;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    sync::OnceLock,
+};
 
 struct ProcessHistory {
     sample: crate::ipc::model::process::ProcessSample,
@@ -45,6 +56,7 @@ pub(super) struct ObservationProcessor {
     symbols: ElfCache,
     loaded: HashSet<(ProcessId, u64, u64, u64)>,
     unwinders: HashMap<ProcessId, StackUnwinder>,
+    reverse_dns: OnceLock<ReverseDnsResolver>,
 }
 pub(super) fn close_observation_processor(state: &mut ObservationProcessor, session: u64) {
     let processes: Vec<_> = state
@@ -65,7 +77,7 @@ pub(super) fn close_observation_processor(state: &mut ObservationProcessor, sess
 
 fn snapshot_observation_processor(
     state: &mut ObservationProcessor,
-    mut snapshot: crate::ipc::model::system::SystemSnapshot,
+    mut snapshot: SystemSnapshot,
 ) -> Result<Value> {
     use crate::http_server::analysis::hardware::{
         finish_device_handle_collector,
@@ -97,19 +109,34 @@ fn snapshot_observation_processor(
     snapshot.device_handles = finish_device_handle_collector(handles, &live);
     snapshot.hardware_devices = hardware.devices;
     snapshot.hardware_paths = hardware.paths;
-    let hostnames: HashMap<_, _> = std::mem::take(&mut snapshot.raw_hostnames)
-        .into_iter()
-        .collect();
+    enrich_remote_hostnames(&mut snapshot, |ip| {
+        let resolver = state.reverse_dns.get_or_init(create_reverse_dns_resolver);
+        lookup_reverse_dns_resolver(resolver, ip)
+    });
+    Ok(serde_json::to_value(snapshot)?)
+}
+
+fn enrich_remote_hostnames(
+    snapshot: &mut SystemSnapshot,
+    mut lookup: impl FnMut(IpAddr) -> Option<String>,
+) {
     for relation in &mut snapshot.fd_relations {
         if let Some(socket) = &mut relation.socket
             && socket.network_peer
         {
-            socket.remote_hostname = socket
-                .remote
-                .and_then(|address| hostnames.get(&address.ip).cloned());
+            socket.remote_hostname = socket.remote.and_then(|address| lookup(address.ip));
         }
     }
-    Ok(serde_json::to_value(snapshot)?)
+    for relation in &mut snapshot.rdma_relations {
+        if relation.peer.is_none() {
+            relation.remote_hostname = relation
+                .cm
+                .as_ref()
+                .and_then(|cm| cm.destination.as_ref())
+                .and_then(ip_rdma_address)
+                .and_then(&mut lookup);
+        }
+    }
 }
 
 pub(super) async fn process_observation_processor(
@@ -464,6 +491,111 @@ pub(super) async fn process_observation_processor(
 #[cfg(test)]
 mod tests {
     use {super::*, serde_json::json};
+    #[test]
+    fn fills_snapshot_hostnames_from_destination_ips() {
+        use crate::ipc::{
+            model::{
+                resource::{DeviceId, IpcIdentity, IpcKind},
+                socket_types::{AddressFamily, FdAccess, FdKind, SocketProtocol},
+                system::{FdEndpoint, FdRelation, SocketEndpoint},
+            },
+            rdma::{
+                RdmaAddress, RdmaCmInfo, RdmaCmState, RdmaEndpoint, RdmaEndpointOwner,
+                RdmaPortSpace, RdmaQpState, RdmaQpType, RdmaRelation,
+            },
+        };
+
+        let known = "192.0.2.1".parse::<IpAddr>().unwrap();
+        let unknown = "2001:db8::1".parse::<IpAddr>().unwrap();
+        let socket = |network_peer| FdRelation {
+            id: "socket".into(),
+            endpoint: FdEndpoint {
+                process_id: ProcessId {
+                    pid: 42,
+                    start_time_ticks: 10,
+                },
+                fd: 3,
+                fd_count: 1,
+                resource: IpcIdentity {
+                    kind: IpcKind::Socket,
+                    device: DeviceId { major: 0, minor: 0 },
+                    inode: 1,
+                },
+                kind: FdKind::Socket,
+                access: FdAccess::ReadWrite,
+                connection_status: None,
+            },
+            peer: None,
+            label: "TCP".into(),
+            socket: Some(SocketEndpoint {
+                protocol: SocketProtocol::Tcp {
+                    family: AddressFamily::Ipv4,
+                },
+                state: None,
+                local: None,
+                remote: Some(std::net::SocketAddr::new(known, 443).into()),
+                path: None,
+                network_peer,
+                remote_hostname: None,
+                remote_gid: None,
+            }),
+            candidate: false,
+            shared: false,
+        };
+        let endpoint = RdmaEndpoint {
+            owner: RdmaEndpointOwner::Unknown { pid: None },
+            device: "ib0".into(),
+            port: Some(1),
+            qpn: 1,
+            qp_type: RdmaQpType::Rc,
+            state: RdmaQpState::Rts,
+        };
+        let rdma = |destination, peer| RdmaRelation {
+            id: "rdma".into(),
+            endpoint: endpoint.clone(),
+            peer,
+            remote_qpn: None,
+            cm: Some(RdmaCmInfo {
+                id: None,
+                owner: endpoint.owner.clone(),
+                state: RdmaCmState::Connect,
+                port_space: RdmaPortSpace::Tcp,
+                source: None,
+                destination: Some(destination),
+            }),
+            remote_gid: None,
+            remote_hostname: None,
+            label: "RDMA".into(),
+        };
+        let inet = |ip| RdmaAddress::Inet { ip, port: 443 };
+        let mut snapshot = SystemSnapshot {
+            fd_relations: vec![socket(true), socket(false)],
+            rdma_relations: vec![
+                rdma(inet(known), None),
+                rdma(inet(unknown), None),
+                rdma(inet(known), Some(endpoint.clone())),
+                rdma(RdmaAddress::Unknown { family: 0 }, None),
+            ],
+            ..Default::default()
+        };
+
+        let mut lookups = Vec::new();
+        enrich_remote_hostnames(&mut snapshot, |ip| {
+            lookups.push(ip);
+            (ip == known).then(|| "peer.example".to_owned())
+        });
+        assert_eq!(lookups, [known, known, unknown]);
+        let json = serde_json::to_value(snapshot).unwrap();
+        let sockets = json["fd_relations"].as_array().unwrap();
+        assert_eq!(sockets[0]["socket"]["remote_hostname"], "peer.example");
+        assert_eq!(sockets[1]["socket"]["remote_hostname"], Value::Null);
+        let rdma = json["rdma_relations"].as_array().unwrap();
+        assert_eq!(rdma[0]["remote_hostname"], "peer.example");
+        for relation in &rdma[1..] {
+            assert_eq!(relation["remote_hostname"], Value::Null);
+        }
+    }
+
     fn observation(ticks: u64, time: u64) -> Value {
         json!({"summary":{"identity":{"pid":42,"start_time_ticks":10}},"live_samples":[{"raw_registers":null,"stack_bytes":[],"map_epoch":null,"disassembly":null}],"process_sample":{
             "timestamp":time/1_000_000,"process_id":{"pid":42,"start_time_ticks":10},"rss_bytes":1024,"vms_bytes":2048,"minor_faults":0,"major_faults":0,"voluntary_context_switches":null,"nonvoluntary_context_switches":null,"io":null,"threads":[],"cpu":0,"nice":0,"priority":20,"ticks":ticks,"measured_at":time

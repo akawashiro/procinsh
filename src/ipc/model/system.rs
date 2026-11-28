@@ -111,7 +111,6 @@ pub(crate) struct SystemSnapshot {
     pub(crate) raw_device_handles: Vec<(ProcessId, u32, u64)>,
     pub(crate) raw_neighbors: Option<NeighborSnapshot>,
     pub(crate) raw_hardware: crate::ipc::hardware::HardwareFiles,
-    pub(crate) raw_hostnames: Vec<(std::net::IpAddr, String)>,
 }
 
 /// Neighbor observations scoped to the collector network namespace.
@@ -184,8 +183,7 @@ crate::ipc::codec::wire_struct!(SystemSnapshot {
     raw_connections,
     raw_device_handles,
     raw_neighbors,
-    raw_hardware,
-    raw_hostnames
+    raw_hardware
 });
 
 crate::ipc::codec::wire_struct!(NeighborSnapshot { entries, namespace });

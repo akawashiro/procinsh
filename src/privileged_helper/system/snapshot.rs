@@ -136,12 +136,10 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
     use crate::http_server::analysis::hardware::observe_device_handle_collector;
     use {
         crate::ipc::model::resource::device_id_from_stat,
-        crate::ipc::model::socket_types::fd_access_from_flags, crate::ipc::rdma::ip_rdma_address,
+        crate::ipc::model::socket_types::fd_access_from_flags,
         crate::privileged_helper::process::create_socket_metadata_reader,
         crate::privileged_helper::process::read_socket_metadata,
         crate::privileged_helper::process::socket_metadata_has_observation,
-        crate::privileged_helper::system::resolver::create_reverse_dns_resolver,
-        crate::privileged_helper::system::resolver::lookup_reverse_dns_resolver,
     };
 
     let mut result = SystemSnapshot {
@@ -417,19 +415,6 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
         }
     }
     result.raw_owners = owners.into_iter().collect();
-    let resolver = {
-        static RESOLVER: std::sync::OnceLock<super::resolver::ReverseDnsResolver> =
-            std::sync::OnceLock::new();
-        RESOLVER.get_or_init(create_reverse_dns_resolver)
-    };
-    let ips: HashSet<_> = infos
-        .values()
-        .filter_map(|socket| socket.remote.map(|address| address.ip()))
-        .collect();
-    result.raw_hostnames = ips
-        .into_iter()
-        .filter_map(|ip| lookup_reverse_dns_resolver(resolver, ip).map(|name| (ip, name)))
-        .collect();
     result.raw_sockets = infos.into_iter().collect();
     result.raw_namespaces = inode_ns.iter().map(|(inode, ns)| (*inode, *ns)).collect();
     result.raw_connections = metadata
@@ -453,15 +438,6 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
     );
     result.rdma_ports = observed.ports;
     result.rdma_relations = observed.relations;
-    for relation in &mut result.rdma_relations {
-        if relation.peer.is_none() {
-            relation.remote_hostname = relation
-                .cm
-                .as_ref()
-                .and_then(|cm| ip_rdma_address(&(cm.destination?)))
-                .and_then(|ip| lookup_reverse_dns_resolver(resolver, ip));
-        }
-    }
     result.warnings.extend(observed.warnings);
     #[cfg(test)]
     {

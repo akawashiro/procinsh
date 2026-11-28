@@ -157,8 +157,6 @@ struct SystemSnapshotJson {
     raw_neighbors: Option<NeighborSnapshot>,
     #[serde(skip)]
     raw_hardware: crate::ipc::hardware::HardwareFiles,
-    #[serde(skip)]
-    raw_hostnames: Vec<(std::net::IpAddr, String)>,
 }
 impl serde::Serialize for crate::ipc::model::system::SystemSnapshot {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

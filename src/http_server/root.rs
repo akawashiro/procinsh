@@ -21,6 +21,7 @@ mod model;
 mod privacy;
 mod privileges;
 mod processing;
+mod resolver;
 mod router;
 mod server;
 mod state;
