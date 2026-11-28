@@ -181,7 +181,7 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
     {
         for map in maps.iter().filter(|map| map.executable && map.inode != 0) {
             if lookup_elf_symbols(&state.symbols, map).is_none()
-                && let Some(file) = process::elf::read_mapped_elf_file(state.id, map)
+                && let Some(file) = process::mapped_file::read_mapped_elf_file(state.id, map)
             {
                 cache_elf_symbols_from_bytes(&mut state.symbols, map, file);
             }

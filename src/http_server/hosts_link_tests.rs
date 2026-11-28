@@ -96,7 +96,7 @@ fn scripted_helper(
                         ))),
                     })
                 }
-                MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::Elf(None)),
+                MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::MappedFile(None)),
                 MonitorRequest::Poll { .. } => Ok(MonitorResponse::Event {
                     event: None,
                     closed: false,

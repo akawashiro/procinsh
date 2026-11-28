@@ -35,7 +35,7 @@ async fn request_mapped_file_ranges(
     )
     .await?
     {
-        MonitorResponse::Elf(data) => Ok(data),
+        MonitorResponse::MappedFile(data) => Ok(data),
         _ => bail!("unexpected mapped file response"),
     }
 }

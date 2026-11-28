@@ -113,12 +113,12 @@ mod tests {
         },
     };
     #[test]
-    fn typed_elf_reply_transfers_large_files() {
+    fn mapped_file_reply_transfers_large_files() {
         // This raw file exercises an IPC frame larger than 32 MiB.
         let length = 33 * 1024 * 1024;
         let (mut sender, mut receiver) = UnixStream::pair().unwrap();
         let writer = std::thread::spawn(move || {
-            let reply: WireResponse = Ok(MonitorResponse::Elf(Some(MappedFileData {
+            let reply: WireResponse = Ok(MonitorResponse::MappedFile(Some(MappedFileData {
                 identity: (1, 2, length as u64, 3, 4),
                 chunks: vec![FileChunk {
                     offset: 0,
@@ -128,8 +128,8 @@ mod tests {
             send(&mut sender, &reply, MAX_RESPONSE).unwrap();
         });
         let reply: WireResponse = read(&mut receiver, MAX_RESPONSE).unwrap();
-        let MonitorResponse::Elf(Some(file)) = reply.unwrap() else {
-            panic!("expected typed ELF reply")
+        let MonitorResponse::MappedFile(Some(file)) = reply.unwrap() else {
+            panic!("expected mapped file reply")
         };
         assert_eq!(file.identity, (1, 2, length as u64, 3, 4));
         assert_eq!(file.chunks[0].bytes.len(), length);
