@@ -67,7 +67,7 @@ pub(super) fn convert_monitor_response(
             AcquiredData::Auxv(v) => serde_json::to_value(v)?,
             AcquiredData::Fds(v) => serde_json::to_value(v)?,
         }),
-        schema::MonitorResponse::Elf(_) => anyhow::bail!("unexpected mapped file reply"),
+        schema::MonitorResponse::MappedFile(_) => anyhow::bail!("unexpected mapped file reply"),
         schema::MonitorResponse::Started { session, initial } => MonitorResponse::Started {
             session,
             initial: convert_monitor_event(initial)?,

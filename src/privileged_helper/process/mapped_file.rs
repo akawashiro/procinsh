@@ -1,4 +1,4 @@
-//! Acquire ELF bytes from verified regular files without parsing ELF or DWARF.
+//! Verify the regular file backing a process memory mapping and read requested byte ranges.
 //!
 //! # Interface
 //!
@@ -78,10 +78,10 @@ pub(super) fn read_mapped_file_ranges(
 ) -> anyhow::Result<crate::ipc::schema::MonitorResponse> {
     use crate::ipc::schema::MonitorResponse;
     let Some((descriptor, before)) = matching_file(id, map) else {
-        return Ok(MonitorResponse::Elf(None));
+        return Ok(MonitorResponse::MappedFile(None));
     };
     if before.len() > MAX_FILE_SIZE {
-        return Ok(MonitorResponse::Elf(None));
+        return Ok(MonitorResponse::MappedFile(None));
     }
     let identity = file_identity(&before);
     anyhow::ensure!(ranges.len() <= MAX_RANGES, "too many mapped file ranges");
@@ -109,9 +109,9 @@ pub(super) fn read_mapped_file_ranges(
         });
     }
     if identity != file_identity(&descriptor.metadata()?) {
-        return Ok(MonitorResponse::Elf(None));
+        return Ok(MonitorResponse::MappedFile(None));
     }
-    Ok(MonitorResponse::Elf(Some(MappedFileData {
+    Ok(MonitorResponse::MappedFile(Some(MappedFileData {
         identity,
         chunks,
     })))
@@ -124,7 +124,7 @@ pub(super) fn read_mapped_elf_file(
 ) -> Option<crate::http_server::analysis::snapshot::symbol::ElfFile> {
     let length = matching_file(id, map)?.1.len();
     match read_mapped_file_ranges(id, map, &[FileRange { offset: 0, length }]).ok()? {
-        crate::ipc::schema::MonitorResponse::Elf(Some(file)) => {
+        crate::ipc::schema::MonitorResponse::MappedFile(Some(file)) => {
             Some(crate::http_server::analysis::snapshot::symbol::ElfFile {
                 identity: file.identity,
                 bytes: file.chunks.into_iter().next()?.bytes,
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn verifies_identity_pins_regular_files_and_bounds_reads() {
         let root =
-            std::env::temp_dir().join(format!("procinsh-elf-acquisition-{}", std::process::id()));
+            std::env::temp_dir().join(format!("procinsh-mapped-file-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("mapped");
         fs::write(&path, b"captured file").unwrap();
@@ -156,15 +156,17 @@ mod tests {
         let id = super::super::read_process_id(std::process::id() as i32).unwrap();
         let captured = read_mapped_elf_file(id, &map).unwrap();
         assert_eq!(captured.bytes, b"captured file");
-        let crate::ipc::schema::MonitorResponse::Elf(Some(partial)) = read_mapped_file_ranges(
-            id,
-            &map,
-            &[FileRange {
-                offset: 2,
-                length: 4,
-            }],
-        )
-        .unwrap() else {
+        let crate::ipc::schema::MonitorResponse::MappedFile(Some(partial)) =
+            read_mapped_file_ranges(
+                id,
+                &map,
+                &[FileRange {
+                    offset: 2,
+                    length: 4,
+                }],
+            )
+            .unwrap()
+        else {
             panic!()
         };
         assert_eq!(partial.chunks[0].bytes, b"ptur");
