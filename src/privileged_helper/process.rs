@@ -37,14 +37,14 @@
 //! | [`read_socket_metadata`] | `pub(in crate::privileged_helper)` | `fn read_socket_metadata( reader: &mut `[`SocketMetadataReader`](socket_metadata::SocketMetadataReader)`, fd: u32, device: u64, inode: u64, ) -> `[`Result`](anyhow::Result)`<`[`SocketMetadata`]`>` |
 //! | [`socket_metadata_has_observation`] | `pub(in crate::privileged_helper)` | `fn socket_metadata_has_observation( state: &`[`SocketMetadata`]`, ) -> bool` |
 //!
-//! Mapped ELF byte replies use [`MappedFileData`](crate::ipc::elf::MappedFileData).
+//! Mapped file byte replies use [`MappedFileData`](crate::ipc::elf::MappedFileData).
 
 pub(super) use monitoring::{ObservationSession, ProcessMonitor};
 mod auxv;
 mod collect_process;
-mod elf;
 mod env;
 mod fds;
+mod mapped_file;
 mod maps;
 mod memory;
 mod monitoring;
@@ -93,8 +93,8 @@ pub(super) fn acquire_process_elf_ranges(
         .iter()
         .find(|map| map.start == mapping_start && map.executable && map.inode != 0)
     {
-        Some(map) => elf::read_mapped_file_ranges(id, map, &ranges),
-        None => Ok(crate::ipc::schema::MonitorResponse::Elf(None)),
+        Some(map) => mapped_file::read_mapped_file_ranges(id, map, &ranges),
+        None => Ok(crate::ipc::schema::MonitorResponse::MappedFile(None)),
     };
     validate_process_id(id)?;
     result
