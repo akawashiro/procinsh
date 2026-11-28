@@ -108,6 +108,7 @@ async fn live_samples_are_interpreted_by_main() {
         "recursive_no_fp",
         "recursive_no_fp_nopie",
         "shared_no_fp",
+        "blocked_stack",
     ] {
         let target = create_target(name);
         let mut helper = start_helper_process();
@@ -131,6 +132,8 @@ async fn live_samples_are_interpreted_by_main() {
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut event = session.initial.take();
         let mut first_timestamp = None;
+        let mut complete_blocked_stack = false;
+        let mut bounded_blocked_stack = false;
         let mut interpreted = false;
         let mut advanced = false;
         let mut latest = serde_json::Value::Null;
@@ -189,6 +192,33 @@ async fn live_samples_are_interpreted_by_main() {
                                             })
                                         })
                                 })
+                        }
+                        "blocked_stack" => {
+                            let names = if cfg!(target_arch = "aarch64") {
+                                ["X19", "X20", "X21", "X22"]
+                            } else {
+                                ["R12", "R13", "R14", "R15"]
+                            };
+                            if frames.iter().any(|f| f["symbol"] == "blocked_leaf") {
+                                for (register_name, expected) in names.into_iter().zip([
+                                    0x12345678_u64,
+                                    0x23456789,
+                                    0x3456789a,
+                                    0x456789ab,
+                                ]) {
+                                    let register = registers
+                                        .iter()
+                                        .find(|r| r["name"] == register_name)
+                                        .unwrap();
+                                    assert_eq!(register["value"], format!("0x{expected:016x}"));
+                                }
+                                complete_blocked_stack |= main;
+                                bounded_blocked_stack |= sample["unwind_stop"]
+                                    .as_str()
+                                    .unwrap()
+                                    .contains("stack snapshot exhausted");
+                            }
+                            complete_blocked_stack && bounded_blocked_stack
                         }
                         "sleeping" => main,
                         _ => {

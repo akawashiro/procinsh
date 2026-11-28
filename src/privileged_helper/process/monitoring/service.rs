@@ -16,7 +16,7 @@
 //! | [`join_process_collectors`] | `pub(in crate::privileged_helper)` | `fn join_process_collectors(state: &`[`ProcessMonitor`]`) -> `[`Result`]`<()>` |
 
 // Session handles and lifecycle methods are re-exported by the process façade.
-use {super::sampling::capture_sample, crate::ipc::model::process::ProcessSample};
+use super::sampling::capture_sample;
 
 use crate::{
     ipc::{model::memory::MemoryMap, schema::ProcessId},
@@ -107,7 +107,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
     };
 
-    let (mut target, mut _previous_sample) = capture_target(id)?;
+    let mut target = capture_target(id)?;
     // Cache structural mappings for the sampler, updating them at each map refresh.
     let mut structural_maps: Vec<MemoryMap> =
         target.maps.iter().map(|m| m.mapping.clone()).collect();
@@ -224,7 +224,7 @@ pub(in crate::privileged_helper) fn join_process_collectors(state: &ProcessMonit
     Ok(())
 }
 
-fn capture_target(id: ProcessId) -> Result<(ProcessDetailSnapshot, ProcessSample)> {
+fn capture_target(id: ProcessId) -> Result<ProcessDetailSnapshot> {
     process::validate_process_id(id)?;
     let stat = procfs::read_process_stat(&format!("/proc/{}/stat", id.pid))?;
     let summary = process::collect_process_summary(&stat, &read_uid_to_username_map());
@@ -233,7 +233,7 @@ fn capture_target(id: ProcessId) -> Result<(ProcessDetailSnapshot, ProcessSample
 
     let mut target = ProcessDetailSnapshot {
         summary,
-        process_sample: sample.clone(),
+        process_sample: sample,
         exited: false,
         error: None,
         maps: Vec::new(),
@@ -246,7 +246,7 @@ fn capture_target(id: ProcessId) -> Result<(ProcessDetailSnapshot, ProcessSample
     };
     refresh_maps(&mut target);
     process::validate_process_id(id)?;
-    Ok((target, sample))
+    Ok(target)
 }
 
 fn refresh_maps(target: &mut ProcessDetailSnapshot) {

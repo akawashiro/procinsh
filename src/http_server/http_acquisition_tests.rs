@@ -201,6 +201,11 @@ async fn explicit_identity_is_required_without_selection() {
         }
     }
     stop_app_state(&state);
+    fixture
+        ._helper
+        .socket
+        .shutdown(std::net::Shutdown::Both)
+        .unwrap();
 }
 
 #[tokio::test]
@@ -275,6 +280,11 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
     assert_eq!(response.status(), 200);
     bodies.push(response.into_body());
     stop_app_state(&state);
+    fixture
+        ._helper
+        .socket
+        .shutdown(std::net::Shutdown::Both)
+        .unwrap();
     assert_eq!(
         app.clone()
             .oneshot(build_http_request(&uri))
@@ -528,6 +538,11 @@ async fn sse_connections_own_viewer_lifetimes() {
         .await
         .unwrap();
     stop_app_state(&state);
+    fixture
+        ._helper
+        .socket
+        .shutdown(std::net::Shutdown::Both)
+        .unwrap();
     assert_eq!(
         app.clone()
             .oneshot(request("/api/system/events"))
