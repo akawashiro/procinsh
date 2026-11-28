@@ -222,3 +222,79 @@ async fn gzip_negotiation_and_resources() {
         assert!(!response.headers().contains_key("content-encoding"));
     }
 }
+
+#[tokio::test]
+async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
+    use crate::{
+        http_server::{
+            client::create_monitor_client, hosts::create_host_registry, state::remote_app_state,
+        },
+        ipc::{model::system::SystemSnapshot, schema::*, transport},
+    };
+    use std::{os::unix::net::UnixStream, sync::Mutex};
+    let (application, mut peer) = UnixStream::pair().unwrap();
+    let closed = Arc::new(Mutex::new(Vec::new()));
+    let recorded = closed.clone();
+    let worker = std::thread::spawn(move || {
+        let snapshot = Arc::new(SystemSnapshot {
+            captured_at: 1,
+            ..Default::default()
+        });
+        let mut sent_gap = false;
+        while let Ok(request) = transport::read::<MonitorRequest>(&mut peer, MAX_REQUEST) {
+            let response: WireResponse = Ok(match request {
+                MonitorRequest::ObserveSystem => MonitorResponse::Started {
+                    session: 7,
+                    initial: MonitorEvent::AcquiredSnapshot(snapshot.clone()),
+                },
+                MonitorRequest::Poll { session: 7 } if !sent_gap => {
+                    sent_gap = true;
+                    MonitorResponse::Event {
+                        event: Some(MonitorEvent::AcquisitionGap {
+                            dropped: 3,
+                            snapshot: snapshot.clone(),
+                        }),
+                        closed: false,
+                    }
+                }
+                MonitorRequest::Poll { session: 7 } => MonitorResponse::Event {
+                    event: None,
+                    closed: true,
+                },
+                MonitorRequest::Close { session } => {
+                    recorded.lock().unwrap().push(session);
+                    MonitorResponse::Closed
+                }
+                _ => panic!("unexpected IPC request"),
+            });
+            if transport::send(&mut peer, &response, MAX_RESPONSE).is_err() {
+                break;
+            }
+        }
+    });
+    let client = create_monitor_client(application).unwrap();
+    let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
+    let app = router(
+        Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
+        "127.0.0.1:8080".parse().unwrap(),
+    );
+    let mut body = super::decode_sse_events(&app, "/api/system/events").await;
+    let (name, first) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "snapshot");
+    assert_eq!(first["kind"], "full");
+    let (name, gap) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "gap");
+    assert_eq!(gap["dropped_frames"], 3);
+    let (name, recovery) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "snapshot");
+    assert_eq!(recovery["kind"], "full");
+    assert_eq!(recovery["sequence"], 2);
+    assert!(recovery.get("base_sequence").is_none());
+    drop(body);
+    super::wait_until("native gap session closed", || {
+        closed.lock().unwrap().as_slice() == [7]
+    })
+    .await;
+    drop(app);
+    worker.join().unwrap();
+}

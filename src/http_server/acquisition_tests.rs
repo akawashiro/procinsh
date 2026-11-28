@@ -16,12 +16,12 @@ fn collect_system_snapshot() -> SystemSnapshot {
     let mut event = Some(initial);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        if let Some(MonitorEvent::AcquiredSnapshot(snapshot)) = event.take() {
-            if snapshot.captured_at != 0 {
-                let snapshot = super::processing::interpret_snapshot_fixture((*snapshot).clone());
-                request_helper_process(&mut helper, MonitorRequest::Close { session }).unwrap();
-                return snapshot;
-            }
+        if let Some(MonitorEvent::AcquiredSnapshot(snapshot)) = event.take()
+            && snapshot.captured_at != 0
+        {
+            let snapshot = super::processing::interpret_snapshot_fixture((*snapshot).clone());
+            request_helper_process(&mut helper, MonitorRequest::Close { session }).unwrap();
+            return snapshot;
         }
         assert!(Instant::now() < deadline, "system snapshot did not arrive");
         let MonitorResponse::Event {

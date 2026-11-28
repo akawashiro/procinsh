@@ -462,6 +462,15 @@ pub(super) async fn process_observation_processor(
 }
 
 #[cfg(test)]
+pub(super) fn interpret_snapshot_fixture(
+    snapshot: crate::ipc::model::system::SystemSnapshot,
+) -> crate::ipc::model::system::SystemSnapshot {
+    let value =
+        snapshot_observation_processor(&mut ObservationProcessor::default(), snapshot).unwrap();
+    serde_json::from_value(value).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use {super::*, serde_json::json};
     fn observation(ticks: u64, time: u64) -> Value {
@@ -634,13 +643,4 @@ mod tests {
             }
         }
     }
-}
-
-#[cfg(test)]
-pub(super) fn interpret_snapshot_fixture(
-    snapshot: crate::ipc::model::system::SystemSnapshot,
-) -> crate::ipc::model::system::SystemSnapshot {
-    let value =
-        snapshot_observation_processor(&mut ObservationProcessor::default(), snapshot).unwrap();
-    serde_json::from_value(value).unwrap()
 }
