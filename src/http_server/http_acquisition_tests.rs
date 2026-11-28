@@ -1,0 +1,594 @@
+use crate::{
+    http_server::{
+        router::router,
+        state::{remote_app_state, stop_app_state},
+    },
+    test_support::{HelperProcess, start_helper_process},
+};
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
+use std::{sync::Arc, time::Duration};
+use tower::ServiceExt;
+struct HttpFixture {
+    app: axum::Router,
+    state: Arc<crate::http_server::AppState>,
+    _helper: HelperProcess,
+}
+fn create_http_fixture() -> HttpFixture {
+    use crate::http_server::{
+        client::create_monitor_client,
+        hosts::{create_host_registry, local_host_info},
+    };
+    let helper = start_helper_process();
+    let client = create_monitor_client(helper.socket.try_clone().unwrap()).unwrap();
+    let hosts = Arc::new(create_host_registry(local_host_info(None)));
+    let state = Arc::new(remote_app_state(Duration::from_millis(100), client, hosts));
+    let app = router(state.clone(), "127.0.0.1:8080".parse().unwrap());
+    HttpFixture {
+        app,
+        state,
+        _helper: helper,
+    }
+}
+fn build_http_request(path: &str) -> Request<Body> {
+    Request::builder()
+        .uri(path)
+        .header("host", "127.0.0.1:8080")
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn process_query_string(id: crate::ipc::schema::ProcessId) -> String {
+    format!("pid={}&start_time_ticks={}", id.pid, id.start_time_ticks)
+}
+
+async fn read_next_sse_json(body: &mut Body) -> serde_json::Value {
+    use axum::body::HttpBody;
+    let frame = tokio::time::timeout(
+        Duration::from_secs(3),
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut *body).poll_frame(cx)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap()
+    .into_data()
+    .unwrap();
+    let text = std::str::from_utf8(&frame).unwrap();
+    assert!(text.contains("event: observation"));
+    serde_json::from_str(
+        text.lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn explicit_identity_is_required_without_selection() {
+    use crate::test_support::process::create_target;
+
+    let fixture = create_http_fixture();
+    let state = fixture.state.clone();
+    let app = fixture.app.clone();
+    // Observe a child to exercise explicit process selection through the API.
+    let target = create_target("sleeping");
+    let id = target.id;
+    for method in ["GET", "POST", "DELETE"] {
+        let mut req = build_http_request("/api/target");
+        *req.method_mut() = method.parse().unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 404);
+    }
+    for path in [
+        "/api/target/process",
+        "/api/target/threads",
+        "/api/target/maps",
+        "/api/target/memory",
+        "/api/target/fds",
+        "/api/target/environment",
+        "/api/target/auxv",
+        "/api/target/signals",
+        "/api/processes/signals",
+        "/api/processes/signals?pid=1&start_time_ticks=1",
+        "/api/target/snapshot",
+        "/api/target/events",
+        "/api/space/status",
+        "/api/space/snapshot",
+        "/api/space/events",
+        "/api/processes/process",
+        "/api/system/snapshot",
+    ] {
+        let mut req = build_http_request(path);
+        if path == "/api/target/snapshot" {
+            *req.method_mut() = "POST".parse().unwrap();
+        }
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            404,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        app.clone()
+            .oneshot(build_http_request("/api/processes"))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    for path in [
+        "observation",
+        "threads",
+        "maps",
+        "fds",
+        "environment",
+        "auxv",
+        "events",
+    ] {
+        for args in [
+            "",
+            "?pid=1",
+            "?start_time_ticks=1",
+            "?pid=abc&start_time_ticks=1",
+        ] {
+            let uri = format!("/api/processes/{path}{args}");
+            assert_eq!(
+                app.clone()
+                    .oneshot(build_http_request(&uri))
+                    .await
+                    .unwrap()
+                    .status(),
+                400,
+                "{uri}"
+            );
+        }
+        let stale = crate::ipc::schema::ProcessId {
+            start_time_ticks: id.start_time_ticks + 1,
+            ..id
+        };
+        let uri = format!("/api/processes/{path}?{}", process_query_string(stale));
+        assert_eq!(
+            app.clone()
+                .oneshot(build_http_request(&uri))
+                .await
+                .unwrap()
+                .status(),
+            410,
+            "{uri}"
+        );
+    }
+    for body in ["{}", "{\"pid\":1}", "{\"start_time_ticks\":1}"] {
+        let mut req = build_http_request("/api/processes/snapshot");
+        *req.method_mut() = "POST".parse().unwrap();
+        req.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+        *req.body_mut() = Body::from(body);
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 404);
+    }
+    for path in [
+        "observation",
+        "threads",
+        "maps",
+        "fds",
+        "environment",
+        "auxv",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(build_http_request(&format!(
+                "/api/processes/{path}?{}",
+                process_query_string(id)
+            )))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        let json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        if path == "observation" {
+            assert!(json["cpu_percent"].is_null());
+            assert!(json["rates"]["read_bytes"].is_null());
+        }
+        if path == "threads" {
+            assert!(
+                json.as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|t| t["cpu_percent"].is_null())
+            );
+        }
+    }
+    stop_app_state(&state);
+}
+
+#[tokio::test]
+async fn target_streams_have_independent_lifetimes_and_histories() {
+    use crate::test_support::process::create_target;
+
+    let fixture = create_http_fixture();
+    let state = fixture.state.clone();
+    let app = fixture.app.clone();
+    // Keep the observed thread set fixed: inspecting this test process would
+    // also sample the collector threads created by each additional session.
+    let target = create_target("sleeping");
+    let id = target.id;
+    let uri = format!("/api/processes/events?{}", process_query_string(id));
+    let mut a = app
+        .clone()
+        .oneshot(build_http_request(&uri))
+        .await
+        .unwrap()
+        .into_body();
+    assert_eq!(
+        read_next_sse_json(&mut a).await["history"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        read_next_sse_json(&mut a).await["history"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+    let mut b = app
+        .clone()
+        .oneshot(build_http_request(&uri))
+        .await
+        .unwrap()
+        .into_body();
+    assert_eq!(
+        read_next_sse_json(&mut b).await["history"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        read_next_sse_json(&mut b).await["summary"]["identity"]["pid"],
+        id.pid
+    );
+    let mut bodies = vec![b];
+    for _ in 1..32 {
+        let response = app.clone().oneshot(build_http_request(&uri)).await.unwrap();
+        assert_eq!(response.status(), 200);
+        bodies.push(response.into_body());
+    }
+    assert_eq!(
+        app.clone()
+            .oneshot(build_http_request(&uri))
+            .await
+            .unwrap()
+            .status(),
+        429
+    );
+    drop(bodies.pop()); // Unpolled streams must release their slot too.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let response = app.clone().oneshot(build_http_request(&uri)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    bodies.push(response.into_body());
+    stop_app_state(&state);
+    assert_eq!(
+        app.clone()
+            .oneshot(build_http_request(&uri))
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
+    for body in bodies {
+        tokio::time::timeout(Duration::from_secs(3), to_bytes(body, usize::MAX))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn api_explicit_identity_validation_and_removed_snapshot() {
+    use crate::test_support::process::create_target;
+    let target = create_target("sleeping");
+    let fixture = create_http_fixture();
+    let app = fixture.app.clone();
+    for path in ["environment", "auxv", "fds"] {
+        for (start, expected) in [
+            (target.id.start_time_ticks, 200),
+            (target.id.start_time_ticks + 1, 410),
+        ] {
+            let uri = format!(
+                "/api/processes/{path}?pid={}&start_time_ticks={start}",
+                target.id.pid
+            );
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("host", "127.0.0.1:8080")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
+    }
+    for (start, length, expected) in [
+        (target.id.start_time_ticks, 8, 404),
+        (target.id.start_time_ticks + 1, 8, 404),
+        (target.id.start_time_ticks, 0, 404),
+        (target.id.start_time_ticks, 65537, 404),
+    ] {
+        let uri = format!(
+            "/api/processes/memory?pid={}&start_time_ticks={start}&address=0x{:x}&length={length}",
+            target.id.pid, target.address
+        );
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("host", "127.0.0.1:8080")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+    }
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/processes/snapshot")
+                .header("host", "127.0.0.1:8080")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test]
+async fn sse_connections_own_viewer_lifetimes() {
+    use {
+        axum::{
+            body::{Body, HttpBody},
+            http::{Request, StatusCode},
+        },
+        tower::ServiceExt,
+    };
+    let fixture = create_http_fixture();
+    let state = fixture.state.clone();
+    let app = fixture.app.clone();
+    let request = |path: &str| {
+        Request::builder()
+            .uri(path)
+            .header("host", "127.0.0.1:8080")
+            .body(Body::empty())
+            .unwrap()
+    };
+    for path in ["/api/system/status", "/api/system/snapshot"] {
+        assert_eq!(
+            app.clone().oneshot(request(path)).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    for method in ["POST", "DELETE"] {
+        let mut req = request("/api/system/leases");
+        *req.method_mut() = method.parse().unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let mut responses = Vec::new();
+    for _ in 0..32 {
+        let response = app
+            .clone()
+            .oneshot(request("/api/system/events"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        responses.push(response);
+    }
+    assert_eq!(
+        app.clone()
+            .oneshot(request("/api/system/events"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Unpolled response bodies must also release their registration.
+    drop(responses.pop());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let response = app
+        .clone()
+        .oneshot(request("/api/system/events"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&frame)
+            .unwrap()
+            .contains("event: snapshot")
+    );
+    let text = std::str::from_utf8(&frame).unwrap();
+    let payload: serde_json::Value = serde_json::from_str(
+        text.lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(payload["processes"].is_array());
+    assert!(payload["fd_relations"].is_array());
+    assert!(payload["hardware_devices"].is_array());
+    assert!(payload["hardware_paths"].is_array());
+    assert!(payload["device_handles"].is_array());
+    assert!(payload.get("nodes").is_none());
+    assert!(payload.get("edges").is_none());
+    // Exercise the HTTP boundary as well as the payload serialization fixtures.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut saw_activity = false;
+        while !saw_activity {
+            let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
+                .await
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+            let text = std::str::from_utf8(&frame).unwrap();
+            let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) else {
+                continue;
+            };
+            let payload: serde_json::Value = serde_json::from_str(data).unwrap();
+            assert!(!text.contains("event: metrics\n"));
+            if text.contains("event: activity\n") {
+                assert!(payload["captured_at"].is_u64());
+                assert!(payload["window_ms"].is_u64());
+                for key in ["files", "ipc", "cpu"] {
+                    assert!(payload[key].is_array());
+                    let sensor = &payload["status"][key];
+                    let state = sensor["state"].as_str().unwrap();
+                    assert!(matches!(
+                        state,
+                        "idle" | "observing" | "unavailable" | "error"
+                    ));
+                    assert_eq!(
+                        sensor.get("message").is_some(),
+                        matches!(state, "unavailable" | "error")
+                    );
+                }
+                for key in ["lost", "unresolved", "files_lost", "signals_lost"] {
+                    assert!(payload["status"][key].is_u64());
+                }
+                assert!(payload["status"]["active"].is_boolean());
+                saw_activity = true;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    // Observe two newly collected snapshots; the initial cached snapshot does not count.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut previous_capture = None;
+        loop {
+            let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
+                .await
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+            let text = std::str::from_utf8(&frame).unwrap();
+            if !text.contains("event: snapshot\n") {
+                continue;
+            }
+            let payload: serde_json::Value = serde_json::from_str(
+                text.lines()
+                    .find_map(|line| line.strip_prefix("data: "))
+                    .unwrap(),
+            )
+            .unwrap();
+            let captured_at = payload["captured_at"].as_u64().unwrap();
+            if let Some(previous) = previous_capture {
+                assert!(captured_at > previous);
+                assert!(
+                    captured_at - previous < 5000,
+                    "snapshot update still waits five seconds"
+                );
+                break;
+            }
+            previous_capture = Some(captured_at);
+        }
+    })
+    .await
+    .unwrap();
+    responses.clear();
+    drop(body);
+    let response = app
+        .clone()
+        .oneshot(request("/api/system/events"))
+        .await
+        .unwrap();
+    stop_app_state(&state);
+    assert_eq!(
+        app.clone()
+            .oneshot(request("/api/system/events"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(response.into_body(), usize::MAX),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn gzip_sse_flushes_before_stream_ends() {
+    use axum::body::HttpBody;
+    let fixture = create_http_fixture();
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/system/events")
+                .header("host", "localhost:8080")
+                .header("accept-encoding", "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["content-encoding"], "gzip");
+    let mut body = response.into_body();
+    use std::io::Write;
+    let mut decoder = flate2::write::GzDecoder::new(Vec::new());
+    let started = std::time::Instant::now();
+    let mut saw_snapshot = false;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
+                .await
+                .unwrap()
+                .unwrap()
+                .into_data()
+                .unwrap();
+            decoder.write_all(&frame).unwrap();
+            decoder.flush().unwrap();
+            let output = std::str::from_utf8(decoder.get_ref()).unwrap();
+            if !saw_snapshot && output.contains("event: snapshot\n") {
+                assert!(started.elapsed() < Duration::from_secs(2));
+                saw_snapshot = true;
+            }
+            if output.contains("event: activity\n") {
+                assert!(saw_snapshot);
+                break;
+            }
+        }
+    })
+    .await
+    .expect("gzip must flush an open SSE stream");
+}

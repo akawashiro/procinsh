@@ -139,7 +139,7 @@ fn decode_file(data: &[u8]) -> Option<FileActivity> {
 
 #[cfg(test)]
 mod tests {
-    use {super::*, crate::http_server::analysis::activity::FileBatch};
+    use super::*;
 
     fn event() -> Vec<u8> {
         let mut data = vec![0; 4144];
@@ -152,19 +152,6 @@ mod tests {
         data[48..54].copy_from_slice(b"/tmp/x");
         data[40..44].copy_from_slice(&7u32.to_ne_bytes());
         data
-    }
-
-    #[test]
-    fn file_activity_preserves_wire_fields_and_null_path() {
-        let mut activity = decode_file(&event()).unwrap();
-        activity.path = None;
-        assert_eq!(
-            serde_json::to_value(&activity).unwrap(),
-            serde_json::json!({
-                "process_id": {"pid": 123, "start_time_ticks": crate::privileged_helper::process::ticks_per_second() as u64},
-                "file": {"device":{"major":8,"minor":1},"inode":"42","generation":0}, "path": null, "write": false, "bytes": 7, "count": 1
-            })
-        );
     }
 
     #[test]
@@ -191,32 +178,5 @@ mod tests {
         assert!(decode_file(&raw[..100]).is_none());
         raw[24..32].fill(0);
         assert!(decode_file(&raw).is_none());
-    }
-
-    #[test]
-    fn aggregation_separates_direction_and_process_lifetime_and_is_bounded() {
-        use crate::http_server::analysis::activity::add_file_batch;
-
-        let e = decode_file(&event()).unwrap();
-        let mut batch = FileBatch::default();
-        add_file_batch(&mut batch, e.clone());
-        add_file_batch(&mut batch, e.clone());
-        let mut write = e.clone();
-        write.write = true;
-        add_file_batch(&mut batch, write);
-        let mut reused = e.clone();
-        reused.process_id.start_time_ticks += 1;
-        add_file_batch(&mut batch, reused);
-        assert_eq!(batch.events.len(), 3);
-        assert_eq!(batch.events[&(e.process_id, e.file, false)].bytes, 14);
-        for i in 0..MAX_AGGREGATES {
-            let mut next = e.clone();
-            next.file.inode = i as u64 + 1000;
-            add_file_batch(&mut batch, next);
-        }
-        assert_eq!(batch.events.len(), MAX_AGGREGATES);
-        assert_eq!(batch.dropped, 3);
-        add_file_batch(&mut batch, e.clone());
-        assert_eq!(batch.events[&(e.process_id, e.file, false)].count, 3);
     }
 }

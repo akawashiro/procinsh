@@ -635,3 +635,12 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+pub(super) fn interpret_snapshot_fixture(
+    snapshot: crate::ipc::model::system::SystemSnapshot,
+) -> crate::ipc::model::system::SystemSnapshot {
+    let value =
+        snapshot_observation_processor(&mut ObservationProcessor::default(), snapshot).unwrap();
+    serde_json::from_value(value).unwrap()
+}

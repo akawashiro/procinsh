@@ -33,3 +33,9 @@ use state::AppState;
 mod protocol;
 
 mod elf_reader;
+
+#[cfg(test)]
+mod acquisition_tests;
+
+#[cfg(test)]
+mod http_acquisition_tests;

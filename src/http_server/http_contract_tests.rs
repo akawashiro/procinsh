@@ -1,4 +1,4 @@
-use super::router::router;
+use crate::http_server::router::router;
 use axum::{Router, extract::Request};
 use std::{sync::Arc, time::Duration};
 
@@ -6,10 +6,15 @@ use axum::body::Body;
 use tower::ServiceExt;
 
 fn build_test_app() -> Router {
-    use crate::privileged_helper::state::create_app_state;
-
+    use crate::http_server::{hosts::create_host_registry, state::remote_app_state};
+    let client = super::scripted_helper(
+        "local",
+        super::create_tcp_listener("x", ("10.0.0.1", 100), ("10.0.0.2", 200)),
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+    );
+    let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
     router(
-        Arc::new(create_app_state(Duration::from_secs(1))),
+        Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
         "127.0.0.1:8080".parse().unwrap(),
     )
 }
@@ -216,49 +221,4 @@ async fn gzip_negotiation_and_resources() {
             .unwrap();
         assert!(!response.headers().contains_key("content-encoding"));
     }
-}
-
-#[tokio::test]
-async fn gzip_sse_flushes_before_stream_ends() {
-    use axum::body::HttpBody;
-    let response = build_test_app()
-        .oneshot(
-            Request::builder()
-                .uri("/api/system/events")
-                .header("host", "localhost:8080")
-                .header("accept-encoding", "gzip")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.headers()["content-encoding"], "gzip");
-    let mut body = response.into_body();
-    use std::io::Write;
-    let mut decoder = flate2::write::GzDecoder::new(Vec::new());
-    let started = std::time::Instant::now();
-    let mut saw_snapshot = false;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
-                .await
-                .unwrap()
-                .unwrap()
-                .into_data()
-                .unwrap();
-            decoder.write_all(&frame).unwrap();
-            decoder.flush().unwrap();
-            let output = std::str::from_utf8(decoder.get_ref()).unwrap();
-            if !saw_snapshot && output.contains("event: snapshot\n") {
-                assert!(started.elapsed() < Duration::from_secs(2));
-                saw_snapshot = true;
-            }
-            if output.contains("event: activity\n") {
-                assert!(saw_snapshot);
-                break;
-            }
-        }
-    })
-    .await
-    .expect("gzip must flush an open SSE stream");
 }

@@ -374,3 +374,48 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod acquisition_contract_tests {
+    use super::*;
+    #[test]
+    fn owners_and_ports_keep_their_http_shapes() {
+        use crate::ipc::{rdma::parse_ib_gid, schema::ProcessId};
+        for (owner, expected) in [
+            (
+                RdmaEndpointOwner::Kernel {
+                    name: "rdma_cm".into(),
+                },
+                serde_json::json!({"kind":"kernel","name":"rdma_cm"}),
+            ),
+            (
+                RdmaEndpointOwner::Unknown { pid: Some(99) },
+                serde_json::json!({"kind":"unknown","pid":99}),
+            ),
+            (
+                RdmaEndpointOwner::Process {
+                    process_id: ProcessId {
+                        pid: 42,
+                        start_time_ticks: 7,
+                    },
+                },
+                serde_json::json!({"kind":"process","process_id":{"pid":42,"start_time_ticks":7}}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(owner).unwrap(), expected);
+        }
+        let port = RdmaPortInfo {
+            device: "mlx4_0".into(),
+            port: 1,
+            link_layer: Some("InfiniBand".into()),
+            state: Some("ACTIVE".into()),
+            lid: Some(2),
+            gid: parse_ib_gid("fe80:0000:0000:0000:0002:c903:0028:45c7"),
+            rate: None,
+        };
+        assert_eq!(
+            serde_json::to_value(port).unwrap(),
+            serde_json::json!({"device":"mlx4_0","port":1,"link_layer":"InfiniBand","state":"ACTIVE","lid":2,"gid":"fe80:0000:0000:0000:0002:c903:0028:45c7","rate":null})
+        );
+    }
+}

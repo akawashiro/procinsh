@@ -28,10 +28,6 @@ use crate::ipc::{
     schema::ProcessId,
     stack::StackFrame,
 };
-#[cfg(test)]
-use crate::ipc::{history::HistoryPoint, model::process::ProcessObservation};
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessSummary {
@@ -103,11 +99,7 @@ pub(crate) struct ProcessDetailSnapshot {
     pub(crate) summary: ProcessSummary,
     pub(crate) exited: bool,
     pub(crate) error: Option<String>,
-    #[cfg(test)]
-    pub(crate) observation: Option<ProcessObservation>,
     pub(crate) process_sample: ProcessSample,
-    #[cfg(test)]
-    pub(crate) history: VecDeque<HistoryPoint>,
     pub(crate) maps: Vec<SmapsEntry>,
     pub(crate) maps_error: Option<String>,
     pub(crate) maps_captured_at: Option<u64>,
@@ -297,10 +289,6 @@ impl crate::ipc::codec::Wire for ProcessDetailSnapshot {
             live_samples: crate::ipc::codec::Wire::read(i)?,
             mapping_snapshots: crate::ipc::codec::Wire::read(i)?,
             sampling_error: crate::ipc::codec::Wire::read(i)?,
-            #[cfg(test)]
-            observation: Default::default(),
-            #[cfg(test)]
-            history: Default::default(),
         })
     }
 }

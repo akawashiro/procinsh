@@ -431,9 +431,7 @@ fn process_detail_fixture(
         summary: process_summary_fixture(host, id),
         exited: false,
         error: None,
-        observation: None,
         process_sample: sample,
-        history: Default::default(),
         maps: vec![],
         maps_error: None,
         maps_captured_at: None,
@@ -443,3 +441,6 @@ fn process_detail_fixture(
         sampling_error: None,
     }
 }
+
+#[path = "http_contract_tests.rs"]
+mod http_contract_tests;

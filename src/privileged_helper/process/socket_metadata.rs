@@ -342,16 +342,17 @@ mod tests {
             read_metadata(&mut reader, usable.as_raw_fd()).connection_status,
             SocketConnectionStatus::Unconnected
         );
-        let descriptors =
-            serde_json::to_value(super::super::collect_file_descriptors(id).unwrap()).unwrap();
+        let descriptors = super::super::collect_file_descriptors(id).unwrap();
         for fd in [first.as_raw_fd(), path.as_raw_fd(), usable.as_raw_fd()] {
-            let entry = descriptors["entries"]
-                .as_array()
-                .unwrap()
+            let entry = descriptors
+                .entries
                 .iter()
-                .find(|e| e["fd"] == fd)
+                .find(|entry| entry.fd == fd as u32)
                 .unwrap();
-            assert_eq!(entry["connection_status"], "unconnected");
+            assert_eq!(
+                entry.connection_status,
+                Some(SocketConnectionStatus::Unconnected)
+            );
         }
     }
 
@@ -491,9 +492,7 @@ mod tests {
 
     #[test]
     fn another_process_socket_kind_is_read_without_attaching() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("ipc");
         require_socket_metadata(target.id, 61);

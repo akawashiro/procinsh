@@ -104,18 +104,16 @@ mod tests {
         let ports = read_rdma_ports(&root);
         assert_eq!(list_rdma_devices(&root), ["mlx4_0", "rxe0"]);
         assert_eq!(ports.iter().map(|p| p.port).collect::<Vec<_>>(), [1, 2, 10]);
+        assert_eq!(ports[0].device, "mlx4_0");
+        assert_eq!(ports[0].port, 1);
+        assert_eq!(ports[0].link_layer.as_deref(), Some("InfiniBand"));
+        assert_eq!(ports[0].state.as_deref(), Some("ACTIVE"));
+        assert_eq!(ports[0].lid, Some(2));
         assert_eq!(
-            serde_json::to_value(&ports[0]).unwrap(),
-            serde_json::json!({
-                "device": "mlx4_0",
-                "port": 1,
-                "link_layer": "InfiniBand",
-                "state": "ACTIVE",
-                "lid": 2,
-                "gid": "fe80:0000:0000:0000:0002:c903:0028:45c7",
-                "rate": null,
-            })
+            ports[0].gid.unwrap().to_string(),
+            "fe80:0000:0000:0000:0002:c903:0028:45c7"
         );
+        assert!(ports[0].rate.is_none());
         assert_eq!((ports[1].lid, ports[1].gid), (None, None));
         fs::remove_dir_all(&root).unwrap();
     }

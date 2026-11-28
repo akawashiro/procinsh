@@ -17,15 +17,8 @@
 //! sensor observations.
 
 mod activity;
-#[cfg(test)]
-mod delivery;
-#[cfg(test)]
-pub(super) use delivery::SnapshotEncoder;
 mod files;
-#[cfg(not(test))]
 mod hardware_capture;
-#[cfg(test)]
-use crate::http_server::analysis::hardware::acquisition;
 mod ipc;
 mod ipoib;
 mod rdma;
@@ -43,9 +36,3 @@ pub(in crate::privileged_helper) use service::{
     join_system_monitor_workers, snapshot_system_monitor, stop_system_monitor,
     subscribe_system_monitor,
 };
-
-#[cfg(test)]
-pub(in crate::privileged_helper) use delivery::encode_snapshot_encoder;
-
-#[cfg(test)]
-pub(in crate::privileged_helper) use service::{active_system_monitor, stopped_system_monitor};

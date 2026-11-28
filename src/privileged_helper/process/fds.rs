@@ -473,12 +473,7 @@ pub(in crate::privileged_helper) fn collect_file_descriptors(
         raw_fd_owners: owners.into_iter().collect(),
         raw_peer_keys: peer_keys.into_iter().collect(),
     };
-    #[cfg(test)]
-    let result = {
-        let mut result = result;
-        crate::http_server::analysis::descriptors::resolve_descriptor_relations(&mut result);
-        result
-    };
+
     Ok(result)
 }
 

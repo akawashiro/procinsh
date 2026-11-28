@@ -20,5 +20,3 @@ mod observation;
 mod ports;
 mod relations;
 pub(super) use observation::collect_rdma_observation;
-#[cfg(test)]
-pub(super) use relations::test_relation;

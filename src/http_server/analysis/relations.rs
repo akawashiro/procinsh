@@ -240,3 +240,91 @@ pub(crate) fn build_ipc_relations(result: &mut SystemSnapshot) -> bool {
     }
     truncated
 }
+
+#[cfg(test)]
+mod acquisition_contract_tests {
+    use super::*;
+    use crate::ipc::{
+        model::{
+            resource::IpcIdentity,
+            socket_types::{AddressFamily, FdAccess, SocketProtocol},
+        },
+        schema::ProcessId,
+    };
+    #[test]
+    fn remote_gids_apply_only_to_destinations_of_the_collector_namespace() {
+        use crate::ipc::model::resource::device_id_from_stat;
+
+        use crate::ipc::model::sockets::SocketInfo;
+        let info = SocketInfo {
+            protocol: SocketProtocol::Tcp {
+                family: AddressFamily::Ipv4,
+            },
+            state: Some(SocketState::Established),
+            local: Some("10.10.10.2:5000".parse().unwrap()),
+            remote: Some("10.10.10.1:20049".parse().unwrap()),
+            path: None,
+            peer_inode: None,
+        };
+        let relation = |inode: u64| FdRelation {
+            id: inode.to_string(),
+            endpoint: FdEndpoint {
+                process_id: ProcessId {
+                    pid: 1,
+                    start_time_ticks: 1,
+                },
+                fd: 3,
+                fd_count: 1,
+                resource: IpcIdentity {
+                    kind: IpcKind::Socket,
+                    device: device_id_from_stat(0),
+                    inode,
+                },
+                kind: FdKind::Socket,
+                access: FdAccess::ReadWrite,
+                connection_status: None,
+            },
+            peer: None,
+            label: String::new(),
+            socket: Some(SocketEndpoint::from(&info)),
+            candidate: false,
+            shared: false,
+        };
+        let relations = [relation(1), relation(2)];
+        let neighbors = HashMap::from([(
+            "10.10.10.1".parse().unwrap(),
+            "fe80:0000:0000:0000:f452:1403:0080:de51".to_owned(),
+        )]);
+        let namespaces = HashMap::from([(1, (5, 100)), (2, (5, 200))]);
+        let mut snapshot = SystemSnapshot {
+            raw_owners: relations
+                .iter()
+                .map(|r| (r.endpoint.resource, vec![r.endpoint.clone()]))
+                .collect(),
+            raw_sockets: vec![(1, info.clone()), (2, info)],
+            raw_namespaces: namespaces.into_iter().collect(),
+            raw_neighbors: Some(crate::ipc::model::system::NeighborSnapshot {
+                entries: neighbors.into_iter().collect(),
+                namespace: (5, 100),
+            }),
+            ..Default::default()
+        };
+        build_ipc_relations(&mut snapshot);
+        let mut relations = snapshot.fd_relations;
+        relations.sort_by_key(|r| r.endpoint.resource.inode);
+        let gid = |r: &FdRelation| r.socket.as_ref().unwrap().remote_gid.clone();
+        assert_eq!(
+            gid(&relations[0]).as_deref(),
+            Some("fe80:0000:0000:0000:f452:1403:0080:de51")
+        );
+        assert_eq!(
+            gid(&relations[1]),
+            None,
+            "another namespace has its own neighbors"
+        );
+        assert_eq!(
+            serde_json::to_value(relations[1].socket.as_ref().unwrap()).unwrap()["remote_gid"],
+            serde_json::Value::Null
+        );
+    }
+}

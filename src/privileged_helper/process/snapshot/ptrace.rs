@@ -130,9 +130,7 @@ mod tests {
 
     #[test]
     fn guard_detaches_after_capture_error() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("sleeping");
         let failed = (|| -> Result<()> {
@@ -159,9 +157,8 @@ mod tests {
     #[test]
     fn already_traced_thread_failure_keeps_perf_sampler_usable() {
         use crate::privileged_helper::process::{
-            create_target,
+            assert_detached_target, create_target,
             snapshot::{bootstrap_sampler, create_sampler, latest_sampler, poll_sampler},
-            test_support::assert_detached_target,
         };
 
         let target = create_target("sleeping");
@@ -174,10 +171,11 @@ mod tests {
         };
         let mut sampler = create_sampler(target.id);
         bootstrap_sampler(&mut sampler, &maps).unwrap();
-        let value = serde_json::to_value(latest_sampler(&sampler)).unwrap();
+        let samples = latest_sampler(&sampler);
         assert!(
-            value[0]["error"]
-                .as_str()
+            samples[0]
+                .error
+                .as_deref()
                 .unwrap()
                 .contains("ptrace sampling")
         );

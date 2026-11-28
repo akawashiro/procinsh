@@ -118,17 +118,11 @@ pub(super) fn read_mapped_file_ranges(
 }
 
 #[cfg(test)]
-pub(super) fn read_mapped_elf_file(
-    id: ProcessId,
-    map: &MemoryMap,
-) -> Option<crate::http_server::analysis::snapshot::symbol::ElfFile> {
+fn read_mapped_elf_file(id: ProcessId, map: &MemoryMap) -> Option<Vec<u8>> {
     let length = matching_file(id, map)?.1.len();
     match read_mapped_file_ranges(id, map, &[FileRange { offset: 0, length }]).ok()? {
         crate::ipc::schema::MonitorResponse::Elf(Some(file)) => {
-            Some(crate::http_server::analysis::snapshot::symbol::ElfFile {
-                identity: file.identity,
-                bytes: file.chunks.into_iter().next()?.bytes,
-            })
+            Some(file.chunks.into_iter().next()?.bytes)
         }
         _ => None,
     }
@@ -155,7 +149,7 @@ mod tests {
         .unwrap();
         let id = super::super::read_process_id(std::process::id() as i32).unwrap();
         let captured = read_mapped_elf_file(id, &map).unwrap();
-        assert_eq!(captured.bytes, b"captured file");
+        assert_eq!(captured, b"captured file");
         let crate::ipc::schema::MonitorResponse::Elf(Some(partial)) = read_mapped_file_ranges(
             id,
             &map,
