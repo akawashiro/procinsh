@@ -72,8 +72,6 @@ mod tests {
         assert_eq!(code.bytes.len(), 2);
         bytes.fill(0x90);
         assert_eq!(code.bytes, [0x55, 0xc3]);
-        let json = serde_json::to_value(&code).unwrap();
-        assert!(json.get("instructions").is_none());
         assert!(
             super::capture_instruction_bytes(id, address, &[])
                 .error

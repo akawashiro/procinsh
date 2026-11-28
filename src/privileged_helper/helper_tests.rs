@@ -1,5 +1,7 @@
 use crate::ipc::schema::ProcessId;
 use crate::ipc::{schema::*, transport};
+#[cfg(test)]
+use crate::test_support::process::create_target;
 use std::{io::Write, os::unix::net::UnixStream, sync::Arc, time::Duration};
 
 #[test]
@@ -9,7 +11,7 @@ fn validates_identity_before_creating_collectors_and_releases_sessions() {
             create_collector_manager, create_helper_ipc_service, dispatch_helper_ipc_service,
             join_collection_workers, stop_collector_manager,
         },
-        process::{create_target, observer_count_process_monitor},
+        process::observer_count_process_monitor,
     };
 
     let collectors = Arc::new(create_collector_manager(Duration::from_millis(100)));
@@ -72,7 +74,7 @@ fn disconnect_drops_all_parent_sessions() {
             create_collector_manager, create_helper_ipc_service, join_collection_workers,
             serve_helper_ipc_service, stop_collector_manager,
         },
-        process::{create_target, observer_count_process_monitor},
+        process::observer_count_process_monitor,
     };
 
     let collectors = Arc::new(create_collector_manager(Duration::from_millis(100)));
@@ -119,4 +121,75 @@ fn a_partial_frame_cannot_extend_its_deadline() {
     assert!(started.elapsed() < Duration::from_millis(200));
     drop(reader);
     writer.join().unwrap();
+}
+
+#[test]
+fn real_helper_ipc_returns_native_observations_and_rejects_stale_identity() {
+    use crate::test_support::{request_helper_process, start_helper_process};
+    let target = create_target("sleeping");
+    let mut helper = start_helper_process();
+    let response = request_helper_process(&mut helper, MonitorRequest::Processes).unwrap();
+    let MonitorResponse::Data(AcquiredData::Processes(processes)) = response else {
+        panic!("expected processes")
+    };
+    assert!(
+        processes
+            .iter()
+            .any(|process| process.identity == target.id)
+    );
+    let stale = ProcessId {
+        start_time_ticks: target.id.start_time_ticks + 1,
+        ..target.id
+    };
+    for resource in [
+        ProcessResource::Observation,
+        ProcessResource::Threads,
+        ProcessResource::Maps,
+        ProcessResource::Environment,
+        ProcessResource::Auxv,
+        ProcessResource::Fds,
+    ] {
+        assert!(
+            request_helper_process(
+                &mut helper,
+                MonitorRequest::Process {
+                    id: stale,
+                    resource
+                }
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            request_helper_process(
+                &mut helper,
+                MonitorRequest::Process {
+                    id: target.id,
+                    resource
+                }
+            )
+            .unwrap(),
+            MonitorResponse::Data(_)
+        ));
+    }
+    let MonitorResponse::Started {
+        session,
+        initial: MonitorEvent::Observation(initial),
+    } = request_helper_process(
+        &mut helper,
+        MonitorRequest::ObserveProcess { id: target.id },
+    )
+    .unwrap()
+    else {
+        panic!("expected observation")
+    };
+    assert_eq!(initial.summary.identity, target.id);
+    assert!(!initial.live_samples.is_empty());
+    assert!(
+        initial
+            .live_samples
+            .iter()
+            .all(|sample| sample.registers.is_empty() && sample.call_stack.is_empty())
+    );
+    request_helper_process(&mut helper, MonitorRequest::Close { session }).unwrap();
+    assert!(request_helper_process(&mut helper, MonitorRequest::Poll { session }).is_err());
 }

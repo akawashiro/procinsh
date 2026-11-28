@@ -502,3 +502,127 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod acquisition_contract_tests {
+    use super::*;
+    use crate::ipc::model::resource::{DeviceId, FileIdentity};
+
+    fn file_activity_fixture() -> FileActivity {
+        FileActivity {
+            process_id: ProcessId {
+                pid: 123,
+                start_time_ticks: 100,
+            },
+            file: FileIdentity {
+                device: DeviceId { major: 8, minor: 1 },
+                inode: 42,
+                generation: 0,
+            },
+            path: Some("/tmp/x".into()),
+            write: false,
+            bytes: 7,
+            count: 1,
+        }
+    }
+
+    #[test]
+    fn file_activity_preserves_wire_fields_and_null_path() {
+        let mut activity = file_activity_fixture();
+        activity.path = None;
+        assert_eq!(
+            serde_json::to_value(&activity).unwrap(),
+            serde_json::json!({
+                "process_id": {"pid": 123, "start_time_ticks": 100},
+                "file": {"device":{"major":8,"minor":1},"inode":"42","generation":0}, "path": null, "write": false, "bytes": 7, "count": 1
+            })
+        );
+    }
+
+    #[test]
+    fn aggregation_separates_direction_and_process_lifetime_and_is_bounded() {
+        let e = file_activity_fixture();
+        let mut batch = FileBatch::default();
+        add_file_batch(&mut batch, e.clone());
+        add_file_batch(&mut batch, e.clone());
+        let mut write = e.clone();
+        write.write = true;
+        add_file_batch(&mut batch, write);
+        let mut reused = e.clone();
+        reused.process_id.start_time_ticks += 1;
+        add_file_batch(&mut batch, reused);
+        assert_eq!(batch.events.len(), 3);
+        assert_eq!(batch.events[&(e.process_id, e.file, false)].bytes, 14);
+        for i in 0..MAX_AGGREGATES {
+            let mut next = e.clone();
+            next.file.inode = i as u64 + 1000;
+            add_file_batch(&mut batch, next);
+        }
+        assert_eq!(batch.events.len(), MAX_AGGREGATES);
+        assert_eq!(batch.dropped, 3);
+        add_file_batch(&mut batch, e.clone());
+        assert_eq!(batch.events[&(e.process_id, e.file, false)].count, 3);
+    }
+}
+
+#[cfg(test)]
+mod signal_contract_tests {
+    use super::*;
+    #[test]
+    fn signal_lifetime_resolution_and_json_contract() {
+        let sample = SignalSample {
+            timestamp_ns: 123456,
+            src_start: 1_000_000_000,
+            dst_start: 2_000_000_000,
+            src_pid: 42,
+            dst_pid: 43,
+            signal: libc::SIGUSR1,
+        };
+        let mut processes = HashMap::from([
+            (
+                42,
+                ProcessId {
+                    pid: 42,
+                    start_time_ticks: unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64,
+                },
+            ),
+            (
+                43,
+                ProcessId {
+                    pid: 43,
+                    start_time_ticks: (unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64) * 2,
+                },
+            ),
+        ]);
+        let event = resolve_signal(sample, &processes).unwrap();
+        assert_eq!(
+            (
+                event.timestamp_ns,
+                event.src_pid,
+                event.dst_pid,
+                event.signal
+            ),
+            (123456, 42, 43, libc::SIGUSR1)
+        );
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["source_id"]["pid"], 42);
+        assert_eq!(json["destination_id"]["pid"], 43);
+        assert!(
+            resolve_signal(
+                SignalSample {
+                    signal: 0,
+                    ..sample
+                },
+                &processes
+            )
+            .is_none()
+        );
+        processes.get_mut(&42).unwrap().start_time_ticks += 1;
+        assert!(resolve_signal(sample, &processes).is_none());
+        processes.get_mut(&42).unwrap().start_time_ticks -= 1;
+        processes.get_mut(&43).unwrap().start_time_ticks += 1;
+        assert!(resolve_signal(sample, &processes).is_none());
+        processes.remove(&43);
+        assert!(resolve_signal(sample, &processes).is_none());
+    }
+}

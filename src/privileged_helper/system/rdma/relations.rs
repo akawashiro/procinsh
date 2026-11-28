@@ -208,29 +208,6 @@ pub(super) fn build_rdma_relations(
     result
 }
 
-/// An unpaired user QP for encoder tests.
-#[cfg(test)]
-pub(in crate::privileged_helper::system) fn test_relation(qpn: u32) -> RdmaRelation {
-    use crate::ipc::rdma::{RdmaQpState, RdmaQpType};
-    RdmaRelation {
-        id: format!("rdma:ib0/1:{qpn}"),
-        endpoint: RdmaEndpoint {
-            owner: RdmaEndpointOwner::Unknown { pid: Some(1) },
-            device: "ib0".into(),
-            port: Some(1),
-            qpn,
-            qp_type: RdmaQpType::Rc,
-            state: RdmaQpState::Rts,
-        },
-        peer: None,
-        remote_qpn: Some(qpn + 1000),
-        cm: None,
-        remote_gid: None,
-        remote_hostname: None,
-        label: format!("RDMA RC QP {qpn}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use {
@@ -333,35 +310,31 @@ mod tests {
             &processes,
         );
         assert_eq!(result.len(), 3);
-        let json = serde_json::to_value(&result[0]).unwrap();
-        assert_eq!(json["id"], "rdma:ib0/1:524");
-        assert_eq!(json["peer"], serde_json::Value::Null);
-        assert_eq!(json["remote_qpn"], 650);
-        assert_eq!(json["remote_gid"], REMOTE);
-        assert_eq!(
-            json["endpoint"]["owner"],
-            serde_json::json!({"kind":"kernel","name":"rdma_cm"})
+        assert_eq!(result[0].id, "rdma:ib0/1:524");
+        assert!(result[0].peer.is_none());
+        assert_eq!(result[0].remote_qpn, Some(650));
+        assert_eq!(result[0].remote_gid, parse_ib_gid(REMOTE));
+        assert!(
+            matches!(&result[0].endpoint.owner, RdmaEndpointOwner::Kernel { name } if name == "rdma_cm")
+        );
+        assert_eq!(result[0].endpoint.qp_type, crate::ipc::rdma::RdmaQpType::Rc);
+        assert!(
+            matches!(&result[0].cm.as_ref().unwrap().owner, RdmaEndpointOwner::Kernel { name } if name == "rpcrdma")
         );
         assert_eq!(
-            json["endpoint"]["qp_type"],
-            serde_json::json!({"kind":"rc"})
+            result[0].cm.as_ref().unwrap().destination,
+            Some(crate::ipc::rdma::RdmaAddress::Inet {
+                ip: "10.10.10.1".parse().unwrap(),
+                port: 20049
+            })
         );
-        assert_eq!(
-            json["cm"]["owner"],
-            serde_json::json!({"kind":"kernel","name":"rpcrdma"})
-        );
-        assert_eq!(
-            json["cm"]["destination"],
-            serde_json::json!({"kind":"inet","ip":"10.10.10.1","port":20049})
-        );
-        assert_eq!(json["label"], "RDMA RC QP 524 → QP 650 10.10.10.1:20049");
-        assert_eq!(
-            serde_json::to_value(&result[1].endpoint.owner).unwrap(),
-            serde_json::json!({"kind":"unknown","pid":99})
-        );
-        assert_eq!(
-            serde_json::to_value(&result[2].endpoint.owner).unwrap(),
-            serde_json::json!({"kind":"process","process_id":{"pid":42,"start_time_ticks":7}})
+        assert_eq!(result[0].label, "RDMA RC QP 524 → QP 650 10.10.10.1:20049");
+        assert!(matches!(
+            &result[1].endpoint.owner,
+            RdmaEndpointOwner::Unknown { pid: Some(99) }
+        ));
+        assert!(
+            matches!(&result[2].endpoint.owner, RdmaEndpointOwner::Process { process_id } if *process_id == processes[&42])
         );
     }
 

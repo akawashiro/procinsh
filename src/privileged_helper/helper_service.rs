@@ -13,6 +13,9 @@
 //! | [`dispatch_helper_ipc_service`] | `pub(super)` | `fn dispatch_helper_ipc_service( state: &mut `[`HelperIpcService`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`MonitorResponse`]`>` |
 //! | [`serve_helper_ipc_service`] | `pub(super)` | `fn serve_helper_ipc_service( mut state: `[`HelperIpcService`]`, mut socket: `[`UnixStream`]`, ) -> `[`Result`]`<()>` |
 
+#[cfg(test)]
+use crate::test_support::process::create_target;
+
 use crate::ipc::{schema::*, transport};
 use crate::privileged_helper::{process, system};
 use anyhow::{Result, ensure};
@@ -287,7 +290,7 @@ mod lease_tests {
 
     #[test]
     fn unpolled_sessions_expire_and_release_collectors() {
-        use crate::privileged_helper::process::{create_target, observer_count_process_monitor};
+        use crate::privileged_helper::process::observer_count_process_monitor;
 
         let target = create_target("sleeping");
         let collectors = Arc::new(super::create_collector_manager(Duration::from_millis(100)));
@@ -318,7 +321,7 @@ mod exit_tests {
 
     #[test]
     fn closed_watch_delivers_final_process_exit_before_ending_session() {
-        use crate::privileged_helper::process::create_target;
+        use crate::test_support::process::create_target;
 
         let target = create_target("sleeping");
         let collectors = Arc::new(super::create_collector_manager(Duration::from_millis(20)));
@@ -358,5 +361,68 @@ mod exit_tests {
         assert!(data.exited);
         super::stop_collector_manager(&collectors);
         super::join_collection_workers(&collectors).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod subscription_contract_tests {
+    use super::*;
+    use crate::privileged_helper::process::observer_count_process_monitor;
+
+    #[test]
+    fn both_subscription_kinds_enforce_limits_release_and_expire() {
+        let target = create_target("sleeping");
+        for process in [true, false] {
+            let collectors = Arc::new(create_collector_manager(Duration::from_secs(1)));
+            let mut service = create_helper_ipc_service(collectors.clone());
+            let request = || {
+                if process {
+                    MonitorRequest::ObserveProcess { id: target.id }
+                } else {
+                    MonitorRequest::ObserveSystem
+                }
+            };
+            let mut sessions = Vec::new();
+            for _ in 0..32 {
+                let MonitorResponse::Started { session, .. } =
+                    dispatch_helper_ipc_service(&mut service, request()).unwrap()
+                else {
+                    panic!("session expected")
+                };
+                sessions.push(session);
+            }
+            assert!(
+                dispatch_helper_ipc_service(&mut service, request())
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("Too many viewers")
+            );
+            let session = sessions.pop().unwrap();
+            dispatch_helper_ipc_service(&mut service, MonitorRequest::Close { session }).unwrap();
+            assert!(
+                dispatch_helper_ipc_service(&mut service, MonitorRequest::Poll { session })
+                    .is_err()
+            );
+            assert!(matches!(
+                dispatch_helper_ipc_service(&mut service, request()).unwrap(),
+                MonitorResponse::Started { .. }
+            ));
+            for lease in service.sessions.values_mut() {
+                lease.polled = Instant::now() - SESSION_LEASE;
+            }
+            expire_helper_ipc_service(&mut service);
+            assert!(service.sessions.is_empty());
+            assert_eq!(observer_count_process_monitor(&collectors.monitoring), 0);
+            assert!(matches!(
+                dispatch_helper_ipc_service(&mut service, request()).unwrap(),
+                MonitorResponse::Started { .. }
+            ));
+            stop_collector_manager(&collectors);
+            assert!(dispatch_helper_ipc_service(&mut service, request()).is_err());
+            drop(service);
+            assert_eq!(observer_count_process_monitor(&collectors.monitoring), 0);
+            join_collection_workers(&collectors).unwrap();
+        }
     }
 }

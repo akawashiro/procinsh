@@ -63,6 +63,8 @@ pub(super) use memory::{enable_privacy, privacy_enabled};
 pub(super) use validate_process_id::read_process_id;
 pub(super) use validate_process_id::validate_process_id;
 
+#[cfg(test)]
+use crate::test_support::process::Target;
 pub(super) use auxv::read_auxiliary_vector;
 pub(super) use env::read_environment;
 pub(super) use fds::collect_file_descriptors;
@@ -78,14 +80,6 @@ pub(super) use socket_namespace::open_network_namespace;
 pub(super) use sockets::{
     collect_unix_socket_peers, parse_inet_socket_table, parse_unix_socket_table, read_socket_table,
 };
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-pub(super) use socket_metadata::require_socket_metadata;
-#[cfg(test)]
-use test_support::Target;
-#[cfg(test)]
-mod tests;
 
 /// Acquire only a currently executable mapping selected by its start address.
 pub(super) fn acquire_process_elf_ranges(
@@ -118,14 +112,16 @@ pub(in crate::privileged_helper) use socket_metadata::{
 #[cfg(test)]
 pub(in crate::privileged_helper) use monitoring::observer_count_process_monitor;
 
-#[cfg(test)]
-pub(in crate::privileged_helper) use test_support::create_network_namespace_target;
-
-#[cfg(test)]
-pub(in crate::privileged_helper) use test_support::create_target;
-
 fn permission_help(operation: &str, error: impl std::fmt::Display) -> String {
     format!(
         "{operation}: {error}. If access is denied, check the process owner, kernel.yama.ptrace_scope, and CAP_SYS_PTRACE. sudo is never run automatically."
     )
 }
+
+#[cfg(test)]
+use crate::test_support::process::{
+    assert_detached_target, create_network_namespace_target, create_target,
+};
+
+#[cfg(test)]
+mod tests;

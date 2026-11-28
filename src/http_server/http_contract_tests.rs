@@ -1,4 +1,4 @@
-use super::router::router;
+use crate::http_server::router::router;
 use axum::{Router, extract::Request};
 use std::{sync::Arc, time::Duration};
 
@@ -6,10 +6,15 @@ use axum::body::Body;
 use tower::ServiceExt;
 
 fn build_test_app() -> Router {
-    use crate::privileged_helper::state::create_app_state;
-
+    use crate::http_server::{hosts::create_host_registry, state::remote_app_state};
+    let client = super::scripted_helper(
+        "local",
+        super::create_tcp_listener("x", ("10.0.0.1", 100), ("10.0.0.2", 200)),
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+    );
+    let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
     router(
-        Arc::new(create_app_state(Duration::from_secs(1))),
+        Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
         "127.0.0.1:8080".parse().unwrap(),
     )
 }
@@ -219,46 +224,77 @@ async fn gzip_negotiation_and_resources() {
 }
 
 #[tokio::test]
-async fn gzip_sse_flushes_before_stream_ends() {
-    use axum::body::HttpBody;
-    let response = build_test_app()
-        .oneshot(
-            Request::builder()
-                .uri("/api/system/events")
-                .header("host", "localhost:8080")
-                .header("accept-encoding", "gzip")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.headers()["content-encoding"], "gzip");
-    let mut body = response.into_body();
-    use std::io::Write;
-    let mut decoder = flate2::write::GzDecoder::new(Vec::new());
-    let started = std::time::Instant::now();
-    let mut saw_snapshot = false;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx))
-                .await
-                .unwrap()
-                .unwrap()
-                .into_data()
-                .unwrap();
-            decoder.write_all(&frame).unwrap();
-            decoder.flush().unwrap();
-            let output = std::str::from_utf8(decoder.get_ref()).unwrap();
-            if !saw_snapshot && output.contains("event: snapshot\n") {
-                assert!(started.elapsed() < Duration::from_secs(2));
-                saw_snapshot = true;
-            }
-            if output.contains("event: activity\n") {
-                assert!(saw_snapshot);
+async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
+    use crate::{
+        http_server::{
+            client::create_monitor_client, hosts::create_host_registry, state::remote_app_state,
+        },
+        ipc::{model::system::SystemSnapshot, schema::*, transport},
+    };
+    use std::{os::unix::net::UnixStream, sync::Mutex};
+    let (application, mut peer) = UnixStream::pair().unwrap();
+    let closed = Arc::new(Mutex::new(Vec::new()));
+    let recorded = closed.clone();
+    let worker = std::thread::spawn(move || {
+        let snapshot = Arc::new(SystemSnapshot {
+            captured_at: 1,
+            ..Default::default()
+        });
+        let mut sent_gap = false;
+        while let Ok(request) = transport::read::<MonitorRequest>(&mut peer, MAX_REQUEST) {
+            let response: WireResponse = Ok(match request {
+                MonitorRequest::ObserveSystem => MonitorResponse::Started {
+                    session: 7,
+                    initial: MonitorEvent::AcquiredSnapshot(snapshot.clone()),
+                },
+                MonitorRequest::Poll { session: 7 } if !sent_gap => {
+                    sent_gap = true;
+                    MonitorResponse::Event {
+                        event: Some(MonitorEvent::AcquisitionGap {
+                            dropped: 3,
+                            snapshot: snapshot.clone(),
+                        }),
+                        closed: false,
+                    }
+                }
+                MonitorRequest::Poll { session: 7 } => MonitorResponse::Event {
+                    event: None,
+                    closed: true,
+                },
+                MonitorRequest::Close { session } => {
+                    recorded.lock().unwrap().push(session);
+                    MonitorResponse::Closed
+                }
+                _ => panic!("unexpected IPC request"),
+            });
+            if transport::send(&mut peer, &response, MAX_RESPONSE).is_err() {
                 break;
             }
         }
+    });
+    let client = create_monitor_client(application).unwrap();
+    let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
+    let app = router(
+        Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
+        "127.0.0.1:8080".parse().unwrap(),
+    );
+    let mut body = super::decode_sse_events(&app, "/api/system/events").await;
+    let (name, first) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "snapshot");
+    assert_eq!(first["kind"], "full");
+    let (name, gap) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "gap");
+    assert_eq!(gap["dropped_frames"], 3);
+    let (name, recovery) = super::receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "snapshot");
+    assert_eq!(recovery["kind"], "full");
+    assert_eq!(recovery["sequence"], 2);
+    assert!(recovery.get("base_sequence").is_none());
+    drop(body);
+    super::wait_until("native gap session closed", || {
+        closed.lock().unwrap().as_slice() == [7]
     })
-    .await
-    .expect("gzip must flush an open SSE stream");
+    .await;
+    drop(app);
+    worker.join().unwrap();
 }

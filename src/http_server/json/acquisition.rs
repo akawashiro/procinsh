@@ -28,10 +28,6 @@ use crate::ipc::{
     schema::ProcessId,
     stack::StackFrame,
 };
-#[cfg(test)]
-use crate::ipc::{history::HistoryPoint, model::process::ProcessObservation};
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::sync::Arc;
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
@@ -146,11 +142,7 @@ struct ProcessDetailSnapshotJson {
     summary: ProcessSummary,
     exited: bool,
     error: Option<String>,
-    #[cfg(test)]
-    observation: Option<ProcessObservation>,
     process_sample: ProcessSample,
-    #[cfg(test)]
-    history: VecDeque<HistoryPoint>,
     maps: Vec<SmapsEntry>,
     maps_error: Option<String>,
     maps_captured_at: Option<u64>,

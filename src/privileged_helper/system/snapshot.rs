@@ -7,17 +7,11 @@
 //! | [`collect_system_snapshot`] | `pub(super)` | `fn collect_system_snapshot() -> `[`SystemSnapshot`] |
 
 use super::rdma;
-#[cfg(test)]
-use crate::http_server::analysis::hardware::observation::HardwareSources;
 use crate::ipc::model::resource::{IpcIdentity, IpcKind};
 use crate::ipc::model::socket_types::FdKind;
-#[cfg(test)]
-use crate::ipc::model::socket_types::SocketState;
 use crate::ipc::model::socket_types::{
     AddressFamily, SocketConnectionStatus, SocketProtocol, SocketType,
 };
-#[cfg(test)]
-use crate::ipc::model::system::FdRelation;
 use crate::ipc::model::system::{FdEndpoint, NeighborSnapshot, ProcessSnapshot, SystemSnapshot};
 use crate::{
     ipc::{acquisition::ProcessSummary, model::sockets::SocketInfo, schema::ProcessId},
@@ -30,12 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(not(test))]
 struct HardwareSources {
     sys: std::path::PathBuf,
     proc: std::path::PathBuf,
 }
-#[cfg(not(test))]
 impl Default for HardwareSources {
     fn default() -> Self {
         Self {
@@ -74,32 +66,6 @@ fn add_remote_gids(
             .collect(),
         namespace: (own.dev(), own.ino()),
     });
-    #[cfg(test)]
-    apply_remote_gids(
-        &mut result.fd_relations,
-        &neighbors,
-        _inode_ns,
-        (own.dev(), own.ino()),
-    );
-}
-
-/// Sets `remote_gid` of network destinations whose socket is in namespace `own`.
-#[cfg(test)]
-fn apply_remote_gids(
-    relations: &mut [FdRelation],
-    neighbors: &HashMap<std::net::IpAddr, String>,
-    inode_ns: &HashMap<u64, (u64, u64)>,
-    own: (u64, u64),
-) {
-    for relation in relations {
-        let same_namespace = inode_ns.get(&relation.endpoint.resource.inode) == Some(&own);
-        if let Some(socket) = &mut relation.socket
-            && socket.network_peer
-            && same_namespace
-        {
-            socket.remote_gid = socket.remote.and_then(|r| neighbors.get(&r.ip).cloned());
-        }
-    }
 }
 
 fn process_from_summary(summary: ProcessSummary, parent_id: Option<ProcessId>) -> ProcessSnapshot {
@@ -124,16 +90,6 @@ pub(super) fn collect_system_snapshot() -> SystemSnapshot {
 
 /// Collects with hardware read from `sources`, which tests point at fixtures.
 fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnapshot {
-    #[cfg(test)]
-    use crate::http_server::analysis::hardware::finish_device_handle_collector;
-    #[cfg(test)]
-    use crate::http_server::analysis::hardware::observation::acquired_hardware_sources;
-    #[cfg(test)]
-    use crate::http_server::analysis::hardware::observation::handles_hardware_observation;
-    #[cfg(test)]
-    use crate::http_server::analysis::hardware::observation::observe_hardware_observation;
-    #[cfg(test)]
-    use crate::http_server::analysis::hardware::observe_device_handle_collector;
     use {
         crate::ipc::model::resource::device_id_from_stat,
         crate::ipc::model::socket_types::fd_access_from_flags,
@@ -146,27 +102,14 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
         captured_at: crate::privileged_helper::timestamp_ms(),
         ..Default::default()
     };
-    #[cfg(not(test))]
-    {
-        result.raw_hardware =
-            super::hardware_capture::collect_hardware_files(&sources.sys, &sources.proc);
-    }
-    #[cfg(test)]
-    {
-        result.raw_hardware =
-            super::acquisition::collect_hardware_files(&sources.sys, &sources.proc);
-    }
+    result.raw_hardware =
+        super::hardware_capture::collect_hardware_files(&sources.sys, &sources.proc);
     if result.raw_hardware.truncated {
         result
             .warnings
             .push("Hardware acquisition size limit reached".into());
     }
-    #[cfg(test)]
-    let acquired = acquired_hardware_sources(result.raw_hardware.clone());
-    #[cfg(test)]
-    let hardware = observe_hardware_observation(&acquired);
-    #[cfg(test)]
-    let mut handles = handles_hardware_observation(&hardware, &acquired);
+
     let summaries = match process::collect_processes() {
         Ok(v) => v,
         Err(e) => {
@@ -298,13 +241,6 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
                             result
                                 .raw_device_handles
                                 .push((n.identity, number, meta.rdev()));
-                            #[cfg(test)]
-                            observe_device_handle_collector(
-                                &mut handles,
-                                n.identity,
-                                number,
-                                meta.rdev(),
-                            );
                         }
                         continue;
                     };
@@ -421,10 +357,7 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
         .into_iter()
         .map(|(id, meta)| (id, meta.connection_status))
         .collect();
-    #[cfg(test)]
-    {
-        truncated |= crate::http_server::analysis::relations::build_ipc_relations(&mut result);
-    }
+
     add_remote_gids(&mut result, &inode_ns, sources);
     let pids = result
         .processes
@@ -439,13 +372,7 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
     result.rdma_ports = observed.ports;
     result.rdma_relations = observed.relations;
     result.warnings.extend(observed.warnings);
-    #[cfg(test)]
-    {
-        let live = result.processes.iter().map(|p| p.identity).collect();
-        result.device_handles = finish_device_handle_collector(handles, &live);
-        result.hardware_devices = hardware.devices;
-        result.hardware_paths = hardware.paths;
-    }
+
     if denied > 0 {
         result
             .warnings
@@ -458,126 +385,3 @@ fn collect_system_snapshot_from_sources(sources: &HardwareSources) -> SystemSnap
     }
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use {
-        super::*,
-        crate::ipc::model::{
-            socket_types::FdAccess,
-            system::{FdEndpoint, FdRelation, SocketEndpoint},
-        },
-    };
-
-    #[test]
-    fn remote_gids_apply_only_to_destinations_of_the_collector_namespace() {
-        use crate::ipc::model::resource::device_id_from_stat;
-
-        use crate::ipc::model::sockets::SocketInfo;
-        let info = SocketInfo {
-            protocol: SocketProtocol::Tcp {
-                family: AddressFamily::Ipv4,
-            },
-            state: Some(SocketState::Established),
-            local: Some("10.10.10.2:5000".parse().unwrap()),
-            remote: Some("10.10.10.1:20049".parse().unwrap()),
-            path: None,
-            peer_inode: None,
-        };
-        let relation = |inode: u64| FdRelation {
-            id: inode.to_string(),
-            endpoint: FdEndpoint {
-                process_id: ProcessId {
-                    pid: 1,
-                    start_time_ticks: 1,
-                },
-                fd: 3,
-                fd_count: 1,
-                resource: IpcIdentity {
-                    kind: IpcKind::Socket,
-                    device: device_id_from_stat(0),
-                    inode,
-                },
-                kind: FdKind::Socket,
-                access: FdAccess::ReadWrite,
-                connection_status: None,
-            },
-            peer: None,
-            label: String::new(),
-            socket: Some(SocketEndpoint::from(&info)),
-            candidate: false,
-            shared: false,
-        };
-        let mut relations = [relation(1), relation(2)];
-        let neighbors = HashMap::from([(
-            "10.10.10.1".parse().unwrap(),
-            "fe80:0000:0000:0000:f452:1403:0080:de51".to_owned(),
-        )]);
-        let namespaces = HashMap::from([(1, (5, 100)), (2, (5, 200))]);
-        apply_remote_gids(&mut relations, &neighbors, &namespaces, (5, 100));
-        let gid = |r: &FdRelation| r.socket.as_ref().unwrap().remote_gid.clone();
-        assert_eq!(
-            gid(&relations[0]).as_deref(),
-            Some("fe80:0000:0000:0000:f452:1403:0080:de51")
-        );
-        assert_eq!(
-            gid(&relations[1]),
-            None,
-            "another namespace has its own neighbors"
-        );
-        assert_eq!(
-            serde_json::to_value(relations[1].socket.as_ref().unwrap()).unwrap()["remote_gid"],
-            serde_json::Value::Null
-        );
-    }
-
-    #[test]
-    fn socket_destination_classification() {
-        use crate::ipc::model::socket_types::socket_protocol_from_codes;
-
-        use crate::ipc::model::sockets::SocketInfo;
-        let mut info = SocketInfo {
-            protocol: SocketProtocol::Tcp {
-                family: AddressFamily::Ipv6,
-            },
-            state: Some(SocketState::Established),
-            local: Some("[::1]:5000".parse().unwrap()),
-            remote: Some("[2001:db8::1]:443".parse().unwrap()),
-            path: None,
-            peer_inode: None,
-        };
-        let endpoint = SocketEndpoint::from(&info);
-        assert!(endpoint.network_peer);
-        assert_eq!(
-            serde_json::to_value(endpoint).unwrap()["remote"],
-            serde_json::json!({"ip":"2001:db8::1","port":443})
-        );
-        info.state = Some(SocketState::Listen);
-        assert!(!SocketEndpoint::from(&info).network_peer);
-        info.protocol = SocketProtocol::Udp {
-            family: AddressFamily::Ipv4,
-        };
-        info.state = Some(SocketState::Unconnected);
-        for address in ["0.0.0.0:0", "127.0.0.1:0", "[::]:123"] {
-            info.remote = Some(address.parse().unwrap());
-            assert!(!SocketEndpoint::from(&info).network_peer);
-        }
-        info.remote = None;
-        assert!(!SocketEndpoint::from(&info).network_peer);
-        info.protocol = SocketProtocol::Unix {
-            socket_type: SocketType::Unknown(0),
-        };
-        assert!(!SocketEndpoint::from(&info).network_peer);
-        info.protocol = socket_protocol_from_codes(
-            libc::AF_INET as u32,
-            libc::SOCK_RAW as u32,
-            libc::IPPROTO_TCP as u32,
-        );
-        info.remote = Some("127.0.0.1:443".parse().unwrap());
-        assert!(!SocketEndpoint::from(&info).network_peer);
-    }
-}
-
-#[cfg(test)]
-#[path = "snapshot_tests.rs"]
-mod fixture_tests;

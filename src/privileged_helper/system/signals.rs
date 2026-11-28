@@ -13,12 +13,8 @@
 //! Drained observations use [`SignalSample`]; main matches them against captured process identities.
 
 use crate::ipc::model::system::SystemSnapshot;
-#[cfg(test)]
-use crate::{ipc::schema::ProcessId, privileged_helper::process::ticks_per_second};
 use anyhow::{Context, Result};
 use libbpf_rs::{MapCore, MapFlags, ObjectBuilder, RingBufferBuilder};
-#[cfg(test)]
-use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -26,8 +22,6 @@ use std::sync::{
 
 const MAX_EVENTS: usize = 1024;
 
-#[cfg(test)]
-use crate::http_server::analysis::activity::resolve_signal;
 use crate::ipc::activity::SignalSample;
 /// Owns the signal_generate hook and a bounded batch of process-level observations.
 /// At most 1024 events are retained between service drains. Excess events contribute
@@ -136,51 +130,13 @@ mod tests {
         bytes[28..32].copy_from_slice(&43u32.to_ne_bytes());
         bytes[32..36].copy_from_slice(&libc::SIGUSR1.to_ne_bytes());
         let sample = decode_signal(&bytes).unwrap();
-        let mut processes = HashMap::from([
-            (
-                42,
-                ProcessId {
-                    pid: 42,
-                    start_time_ticks: ticks_per_second() as u64,
-                },
-            ),
-            (
-                43,
-                ProcessId {
-                    pid: 43,
-                    start_time_ticks: ticks_per_second() as u64 * 2,
-                },
-            ),
-        ]);
-        let event = resolve_signal(sample, &processes).unwrap();
         assert_eq!(
-            (
-                event.timestamp_ns,
-                event.src_pid,
-                event.dst_pid,
-                event.signal
-            ),
-            (123456, 42, 43, libc::SIGUSR1)
+            (sample.timestamp_ns, sample.src_start, sample.dst_start),
+            (123456, 1_000_000_000, 2_000_000_000)
         );
-        let json = serde_json::to_value(&event).unwrap();
-        assert_eq!(json["source_id"]["pid"], 42);
-        assert_eq!(json["destination_id"]["pid"], 43);
-        assert!(
-            resolve_signal(
-                SignalSample {
-                    signal: 0,
-                    ..sample
-                },
-                &processes
-            )
-            .is_none()
+        assert_eq!(
+            (sample.src_pid, sample.dst_pid, sample.signal),
+            (42, 43, libc::SIGUSR1)
         );
-        processes.get_mut(&42).unwrap().start_time_ticks += 1;
-        assert!(resolve_signal(sample, &processes).is_none());
-        processes.get_mut(&42).unwrap().start_time_ticks -= 1;
-        processes.get_mut(&43).unwrap().start_time_ticks += 1;
-        assert!(resolve_signal(sample, &processes).is_none());
-        processes.remove(&43);
-        assert!(resolve_signal(sample, &processes).is_none());
     }
 }

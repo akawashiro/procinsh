@@ -15,14 +15,8 @@
 //! | [`process_monitor_is_stopped`] | `pub(in crate::privileged_helper)` | `fn process_monitor_is_stopped(state: &`[`ProcessMonitor`]`) -> bool` |
 //! | [`join_process_collectors`] | `pub(in crate::privileged_helper)` | `fn join_process_collectors(state: &`[`ProcessMonitor`]`) -> `[`Result`]`<()>` |
 
-#[cfg(test)]
-use crate::http_server::model::process::{initial_observation, next_observation};
-#[cfg(test)]
-use std::collections::VecDeque;
 // Session handles and lifecycle methods are re-exported by the process façade.
-#[cfg(test)]
-use crate::http_server::analysis::history;
-use {super::sampling::capture_sample, crate::ipc::model::process::ProcessSample};
+use super::sampling::capture_sample;
 
 use crate::{
     ipc::{model::memory::MemoryMap, schema::ProcessId},
@@ -113,7 +107,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
     };
 
-    let (mut target, mut _previous_sample) = capture_target(id)?;
+    let mut target = capture_target(id)?;
     // Cache structural mappings for the sampler, updating them at each map refresh.
     let mut structural_maps: Vec<MemoryMap> =
         target.maps.iter().map(|m| m.mapping.clone()).collect();
@@ -172,13 +166,6 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                 }
                 match capture_sample(id) {
                     Ok(current) => {
-                        #[cfg(test)]
-                        {
-                            let o = next_observation(&_previous_sample, &current);
-                            _previous_sample = current.clone();
-                            history::append_history_observation(&mut target.history, &o);
-                            target.observation = Some(o);
-                        }
                         target.process_sample = current;
                         if target.error.take().is_some() {
                             log::info!("observation recovered pid={}", id.pid);
@@ -237,27 +224,18 @@ pub(in crate::privileged_helper) fn join_process_collectors(state: &ProcessMonit
     Ok(())
 }
 
-fn capture_target(id: ProcessId) -> Result<(ProcessDetailSnapshot, ProcessSample)> {
+fn capture_target(id: ProcessId) -> Result<ProcessDetailSnapshot> {
     process::validate_process_id(id)?;
     let stat = procfs::read_process_stat(&format!("/proc/{}/stat", id.pid))?;
     let summary = process::collect_process_summary(&stat, &read_uid_to_username_map());
     ensure!(summary.identity == id, "Process exited (PID reused)");
     let sample = capture_sample(id)?;
-    #[cfg(test)]
-    let observation = initial_observation(&sample);
-    #[cfg(test)]
-    let mut history = VecDeque::new();
-    #[cfg(test)]
-    history::append_history_observation(&mut history, &observation);
+
     let mut target = ProcessDetailSnapshot {
         summary,
-        process_sample: sample.clone(),
+        process_sample: sample,
         exited: false,
         error: None,
-        #[cfg(test)]
-        observation: Some(observation),
-        #[cfg(test)]
-        history,
         maps: Vec::new(),
         maps_error: None,
         maps_captured_at: None,
@@ -268,7 +246,7 @@ fn capture_target(id: ProcessId) -> Result<(ProcessDetailSnapshot, ProcessSample
     };
     refresh_maps(&mut target);
     process::validate_process_id(id)?;
-    Ok((target, sample))
+    Ok(target)
 }
 
 fn refresh_maps(target: &mut ProcessDetailSnapshot) {

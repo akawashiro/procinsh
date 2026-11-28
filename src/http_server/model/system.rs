@@ -189,3 +189,56 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::NeighborSnapsho
         NeighborSnapshotJson::deserialize(d)
     }
 }
+
+#[cfg(test)]
+mod acquisition_contract_tests {
+    use crate::ipc::model::{
+        socket_types::{AddressFamily, SocketProtocol, SocketState, SocketType},
+        system::SocketEndpoint,
+    };
+    #[test]
+    fn socket_destination_classification() {
+        use crate::ipc::model::socket_types::socket_protocol_from_codes;
+
+        use crate::ipc::model::sockets::SocketInfo;
+        let mut info = SocketInfo {
+            protocol: SocketProtocol::Tcp {
+                family: AddressFamily::Ipv6,
+            },
+            state: Some(SocketState::Established),
+            local: Some("[::1]:5000".parse().unwrap()),
+            remote: Some("[2001:db8::1]:443".parse().unwrap()),
+            path: None,
+            peer_inode: None,
+        };
+        let endpoint = SocketEndpoint::from(&info);
+        assert!(endpoint.network_peer);
+        assert_eq!(
+            serde_json::to_value(endpoint).unwrap()["remote"],
+            serde_json::json!({"ip":"2001:db8::1","port":443})
+        );
+        info.state = Some(SocketState::Listen);
+        assert!(!SocketEndpoint::from(&info).network_peer);
+        info.protocol = SocketProtocol::Udp {
+            family: AddressFamily::Ipv4,
+        };
+        info.state = Some(SocketState::Unconnected);
+        for address in ["0.0.0.0:0", "127.0.0.1:0", "[::]:123"] {
+            info.remote = Some(address.parse().unwrap());
+            assert!(!SocketEndpoint::from(&info).network_peer);
+        }
+        info.remote = None;
+        assert!(!SocketEndpoint::from(&info).network_peer);
+        info.protocol = SocketProtocol::Unix {
+            socket_type: SocketType::Unknown(0),
+        };
+        assert!(!SocketEndpoint::from(&info).network_peer);
+        info.protocol = socket_protocol_from_codes(
+            libc::AF_INET as u32,
+            libc::SOCK_RAW as u32,
+            libc::IPPROTO_TCP as u32,
+        );
+        info.remote = Some("127.0.0.1:443".parse().unwrap());
+        assert!(!SocketEndpoint::from(&info).network_peer);
+    }
+}

@@ -15,14 +15,7 @@
 use super::perf::PerfEventReader;
 use super::sample::monotonic_ns;
 #[cfg(test)]
-use crate::http_server::analysis::snapshot::{
-    symbol::{ElfCache, SymbolInfo, elf_address, instruction_address, resolve_frame},
-    unwind::StackUnwinder,
-};
-#[cfg(test)]
 use crate::ipc::acquisition::SampleSource;
-#[cfg(test)]
-use crate::ipc::stack::StackFrame;
 use crate::{
     ipc::{
         model::memory::{MappingSnapshot, MemoryMap},
@@ -86,10 +79,6 @@ pub(in crate::privileged_helper::process) struct Sampler {
     id: ProcessId,
     executable_header: Option<[u8; 20]>,
     threads: BTreeMap<i32, Thread>,
-    #[cfg(test)]
-    symbols: ElfCache,
-    #[cfg(test)]
-    unwind: StackUnwinder,
     next_ptrace: Option<Instant>,
     context: Arc<MappingSnapshot>,
 }
@@ -98,10 +87,6 @@ pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId) -> Sa
         id,
         executable_header: executable_header(id),
         threads: BTreeMap::new(),
-        #[cfg(test)]
-        symbols: ElfCache::default(),
-        #[cfg(test)]
-        unwind: StackUnwinder::default(),
         next_ptrace: None,
         context: Arc::new(MappingSnapshot {
             epoch: 0,
@@ -127,17 +112,9 @@ fn capture_ptrace_sampler(state: &mut Sampler, maps: &[MemoryMap]) -> Result<()>
         thread.ptrace_error = None;
         thread.latest.error = thread.setup_error.clone();
         match super::ptrace::capture_thread_snapshot(tid, maps) {
-            Ok(sample) => process_sample(
-                state.id,
-                #[cfg(test)]
-                &mut state.unwind,
-                #[cfg(test)]
-                &mut state.symbols,
-                thread,
-                sample,
-                maps,
-                Arc::clone(&state.context),
-            ),
+            Ok(sample) => {
+                process_sample(state.id, thread, sample, maps, Arc::clone(&state.context))
+            }
             Err(error) => {
                 let message = format!("ptrace sampling: {error:#}");
                 thread.ptrace_error = Some(message.clone());
@@ -158,12 +135,6 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
     state: &mut Sampler,
     maps: &[MemoryMap],
 ) -> Result<()> {
-    #[cfg(test)]
-    use crate::http_server::analysis::snapshot::symbol::cache_elf_symbols_from_bytes;
-    #[cfg(test)]
-    use crate::http_server::analysis::snapshot::symbol::lookup_elf_symbols;
-    #[cfg(test)]
-    use crate::http_server::analysis::snapshot::unwind::refresh_stack_unwinder;
     use {
         crate::privileged_helper::process::snapshot::perf::context_switch_perf_event_reader,
         crate::privileged_helper::process::snapshot::perf::drain_perf_event_reader,
@@ -177,17 +148,7 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
             maps: maps.to_vec(),
         });
     }
-    #[cfg(test)]
-    {
-        for map in maps.iter().filter(|map| map.executable && map.inode != 0) {
-            if lookup_elf_symbols(&state.symbols, map).is_none()
-                && let Some(file) = process::mapped_file::read_mapped_elf_file(state.id, map)
-            {
-                cache_elf_symbols_from_bytes(&mut state.symbols, map, file);
-            }
-        }
-        refresh_stack_unwinder(&mut state.unwind, maps, &state.symbols);
-    }
+
     let mut alive = BTreeSet::new();
     for tid in super::super::threads::collect_thread_ids(state.id)? {
         let Ok(stat) =
@@ -262,17 +223,7 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
         if let Some(sample) = newest
             && thread.sampled_ns.is_none_or(|time| sample.time_ns > time)
         {
-            process_sample(
-                state.id,
-                #[cfg(test)]
-                &mut state.unwind,
-                #[cfg(test)]
-                &mut state.symbols,
-                thread,
-                sample,
-                maps,
-                Arc::clone(&state.context),
-            );
+            process_sample(state.id, thread, sample, maps, Arc::clone(&state.context));
         }
     }
     state.threads.retain(|tid, _| alive.contains(tid));
@@ -319,20 +270,11 @@ pub(in crate::privileged_helper::process) fn latest_sampler(state: &Sampler) -> 
 
 fn process_sample(
     id: ProcessId,
-    #[cfg(test)] unwind: &mut StackUnwinder,
-    #[cfg(test)] symbols: &mut ElfCache,
     thread: &mut Thread,
     mut sample: super::sample::RawSample,
     maps: &[MemoryMap],
     context: Arc<MappingSnapshot>,
 ) {
-    #[cfg(test)]
-    use crate::http_server::analysis::snapshot::symbol::lookup_elf_symbols;
-    #[cfg(test)]
-    use crate::http_server::analysis::snapshot::unwind::unwind_stack;
-
-    #[cfg(test)]
-    use crate::ipc::model::memory::memory_map_contains;
     use {
         crate::ipc::registers::pc_register_set,
         crate::privileged_helper::process::snapshot::instruction_bytes::capture_instruction_bytes,
@@ -347,23 +289,7 @@ fn process_sample(
     thread.code_pac_mask = sample.registers.code_pac_mask.or(thread.code_pac_mask);
     sample.registers.code_pac_mask = thread.code_pac_mask;
     let r = &sample.registers;
-    #[cfg(test)]
-    let (frames, reason) = {
-        let (mut frames, reason) = unwind_stack(&mut *unwind, r, maps, &sample.stack);
-        for (index, frame) in frames.iter_mut().enumerate() {
-            let address = instruction_address(frame.address, index > 0);
-            let info = maps
-                .iter()
-                .find(|m| memory_map_contains(m, address) && m.inode != 0)
-                .and_then(|map| {
-                    let elf = lookup_elf_symbols(symbols, map)?;
-                    resolve_frame(elf_address(address, map, &elf, procfs::page_size())?, &elf)
-                });
-            apply_symbol_info(frame, info);
-        }
-        (frames, reason)
-    };
-    #[cfg(not(test))]
+
     let (frames, reason) = (Vec::new(), String::new());
     let code = capture_instruction_bytes(id, pc_register_set(r), maps);
     let age = monotonic_ns().saturating_sub(sample.time_ns) / 1_000_000;
@@ -378,11 +304,6 @@ fn process_sample(
         sample_age_ms: Some(age),
         cpu: sample.cpu,
         lost_samples: lost,
-        #[cfg(test)]
-        registers: crate::http_server::analysis::snapshot::registers::classify_sample_registers(
-            r, maps,
-        ),
-        #[cfg(not(test))]
         registers: Vec::new(),
         raw_registers: Some(r.clone()),
         stack_bytes: sample.stack.clone(),
@@ -393,54 +314,6 @@ fn process_sample(
         unwind_stop: reason,
         error: thread.latest.error.clone(),
     };
-}
-
-// Replace all resolved fields so repeated application cannot append inline frames
-// or preserve stale data from an earlier resolution.
-#[cfg(test)]
-fn apply_symbol_info(frame: &mut StackFrame, info: Option<SymbolInfo>) {
-    let info = info.unwrap_or_default();
-    frame.symbol = info.name;
-    frame.symbol_offset = info.offset.map(|offset| format!("0x{offset:x}"));
-    frame.source_file = info.file;
-    frame.line = info.line;
-    frame.inline_frames = info.inline_frames;
-}
-
-#[cfg(test)]
-mod tests {
-    use {super::*, crate::ipc::stack::SourceFrame};
-
-    #[test]
-    fn applying_symbols_replaces_fields_and_preserves_json_contract() {
-        use crate::http_server::analysis::snapshot::stack::create_raw_stack_frame;
-
-        let mut frame = create_raw_stack_frame(0x1234);
-        let info = SymbolInfo {
-            name: Some("inner".into()),
-            offset: Some(0xa),
-            file: Some("test.c".into()),
-            line: Some(12),
-            inline_frames: vec![SourceFrame {
-                function: Some("inner".into()),
-                file: Some("test.c".into()),
-                line: Some(12),
-            }],
-        };
-        apply_symbol_info(&mut frame, Some(info.clone()));
-        let once = frame.clone();
-        apply_symbol_info(&mut frame, Some(info));
-        assert_eq!(frame, once);
-        assert_eq!(
-            serde_json::to_value(&frame).unwrap(),
-            serde_json::json!({
-                "address": "0x0000000000001234", "symbol": "inner", "symbol_offset": "0xa", "source_file": "test.c", "line": 12,
-                "inline_frames": [{"function": "inner", "file": "test.c", "line": 12}]
-            })
-        );
-        apply_symbol_info(&mut frame, None);
-        assert_eq!(frame, create_raw_stack_frame(0x1234));
-    }
 }
 
 #[cfg(test)]
@@ -524,8 +397,7 @@ mod live_tests {
     #[test]
     fn live_sleeping_bootstrap_and_perf_handoff() {
         use crate::privileged_helper::process::{
-            create_target, snapshot::perf::open_perf_event_reader,
-            test_support::assert_detached_target,
+            assert_detached_target, create_target, snapshot::perf::open_perf_event_reader,
         };
 
         let target = create_target("sleeping");
@@ -535,30 +407,12 @@ mod live_tests {
         let first = super::latest_sampler(&sampler)[0].clone();
         assert_eq!(first.sample_source, Some(SampleSource::Ptrace), "{first:?}");
         assert_eq!(
-            serde_json::to_value(&first).unwrap()["architecture"],
-            std::env::consts::ARCH
+            first.raw_registers.as_ref().unwrap().values.len(),
+            crate::ipc::registers::RegisterSet::COUNT
         );
-        assert_eq!(
-            first.registers.len(),
-            if cfg!(target_arch = "aarch64") {
-                if first.raw_registers.as_ref().unwrap().flags_available {
-                    34
-                } else {
-                    33
-                }
-            } else {
-                18
-            }
-        );
+        assert!(first.executable_header.is_some());
         assert!(first.cpu.is_none());
-        assert!(
-            first
-                .call_stack
-                .iter()
-                .any(|frame| frame.symbol.as_deref() == Some("main")),
-            "{:?}",
-            first.call_stack
-        );
+        assert!(!first.stack_bytes.is_empty());
         assert_detached_target(&target);
         open_perf_event_reader(target.id.pid)
             .expect("perf access is required in the Docker test container");
@@ -586,9 +440,7 @@ mod live_tests {
 
     #[test]
     fn periodic_ptrace_waits_for_deadline_and_refreshes_sleeping_thread() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
@@ -622,9 +474,7 @@ mod live_tests {
 
     #[test]
     fn periodic_ptrace_captures_all_threads_including_newly_discovered_threads() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("threads");
         let maps = process::maps::read_maps(target.id).unwrap();
@@ -670,9 +520,7 @@ mod live_tests {
 
     #[test]
     fn periodic_ptrace_failure_preserves_sample_and_retries_only_when_due() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
@@ -732,9 +580,7 @@ mod live_tests {
 
     #[test]
     fn sample_ordering_preserves_bootstrap_then_accepts_newer_perf() {
-        use crate::privileged_helper::process::{
-            create_target, test_support::assert_detached_target,
-        };
+        use crate::privileged_helper::process::{assert_detached_target, create_target};
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
@@ -752,8 +598,6 @@ mod live_tests {
         };
         process_sample(
             target.id,
-            &mut sampler.unwind,
-            &mut sampler.symbols,
             thread,
             sample,
             &maps,
@@ -771,8 +615,6 @@ mod live_tests {
         };
         process_sample(
             target.id,
-            &mut sampler.unwind,
-            &mut sampler.symbols,
             thread,
             sample,
             &maps,
@@ -787,9 +629,8 @@ mod live_tests {
     #[test]
     fn live_blocked_samples_refresh_known_registers_and_bound_deep_stacks() {
         use crate::privileged_helper::process::{
-            create_target,
+            assert_detached_target, create_target,
             snapshot::perf::{context_switch_perf_event_reader, open_perf_event_reader},
-            test_support::assert_detached_target,
         };
 
         let target = create_target("blocked_stack");
@@ -808,31 +649,23 @@ mod live_tests {
             let sample = &super::latest_sampler(&sampler)[0];
             if sample.sample_source == Some(SampleSource::ContextSwitch { preempted: false }) {
                 assert!(sample.error.is_none(), "{:?}", sample.error);
-                let names = if cfg!(target_arch = "aarch64") {
-                    ["X19", "X20", "X21", "X22"]
+                let indices = if cfg!(target_arch = "aarch64") {
+                    [19, 20, 21, 22]
                 } else {
-                    ["R12", "R13", "R14", "R15"]
+                    [20, 21, 22, 23]
                 };
-                for (name, expected) in [
-                    (names[0], 0x12345678u64),
-                    (names[1], 0x23456789),
-                    (names[2], 0x3456789a),
-                    (names[3], 0x456789ab),
-                ] {
-                    let register = sample.registers.iter().find(|r| r.name == name).unwrap();
-                    assert_eq!(register.value, expected);
+                for (index, expected) in
+                    indices
+                        .into_iter()
+                        .zip([0x12345678u64, 0x23456789, 0x3456789a, 0x456789ab])
+                {
+                    assert_eq!(
+                        sample.raw_registers.as_ref().unwrap().values[index],
+                        expected
+                    );
                 }
-                assert!(
-                    sample
-                        .call_stack
-                        .iter()
-                        .any(|f| f.symbol.as_deref() == Some("blocked_leaf"))
-                );
-                complete |= sample
-                    .call_stack
-                    .iter()
-                    .any(|f| f.symbol.as_deref() == Some("main"));
-                truncated |= sample.unwind_stop.contains("stack snapshot exhausted");
+                complete |= !sample.stack_bytes.is_empty();
+                truncated |= sample.stack_bytes.len() == 16384;
                 if sample.sampled_at != previous {
                     updates += 1;
                     previous = sample.sampled_at;
@@ -846,7 +679,7 @@ mod live_tests {
             super::latest_sampler(&sampler)
         );
         eprintln!(
-            "Blocked fixture: {updates} distinct updates in 3s; R12–R15 matched; complete and bounded deep stacks verified"
+            "Blocked fixture: {updates} distinct updates in 3s; callee-saved values matched; bounded raw stacks verified"
         );
         assert_detached_target(&target);
     }
@@ -854,8 +687,7 @@ mod live_tests {
     #[test]
     fn live_busy_and_recursive_samples_advance_without_tracing() {
         use crate::privileged_helper::process::{
-            create_target, snapshot::perf::open_perf_event_reader,
-            test_support::assert_detached_target,
+            assert_detached_target, create_target, snapshot::perf::open_perf_event_reader,
         };
 
         for name in [
@@ -876,41 +708,11 @@ mod live_tests {
             });
             let first = super::latest_sampler(&sampler)[0].clone();
             assert_eq!(
-                first.registers.len(),
-                if cfg!(target_arch = "aarch64") {
-                    if first.raw_registers.as_ref().unwrap().flags_available {
-                        34
-                    } else {
-                        33
-                    }
-                } else {
-                    18
-                }
+                first.raw_registers.as_ref().unwrap().values.len(),
+                crate::ipc::registers::RegisterSet::COUNT
             );
             assert!(!first.disassembly.as_ref().unwrap().bytes.is_empty());
-            if name.starts_with("recursive") {
-                assert!(first.call_stack.len() >= 4, "{:?}", first.call_stack);
-                assert!(
-                    first
-                        .call_stack
-                        .iter()
-                        .any(|f| f.symbol.as_deref() == Some("main")),
-                    "{:?}",
-                    first.call_stack
-                );
-                assert!(
-                    first
-                        .call_stack
-                        .iter()
-                        .any(|f| f.source_file.is_some() && f.line.is_some())
-                );
-                assert!(
-                    first
-                        .call_stack
-                        .iter()
-                        .any(|f| f.symbol.as_deref() == Some("foo"))
-                );
-            }
+            assert!(!first.stack_bytes.is_empty());
             poll_until(&mut sampler, &maps, |s| {
                 super::latest_sampler(s)[0].sampled_at > first.sampled_at
             });
@@ -921,13 +723,12 @@ mod live_tests {
     }
 
     #[test]
-    fn live_no_fp_unwinds_across_shared_library_and_libc() {
+    fn live_no_fp_captures_registers_and_stack_in_libc() {
         use crate::{
             ipc::model::memory::memory_map_contains,
             privileged_helper::process::{
-                create_target,
+                assert_detached_target, create_target,
                 snapshot::perf::{context_switch_perf_event_reader, open_perf_event_reader},
-                test_support::assert_detached_target,
             },
         };
 
@@ -938,26 +739,18 @@ mod live_tests {
         let maps = process::maps::read_maps(target.id).unwrap();
         let mut sampler = super::create_sampler(target.id);
         poll_until(&mut sampler, &maps, |s| {
-            let latest = super::latest_sampler(s);
-            latest.iter().any(|sample| {
-                sample
-                    .call_stack
-                    .iter()
-                    .filter(|f| f.symbol.as_deref() == Some("shared_recurse"))
-                    .count()
-                    >= 13
-                    && sample
-                        .call_stack
-                        .iter()
-                        .any(|f| f.symbol.as_deref() == Some("main"))
-                    && sample.call_stack.iter().any(|f| {
-                        maps.iter().any(|map| {
-                            memory_map_contains(map, f.address)
-                                && map
-                                    .pathname
-                                    .as_deref()
-                                    .is_some_and(|p| p.contains("libc.so"))
-                        })
+            super::latest_sampler(s).iter().any(|sample| {
+                let Some(registers) = &sample.raw_registers else {
+                    return false;
+                };
+                let pc = crate::ipc::registers::pc_register_set(registers);
+                !sample.stack_bytes.is_empty()
+                    && maps.iter().any(|map| {
+                        memory_map_contains(map, pc)
+                            && map
+                                .pathname
+                                .as_deref()
+                                .is_some_and(|path| path.contains("libc.so"))
                     })
             })
         });
@@ -966,7 +759,7 @@ mod live_tests {
 
     #[test]
     fn live_thread_lifecycle_discovers_and_removes_acknowledged_threads() {
-        use crate::privileged_helper::process::test_support::assert_detached_target;
+        use crate::test_support::process::assert_detached_target;
 
         let mut controller = create_thread_controller();
         let id = controller.target.id;
@@ -999,7 +792,7 @@ mod live_tests {
 
     #[test]
     fn live_sampler_rejects_mismatched_process_identity() {
-        use crate::privileged_helper::process::test_support::assert_detached_target;
+        use crate::test_support::process::assert_detached_target;
 
         let controller = create_thread_controller();
         let id = controller.target.id;
@@ -1016,7 +809,7 @@ mod live_tests {
 
     #[test]
     fn live_sampler_rejects_exited_process() {
-        use crate::privileged_helper::process::test_support::assert_detached_target;
+        use crate::test_support::process::assert_detached_target;
 
         let mut controller = create_thread_controller();
         let id = controller.target.id;
