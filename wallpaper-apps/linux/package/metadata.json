@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "Plasma/Wallpaper",
+  "KPlugin": {
+    "Id": "com.akawashiro.procinsh.wallpaper",
+    "Name": "procinsh Wallpaper",
+    "Description": "Live Tour Mode from a procinsh Space",
+    "Icon": "preferences-desktop-wallpaper",
+    "License": "MIT",
+    "Version": "1.0",
+    "Website": "https://github.com/akawashiro/procinsh"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

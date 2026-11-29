@@ -20,11 +20,17 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import zipfile
 
 
 REPO = "akawashiro/procinsh"
 REMOTE_URL = f"https://github.com/{REPO}.git"
 PACKAGE = "procinsh"
+WALLPAPER_ASSETS = (
+    ("procinsh-wallpaper-android.apk", "Android 12+ (debug APK)"),
+    ("procinsh-wallpaper-windows-x64.zip", "Windows 11 x64"),
+    ("procinsh-wallpaper-plasma6.zip", "Ubuntu with KDE Plasma 6"),
+)
 
 
 def log(message):
@@ -54,6 +60,44 @@ def run(*args, cwd, capture=False):
         raise
     log(f"END exit={result.returncode} elapsed={time.monotonic() - started:.2f}s command={command}")
     return result.stdout.strip() if capture else None
+
+
+def wallpaper_tools(root):
+    for tool in ("dotnet", "zip"):
+        if not shutil.which(tool):
+            raise RuntimeError(f"Required executable for wallpaper builds not found: {tool}")
+    java_home = os.environ.get("JAVA_HOME")
+    java = str(Path(java_home).expanduser() / "bin/java") if java_home else "java"
+    if not shutil.which(java):
+        raise RuntimeError("A JDK is required for wallpaper builds; set JAVA_HOME or put java on PATH")
+    java_version = run(java, "--version", cwd=root, capture=True)
+    java_major = re.search(r"^(?:openjdk|java) (\d+)", java_version)
+    if not java_major or not 17 <= int(java_major[1]) <= 25:
+        raise RuntimeError("JDK 17–25 is required for the Android wallpaper build")
+    sdks = run("dotnet", "--list-sdks", cwd=root, capture=True)
+    if not re.search(r"(?m)^10\.", sdks):
+        raise RuntimeError(".NET 10 SDK is required for the Windows wallpaper build")
+
+    android_home = os.environ.get("ANDROID_HOME")
+    if not android_home:
+        raise RuntimeError("Set ANDROID_HOME to the Android SDK for wallpaper builds")
+    sdk = Path(android_home).expanduser().resolve()
+    if not (sdk / "platforms/android-36/android.jar").is_file():
+        raise RuntimeError(f"Android SDK Platform 36 is required under {sdk}")
+    apksigner = sdk / "build-tools/36.0.0/apksigner"
+    if not shutil.which(apksigner):
+        raise RuntimeError(f"Android SDK Build Tools 36.0.0 are required under {sdk}")
+    return apksigner
+
+
+def verify_zip(path, required):
+    with zipfile.ZipFile(path) as archive:
+        missing = set(required).difference(archive.namelist())
+        if missing:
+            raise RuntimeError(f"{path.name} is missing: {', '.join(sorted(missing))}")
+        bad_entry = archive.testzip()
+        if bad_entry is not None:
+            raise RuntimeError(f"{path.name} contains a corrupt entry: {bad_entry}")
 
 
 def bump(version, kind):
@@ -125,11 +169,12 @@ def verify_published(version, commit, expected, metadata):
 
 
 class Release:
-    def __init__(self, root, directory, kind):
+    def __init__(self, root, directory, kind, apksigner):
         self.root = root
         self.directory = Path(tempfile.mkdtemp(prefix="run-", dir=directory)).resolve()
         self.work = self.directory / "worktree"
         self.kind = kind
+        self.apksigner = apksigner
         self.info = {}
         log(f"Release worktree: {self.work}")
 
@@ -160,6 +205,41 @@ class Release:
         self.ensure_clean()
         if self.git("rev-parse", "HEAD", work=True) != expected:
             raise RuntimeError("Build changed the release worktree commit")
+
+    def wallpaper_assets(self):
+        return [self.directory / "assets" / name for name, _ in WALLPAPER_ASSETS]
+
+    def build_wallpapers(self):
+        android_apk, windows_zip, linux_zip = self.wallpaper_assets()
+        android_apk.parent.mkdir()
+        apps = self.work / "wallpaper-apps"
+
+        android = apps / "android"
+        run("./gradlew", ":app:assembleDebug", cwd=android)
+        shutil.copyfile(android / "app/build/outputs/apk/debug/app-debug.apk", android_apk)
+        run(str(self.apksigner), "verify", str(android_apk), cwd=android)
+
+        windows = apps / "windows"
+        windows_output = self.directory / "windows-x64"
+        run("dotnet", "publish", "ProcinshWallpaper.csproj", "-c", "Release", "-r", "win-x64",
+            "--self-contained", "true", "-o", str(windows_output), cwd=windows)
+        shutil.copyfile(windows / "README.md", windows_output / "README.md")
+        shutil.copyfile(self.work / "LICENSE", windows_output / "LICENSE")
+        shutil.make_archive(str(windows_zip.with_suffix("")), "zip",
+                            root_dir=self.directory, base_dir=windows_output.name)
+        verify_zip(windows_zip, (
+            "windows-x64/ProcinshWallpaper.exe",
+            "windows-x64/WebView2Loader.dll",
+            "windows-x64/coreclr.dll",
+        ))
+
+        run("./package.sh", str(linux_zip), cwd=apps / "linux")
+        verify_zip(linux_zip, (
+            "metadata.json",
+            "contents/config/main.xml",
+            "contents/ui/main.qml",
+            "contents/ui/wallpaper-style.js",
+        ))
 
     def prepare(self):
         self.git("fetch", REMOTE_URL, "+refs/heads/main:refs/remotes/origin/main", "--tags")
@@ -266,6 +346,8 @@ class Release:
         if vcs["git"]["sha1"] != commit:
             raise RuntimeError("Packaged crate has the wrong Git commit; refusing to publish")
         shutil.copyfile(archive, attempt)
+        self.build_wallpapers()
+        self.ensure_clean()
         print(f"Publishing {version} from {commit}", flush=True)
         run("cargo", "publish", "--locked", "--allow-dirty", "--registry", "crates-io", cwd=self.work)
         metadata = published(version)
@@ -288,9 +370,13 @@ class Release:
             if not local:
                 self.git("tag", "-a", tag, commit, "-m", f"Release {tag}")
             self.git("push", REMOTE_URL, f"refs/tags/{tag}")
-        url = self.gh("release", "create", tag, "--verify-tag", "--title", tag,
-                      "--notes", f"[{PACKAGE} {self.info['version']} on crates.io]"
-                      f"(https://crates.io/crates/{PACKAGE}/{self.info['version']})\n\n",
+        version = self.info["version"]
+        notes = f"[{PACKAGE} {version} on crates.io](https://crates.io/crates/{PACKAGE}/{version})\n\n"
+        notes += "## Wallpaper apps\n\n"
+        for name, label in WALLPAPER_ASSETS:
+            notes += f"- [{label}](https://github.com/{REPO}/releases/download/{tag}/{name})\n"
+        url = self.gh("release", "create", tag, *(str(path) for path in self.wallpaper_assets()),
+                      "--verify-tag", "--title", tag, "--notes", notes + "\n",
                       "--generate-notes", "--notes-start-tag", f"v{self.info['previous']}")
         self.ensure_clean()
         self.git("worktree", "remove", str(self.work))
@@ -324,9 +410,10 @@ def main():
                 if not shutil.which(tool):
                     raise RuntimeError(f"Required executable not found: {tool}")
             run("gh", "auth", "status", cwd=root)
-            current = Release(root, directory, args.kind)
+            current = Release(root, directory, args.kind, wallpaper_tools(root))
             current.execute()
-        except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError, KeyError, tarfile.TarError) as error:
+        except (RuntimeError, subprocess.CalledProcessError, OSError, ValueError,
+                KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
             if current is not None:
                 log(f"Release files retained for inspection: {current.directory}; worktree: {current.work}")
             parser.exit(1, f"Release stopped: {error}\nInspect any created PR, publication, or tag manually.\n")
