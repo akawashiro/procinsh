@@ -52,6 +52,12 @@ sudo setcap \
 "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9090
 ```
 
+### Install the web app on Android
+
+Open your ProcInSh server's HTTPS URL in Chrome. In the Chrome menu, choose
+**Install and create shortcut** or **Add to Home screen**, then tap **Install**.
+Launch ProcInSh from its home-screen icon.
+
 ### Multiple hosts
 
 Run procinsh as an agent on each host and connect it to a hub with `--connect`
