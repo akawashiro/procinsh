@@ -866,7 +866,7 @@ For local access and tailnet HTTPS access, substitute your node's full MagicDNS 
 tailscale serve --https=9090 http://127.0.0.1:9090
 ```
 
-Direct HTTP access exposes process memory and environment variables to anyone who can connect. Restrict direct bind and Serve access to trusted users. Serve terminates TLS and enforces tailnet access policy. ProcInSh validates Host, Origin, and Fetch Metadata and sets `Cache-Control: no-store`.
+Direct HTTP access exposes process memory and environment variables to anyone who can connect. Restrict direct bind and Serve access to trusted users. Serve terminates TLS and enforces tailnet access policy. ProcInSh validates Host, Origin, and Fetch Metadata and sets `Cache-Control: no-store`. Links from other sites can open top-level inspector pages at the configured public origin. API requests still require the inspector's origin.
 
 ## Logging
 

@@ -1,7 +1,7 @@
 use axum::{
     Json,
-    extract::Request,
-    http::{StatusCode, header, uri::Authority},
+    extract::{MatchedPath, Request},
+    http::{Method, StatusCode, header, uri::Authority},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -55,15 +55,19 @@ pub(super) async fn guard_http(
             }
     });
     let origin = request.headers().get(header::ORIGIN);
+    let public_host = public_origin
+        .as_ref()
+        .filter(|public| public.as_str().eq_ignore_ascii_case(host));
     let valid_origin = valid_host && origin.is_none_or(|o| o == format!("http://{host}").as_str())
-        || public_origin.is_some_and(|public| {
-            public.as_str().eq_ignore_ascii_case(host)
-                && origin.is_none_or(|o| o == format!("https://{public}").as_str())
-        });
-    let fetch_ok = request
-        .headers()
-        .get("sec-fetch-site")
-        .is_none_or(|v| v == "same-origin" || v == "none");
+        || public_host
+            .is_some_and(|public| origin.is_none_or(|o| o == format!("https://{public}").as_str()));
+    let fetch_ok = request.headers().get("sec-fetch-site").is_none_or(|site| {
+        site == "same-origin"
+            || site == "none"
+            || (site == "same-site" || site == "cross-site")
+                && public_host.is_some()
+                && is_document_navigation(&request)
+    });
     if !valid_origin || !fetch_ok {
         return (
             StatusCode::FORBIDDEN,
@@ -81,4 +85,29 @@ pub(super) async fn guard_http(
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     response
+}
+
+fn is_document_navigation(request: &Request) -> bool {
+    request.method() == Method::GET
+        && request
+            .headers()
+            .get("sec-fetch-mode")
+            .is_some_and(|v| v == "navigate")
+        && request
+            .headers()
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "document")
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|route| {
+                matches!(
+                    route.as_str(),
+                    "/" | "/list"
+                        | "/space"
+                        | "/process/{pid}"
+                        | "/replay/space"
+                        | "/replay/space/"
+                )
+            })
 }

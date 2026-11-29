@@ -103,6 +103,65 @@ async fn security_and_embedded_resources() {
 }
 
 #[tokio::test]
+async fn public_origin_accepts_external_links_to_pages() {
+    let app = build_test_app();
+    for (site, method, path, mode, dest, origin, status) in [
+        ("cross-site", "GET", "/", "navigate", "document", None, 200),
+        (
+            "same-site",
+            "GET",
+            "/process/1",
+            "navigate",
+            "document",
+            None,
+            200,
+        ),
+        (
+            "cross-site",
+            "GET",
+            "/api/processes",
+            "navigate",
+            "document",
+            None,
+            403,
+        ),
+        ("cross-site", "GET", "/", "navigate", "iframe", None, 403),
+        ("cross-site", "GET", "/", "cors", "empty", None, 403),
+        ("cross-site", "POST", "/", "navigate", "document", None, 403),
+        (
+            "cross-site",
+            "GET",
+            "/",
+            "navigate",
+            "document",
+            Some("https://evil.test"),
+            403,
+        ),
+    ] {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "node.example:9090")
+            .header("sec-fetch-site", site)
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status().as_u16(),
+            status,
+            "{site} {method} {path} {mode} {dest}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn static_assets_support_head_and_preserve_unknown_method_responses() {
     for (method, path, status) in [
         ("HEAD", "/THREE-LICENSE.txt", 200),
