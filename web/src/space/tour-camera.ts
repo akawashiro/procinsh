@@ -36,6 +36,8 @@ export class TourCamera {
   private lastTime?: number;
   private shotIndex = 0;
   private previousSubject?: string;
+  private readonly visitedSubjects = new Set<string>();
+  private closeupLimit = 0;
   private untilRearrange = 0;
   private damping = true;
   private readonly interrupt = () => this.stop();
@@ -63,6 +65,7 @@ export class TourCamera {
     this.controls.target.copy(target);
     this.controls.update();
     this.active = true;
+    this.shot = undefined;
     this.shotIndex = 0;
     this.previousSubject = undefined;
     this.untilRearrange = 100 + this.random() * 50;
@@ -169,6 +172,33 @@ export class TourCamera {
 
   private nextShot() {
     const scene = this.read();
+    const overview = !this.shot || this.shot.kind === "flythrough";
+    if (overview) {
+      this.visitedSubjects.clear();
+      this.closeupLimit = this.random() < 0.5 ? 2 : 3;
+    }
+    const ranked =
+      !overview && this.visitedSubjects.size < this.closeupLimit
+        ? scene.subjects
+            .filter((subject) => !this.visitedSubjects.has(subject.id))
+            .map((subject) => ({
+              subject,
+              score:
+                Math.log1p(subject.connections) * 2 +
+                Math.min(1, subject.activity) +
+                this.random() * 2,
+            }))
+            .sort((a, b) => b.score - a.score)
+        : [];
+    const subject = (
+      ranked.find(({ subject }) => subject.id !== this.previousSubject) ??
+      ranked[0]
+    )?.subject;
+    const kind: TourShot = overview
+      ? "overview"
+      : subject
+        ? "hero"
+        : "flythrough";
     const bounds = new T.Box3();
     for (const subject of scene.subjects) {
       bounds.expandByPoint(
@@ -187,27 +217,12 @@ export class TourCamera {
       );
     const center = bounds.getCenter(new T.Vector3());
     const extent = Math.max(16, bounds.getSize(new T.Vector3()).length());
-    const kinds: TourShot[] = ["overview", "hero", "flythrough"];
-    let kind = kinds[this.shotIndex++ % kinds.length];
-    if (kind === "hero" && !scene.subjects.length) kind = "overview";
     let target = center.clone();
     let distance = extent * 0.85;
     let elevation = 0.45;
-    const angle = this.shotIndex * 2.399963 + this.random() * 0.7;
-    const ranked = scene.subjects
-      .filter(
-        (s) => scene.subjects.length === 1 || s.id !== this.previousSubject,
-      )
-      .map((s) => ({
-        subject: s,
-        score:
-          Math.log1p(s.connections) * 2 +
-          Math.min(1, s.activity) +
-          this.random() * 2,
-      }))
-      .sort((a, b) => b.score - a.score);
-    const subject = ranked[0]?.subject;
-    if (kind === "hero" && subject) {
+    const angle = ++this.shotIndex * 2.399963 + this.random() * 0.7;
+    if (subject) {
+      this.visitedSubjects.add(subject.id);
       this.previousSubject = subject.id;
       target = vector(subject.position);
       distance = Math.max(16, Math.min(34, extent * 0.24));
