@@ -131,15 +131,14 @@ sudo apt install dotnet-sdk-10.0
 dotnet --list-sdks
 ```
 
-The Android build uses JDK 17–25, Android SDK Platform 36, and Build Tools 36.0.0. If `multiverse` is disabled, enable it with `sudo add-apt-repository multiverse` and refresh the package lists with `sudo apt update`. The installer packages download the SDK from Google during setup. Set `ANDROID_HOME` in the shell that runs the release script. [Ubuntu's Android Build Tools package](https://packages.ubuntu.com/resolute/google-android-build-tools-36.0.0-installer)
+The Android build uses JDK 17–25, Android SDK Platform 36, and Build Tools 36.0.0. If `multiverse` is disabled, enable it with `sudo add-apt-repository multiverse` and refresh the package lists with `sudo apt update`. The installer packages download the SDK from Google during setup. The release script defaults to the Ubuntu package location, `/usr/lib/android-sdk`. If you installed the SDK elsewhere, set `ANDROID_HOME` to that directory before running the script. [Ubuntu's Android Build Tools package](https://packages.ubuntu.com/resolute/google-android-build-tools-36.0.0-installer)
 
 ```sh
 sudo apt install openjdk-21-jdk-headless \
   google-android-platform-36-installer google-android-build-tools-36.0.0-installer
-export ANDROID_HOME=/usr/lib/android-sdk
 java --version
-test -r "$ANDROID_HOME/platforms/android-36/android.jar"
-test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+test -r /usr/lib/android-sdk/platforms/android-36/android.jar
+test -x /usr/lib/android-sdk/build-tools/36.0.0/apksigner
 ```
 
 Authenticate GitHub CLI and Cargo before running the release script. Use `gh auth login` if `gh auth status` reports that you are signed out. Use `cargo login --registry crates-io` to configure a crates.io publishing token if needed. [GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli) · [Cargo login](https://doc.rust-lang.org/cargo/commands/cargo-login.html)
