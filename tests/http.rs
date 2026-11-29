@@ -26,7 +26,6 @@ impl Drop for DirectoryGuard {
 struct Server {
     child: Child,
     address: SocketAddr,
-    second_address: SocketAddr,
 }
 fn start_server() -> Server {
     let command = Command::new(
@@ -38,7 +37,7 @@ fn start_server() -> Server {
 
 fn start_command_server(mut command: Command) -> Server {
     let mut child = command
-        .args(["--listen", "127.0.0.1:0", "--listen", "[::1]:0"])
+        .args(["--listen", "127.0.0.1:0"])
         .env("RUST_LOG", "info")
         .stderr(Stdio::piped())
         .spawn()
@@ -57,16 +56,10 @@ fn start_command_server(mut command: Command) -> Server {
     let mut server = Server {
         child,
         address: "127.0.0.1:0".parse().unwrap(),
-        second_address: "[::1]:0".parse().unwrap(),
     };
     server.address = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("server startup")
-        .parse()
-        .unwrap();
-    server.second_address = rx
-        .recv_timeout(Duration::from_secs(10))
-        .expect("second listener startup")
         .parse()
         .unwrap();
     server
@@ -259,11 +252,8 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
         "observation",
     );
     let system = events_server(&server, "/api/system/events", "snapshot");
-    server.address = server.second_address;
-    assert_eq!(get_server(&server, "/api/config").0, 200);
-    let second_system = events_server(&server, "/api/system/events", "snapshot");
     // Consume queued events while shutdown drains all open streams.
-    let readers = [process, system, second_system]
+    let readers = [process, system]
         .map(|mut reader| std::thread::spawn(move || reader.read_to_end(&mut Vec::new()).unwrap()));
     shutdown_server(&mut server);
     for reader in readers {

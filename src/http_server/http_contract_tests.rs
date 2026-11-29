@@ -16,6 +16,7 @@ fn build_test_app() -> Router {
     router(
         Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
         "127.0.0.1:8080".parse().unwrap(),
+        Some("node.example:9090".parse().unwrap()),
     )
 }
 
@@ -70,8 +71,26 @@ async fn security_and_embedded_resources() {
         ("127.0.0.1:8080", None, "/list", 200),
         ("localhost:8080", None, "/THREE-LICENSE.txt", 200),
         ("localhost:8080", None, "/assets/missing.js", 404),
+        ("node.example:9090", None, "/api/config", 200),
+        (
+            "node.example:9090",
+            Some("https://node.example:9090"),
+            "/api/config",
+            200,
+        ),
+        (
+            "node.example:9090",
+            Some("http://node.example:9090"),
+            "/api/config",
+            403,
+        ),
+        ("node.example", None, "/api/config", 403),
     ] {
-        let mut req = Request::builder().uri(path).header("host", host);
+        let mut req = Request::builder()
+            .uri(path)
+            .header("host", host)
+            .header("x-forwarded-host", "node.example:9090")
+            .header("x-forwarded-proto", "https");
         if let Some(origin) = origin {
             req = req.header("origin", origin);
         }
@@ -277,6 +296,7 @@ async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
     let app = router(
         Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
         "127.0.0.1:8080".parse().unwrap(),
+        None,
     );
     let mut body = super::decode_sse_events(&app, "/api/system/events").await;
     let (name, first) = super::receive_next_sse_event(&mut body).await;

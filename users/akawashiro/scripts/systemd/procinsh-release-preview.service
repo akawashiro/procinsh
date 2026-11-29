@@ -6,7 +6,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/bin/bash %h/procinsh-release-preview/preview_bind.sh run %h/procinsh-release-preview/procinsh 9091
+EnvironmentFile=-%h/procinsh-release-preview/serve.env
+ExecStart=/bin/bash %h/procinsh-release-preview/preview_bind.sh %h/procinsh-release-preview/procinsh 9091
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=30s
