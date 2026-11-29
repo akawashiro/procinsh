@@ -26,6 +26,8 @@ import zipfile
 REPO = "akawashiro/procinsh"
 REMOTE_URL = f"https://github.com/{REPO}.git"
 PACKAGE = "procinsh"
+DEFAULT_ANDROID_SDK = "/usr/lib/android-sdk"
+ANDROID_APKSIGNER = "build-tools/36.0.0/apksigner"
 WALLPAPER_ASSETS = (
     ("procinsh-wallpaper-android.apk", "Android 12+ (debug APK)"),
     ("procinsh-wallpaper-windows-x64.zip", "Windows 11 x64"),
@@ -38,10 +40,12 @@ def log(message):
     print(f"[{timestamp}] {message}", file=sys.stderr, flush=True)
 
 
-def run(*args, cwd, capture=False):
+def run(*args, cwd, capture=False, env_overrides=None):
     env = dict(os.environ)
     env.pop("PROCINSH_GIT_SHA", None)
     env["CARGO_TARGET_DIR"] = str(Path(cwd) / "target")
+    if env_overrides:
+        env.update(env_overrides)
     command = shlex.join(args)
 
     started = time.monotonic()
@@ -78,16 +82,14 @@ def wallpaper_tools(root):
     if not re.search(r"(?m)^10\.", sdks):
         raise RuntimeError(".NET 10 SDK is required for the Windows wallpaper build")
 
-    android_home = os.environ.get("ANDROID_HOME")
-    if not android_home:
-        raise RuntimeError("Set ANDROID_HOME to the Android SDK for wallpaper builds")
+    android_home = os.environ.get("ANDROID_HOME") or DEFAULT_ANDROID_SDK
     sdk = Path(android_home).expanduser().resolve()
     if not (sdk / "platforms/android-36/android.jar").is_file():
-        raise RuntimeError(f"Android SDK Platform 36 is required under {sdk}")
-    apksigner = sdk / "build-tools/36.0.0/apksigner"
-    if not shutil.which(apksigner):
+        raise RuntimeError(f"Android SDK Platform 36 is required under {sdk}; "
+                           "set ANDROID_HOME if the SDK is installed elsewhere")
+    if not shutil.which(sdk / ANDROID_APKSIGNER):
         raise RuntimeError(f"Android SDK Build Tools 36.0.0 are required under {sdk}")
-    return apksigner
+    return sdk
 
 
 def verify_zip(path, required):
@@ -169,12 +171,12 @@ def verify_published(version, commit, expected, metadata):
 
 
 class Release:
-    def __init__(self, root, directory, kind, apksigner):
+    def __init__(self, root, directory, kind, android_sdk):
         self.root = root
         self.directory = Path(tempfile.mkdtemp(prefix="run-", dir=directory)).resolve()
         self.work = self.directory / "worktree"
         self.kind = kind
-        self.apksigner = apksigner
+        self.android_sdk = android_sdk
         self.info = {}
         log(f"Release worktree: {self.work}")
 
@@ -215,9 +217,10 @@ class Release:
         apps = self.work / "wallpaper-apps"
 
         android = apps / "android"
-        run("./gradlew", ":app:assembleDebug", cwd=android)
+        run("./gradlew", ":app:assembleDebug", cwd=android,
+            env_overrides={"ANDROID_HOME": str(self.android_sdk)})
         shutil.copyfile(android / "app/build/outputs/apk/debug/app-debug.apk", android_apk)
-        run(str(self.apksigner), "verify", str(android_apk), cwd=android)
+        run(str(self.android_sdk / ANDROID_APKSIGNER), "verify", str(android_apk), cwd=android)
 
         windows = apps / "windows"
         windows_output = self.directory / "windows-x64"
