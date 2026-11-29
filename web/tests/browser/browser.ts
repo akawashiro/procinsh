@@ -116,6 +116,11 @@ try {
     "list opens no detail SSE",
   );
   assert.equal(await evaluate("document.title"), "procinsh");
+  const manifest = await cdp("Page.getAppManifest");
+  assert.equal(manifest.url, url + "/procinsh.webmanifest");
+  assert.deepEqual(manifest.errors, []);
+  const { installabilityErrors } = await cdp("Page.getInstallabilityErrors");
+  assert.deepEqual(installabilityErrors, []);
   assert.equal(await evaluate("document.querySelector('header #back')"), null);
   const buildRevision = await checkBuildHeader(evaluate);
   const listReads = await evaluate(
