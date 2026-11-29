@@ -1,6 +1,6 @@
 [package]
 name = "procinsh"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 default-run = "procinsh"
 description = "Explore Linux processes in 3D. A real-time process inspector powered by Rust, eBPF and Three.js."
