@@ -5,9 +5,6 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 [Interactive demo](https://akawashiro.github.io/procinsh/main/demo/replay/space/?recording=chromium-ubuntu26&tour=1), [Blog post](https://akawashiro.com/articles/procinsh-en), [Discord](https://discord.gg/aQuNSczpw)
 
-Use Space Tour Mode as a live wallpaper on [Android](wallpaper-apps/android/README.md),
-[Windows 11](wallpaper-apps/windows/README.md), or [Ubuntu with KDE Plasma 6](wallpaper-apps/linux/README.md).
-
 ## Screenshot
 
 <img src="./images/procinsh_movie.gif" alt="Demo of procinsh" width="800">
