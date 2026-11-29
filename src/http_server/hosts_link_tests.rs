@@ -200,7 +200,7 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
         hub_client,
         registry.clone(),
     ));
-    let app = router(state, "127.0.0.1:8080".parse().unwrap());
+    let app = router(state, "127.0.0.1:8080".parse().unwrap(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown, _) = watch::channel(false);

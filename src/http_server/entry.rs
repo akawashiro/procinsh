@@ -22,12 +22,15 @@ mod test_support;
 compile_error!("procinsh supports Linux x86-64 and AArch64 only");
 
 use anyhow::{Context, Result, ensure};
+use axum::http::uri::Authority;
 use clap::Parser;
 use std::{
     io::Write,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
 };
+
+const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 
 #[derive(Parser)]
 #[cfg_attr(
@@ -42,9 +45,11 @@ struct Cli {
     /// TOML file with defaults for the options below (default: $XDG_CONFIG_HOME/procinsh/config.toml, if it exists); options given here override it
     #[arg(long, value_name = "PATH")]
     config: Option<PathBuf>,
-    /// Listen address (repeat for multiple listeners; default: 127.0.0.1:8080); non-loopback addresses require --allow-non-loopback
-    #[arg(long)]
-    listen: Vec<SocketAddr>,
+    #[arg(long, help = format!("HTTP listen address (default: {DEFAULT_LISTEN}); non-loopback addresses require --allow-non-loopback"))]
+    listen: Option<SocketAddr>,
+    /// HTTPS origin to allow through a local reverse proxy
+    #[arg(long, value_name = "HTTPS_ORIGIN")]
+    public_origin: Option<String>,
     /// Allow non-loopback listening: exposes process memory and environment variables without authentication or TLS
     #[arg(long)]
     allow_non_loopback: bool,
@@ -73,7 +78,9 @@ struct Cli {
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct ConfigFile {
-    listen: Vec<SocketAddr>,
+    #[serde(deserialize_with = "deserialize_listen")]
+    listen: Option<SocketAddr>,
+    public_origin: Option<String>,
     allow_non_loopback: bool,
     accept_agents: Vec<SocketAddr>,
     connect: Option<String>,
@@ -81,6 +88,42 @@ struct ConfigFile {
     agent_token_file: Option<PathBuf>,
     privacy: bool,
     privacy_level: Option<u8>,
+}
+
+fn deserialize_listen<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<SocketAddr>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Listen {
+        Address(SocketAddr),
+        Legacy(Vec<SocketAddr>),
+    }
+    match serde::Deserialize::deserialize(deserializer)? {
+        Listen::Address(address) => Ok(Some(address)),
+        Listen::Legacy(addresses) if addresses.len() <= 1 => Ok(addresses.first().copied()),
+        Listen::Legacy(_) => Err(serde::de::Error::custom(
+            "listen accepts one address; select one and use a reverse proxy for additional access",
+        )),
+    }
+}
+
+fn parse_public_origin(origin: &str, listen: SocketAddr) -> Result<Authority> {
+    ensure!(listen.ip().is_loopback(), "public-origin requires loopback");
+    let authority = origin
+        .strip_prefix("https://")
+        .and_then(|host| host.parse::<Authority>().ok())
+        .filter(|host| {
+            !host.host().is_empty()
+                && !host.as_str().contains('@')
+                && (host.port_u16().is_some() || host.as_str() == host.host())
+        })
+        .context("public-origin must be an HTTPS origin such as https://host.example:9090")?;
+    let canonical = match authority.port_u16() {
+        Some(port) if port != 443 => format!("{}:{port}", authority.host().to_ascii_lowercase()),
+        _ => authority.host().to_ascii_lowercase(),
+    };
+    Ok(canonical.parse()?)
 }
 
 fn default_config_path() -> Option<PathBuf> {
@@ -117,18 +160,16 @@ fn load_config(explicit: Option<&Path>) -> Result<ConfigFile> {
 /// Options given on the command line replace the config file's value; a
 /// repeatable option given at least once replaces the whole list.
 fn merge_cli_configuration(cli: Cli, config: ConfigFile) -> Cli {
-    let or_config = |cli: Vec<SocketAddr>, config: Vec<SocketAddr>| {
-        if cli.is_empty() { config } else { cli }
-    };
-    let mut listen = or_config(cli.listen, config.listen);
-    if listen.is_empty() {
-        listen.push(SocketAddr::from(([127, 0, 0, 1], 8080)));
-    }
     Cli {
         config: cli.config,
-        listen,
+        listen: cli.listen.or(config.listen),
+        public_origin: cli.public_origin.or(config.public_origin),
         allow_non_loopback: cli.allow_non_loopback || config.allow_non_loopback,
-        accept_agents: or_config(cli.accept_agents, config.accept_agents),
+        accept_agents: if cli.accept_agents.is_empty() {
+            config.accept_agents
+        } else {
+            cli.accept_agents
+        },
         connect: cli.connect.or(config.connect),
         host_name: cli.host_name.or(config.host_name),
         agent_token_file: cli.agent_token_file.or(config.agent_token_file),
@@ -178,13 +219,16 @@ fn run_application() -> Result<()> {
     let cli = Cli::parse();
     let config = load_config(cli.config.as_deref())?;
     let cli = merge_cli_configuration(cli, config);
-    for address in &cli.listen {
-        ensure!(
-            address.ip().is_loopback() || cli.allow_non_loopback,
-            "refusing to listen on non-loopback address {}; use --allow-non-loopback to explicitly expose process memory and environment variables without authentication or TLS",
-            address
-        );
-    }
+    let listen = cli.listen.unwrap_or(DEFAULT_LISTEN);
+    ensure!(
+        listen.ip().is_loopback() || cli.allow_non_loopback,
+        "refusing to listen on non-loopback address {listen}; use --allow-non-loopback to explicitly expose process memory and environment variables without authentication or TLS"
+    );
+    let public_origin = cli
+        .public_origin
+        .as_deref()
+        .map(|origin| parse_public_origin(origin, listen))
+        .transpose()?;
     let agent_token = agent_token(&cli)?;
     for address in &cli.accept_agents {
         ensure!(
@@ -205,7 +249,8 @@ fn run_application() -> Result<()> {
         "invalid privacy level {privacy_level}: use 1-4"
     );
     http_server::launch_http_server(http_server::ServerConfig {
-        listen: cli.listen,
+        listen,
+        public_origin,
         accept_agents: cli.accept_agents,
         connect: cli.connect,
         host_name: cli.host_name,
@@ -240,7 +285,7 @@ mod tests {
                 "#,
             ),
         );
-        assert_eq!(merged.listen, ["127.0.0.1:9090".parse().unwrap()]);
+        assert_eq!(merged.listen, Some("127.0.0.1:9090".parse().unwrap()));
         assert!(merged.allow_non_loopback);
         assert_eq!(merged.accept_agents, ["100.64.0.1:9190".parse().unwrap()]);
         assert_eq!(merged.host_name.as_deref(), Some("hub"));
@@ -254,11 +299,9 @@ mod tests {
     fn command_line_overrides_config() {
         let merged = merge_cli_configuration(
             parse(&["--listen", "127.0.0.1:7070", "--host-name", "cli"]),
-            parse_config_fixture(
-                "listen = [\"127.0.0.1:9090\", \"[::1]:9090\"]\nhost-name = \"file\"",
-            ),
+            parse_config_fixture("listen = \"127.0.0.1:9090\"\nhost-name = \"file\""),
         );
-        assert_eq!(merged.listen, ["127.0.0.1:7070".parse().unwrap()]);
+        assert_eq!(merged.listen, Some("127.0.0.1:7070".parse().unwrap()));
         assert_eq!(merged.host_name.as_deref(), Some("cli"));
     }
 
@@ -281,8 +324,18 @@ mod tests {
 
     #[test]
     fn listen_defaults_to_loopback_8080() {
-        let merged = merge_cli_configuration(parse(&[]), ConfigFile::default());
-        assert_eq!(merged.listen, ["127.0.0.1:8080".parse().unwrap()]);
+        for config in [
+            ConfigFile::default(),
+            parse_config_fixture(""),
+            parse_config_fixture("listen = []"),
+        ] {
+            let merged = merge_cli_configuration(parse(&[]), config);
+            assert_eq!(
+                merged.listen.unwrap_or(DEFAULT_LISTEN).to_string(),
+                "127.0.0.1:8080"
+            );
+            assert!(merged.public_origin.is_none());
+        }
     }
 
     #[test]

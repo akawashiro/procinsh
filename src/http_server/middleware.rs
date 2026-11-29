@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::Request,
-    http::{StatusCode, header},
+    http::{StatusCode, header, uri::Authority},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -30,7 +30,12 @@ pub(super) async fn log_request(request: Request, next: Next) -> Response {
     response
 }
 
-pub(super) async fn guard_http(request: Request, next: Next, address: SocketAddr) -> Response {
+pub(super) async fn guard_http(
+    request: Request,
+    next: Next,
+    address: SocketAddr,
+    public_origin: Option<Authority>,
+) -> Response {
     let host = request
         .headers()
         .get(header::HOST)
@@ -49,15 +54,17 @@ pub(super) async fn guard_http(request: Request, next: Next, address: SocketAddr
                     || address.ip().is_loopback() && name == "localhost"
             }
     });
-    let origin_ok = request
-        .headers()
-        .get(header::ORIGIN)
-        .is_none_or(|origin| origin.to_str().is_ok_and(|o| o == format!("http://{host}")));
+    let origin = request.headers().get(header::ORIGIN);
+    let valid_origin = valid_host && origin.is_none_or(|o| o == format!("http://{host}").as_str())
+        || public_origin.is_some_and(|public| {
+            public.as_str().eq_ignore_ascii_case(host)
+                && origin.is_none_or(|o| o == format!("https://{public}").as_str())
+        });
     let fetch_ok = request
         .headers()
         .get("sec-fetch-site")
         .is_none_or(|v| v == "same-origin" || v == "none");
-    if !valid_host || !origin_ok || !fetch_ok {
+    if !valid_origin || !fetch_ok {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error":"Only requests from this inspector's origin are accepted"})),

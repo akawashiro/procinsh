@@ -25,8 +25,8 @@
 - C ソース・ヘッダー（BPF を含む）を変更したら `python3 scripts/format_c.py` で整形し、`python3 scripts/format_c.py --check` を実行すること
   - clang-format は `requirements-format.txt` の固定バージョンを使うこと。インストール手順は `DEVELOPMENT.md` を参照。
 - procinsh を起動するときは強めの権限が必要になるので、./scripts/dev_run.sh を利用すること
-- 実装が完了したら、空いているポートで修正版のサーバーを起動し、Tailscale IPv4 と localhost（127.0.0.1・::1）の両方で待ち受けること
-  - `./users/akawashiro/scripts/preview_bind.sh run ./scripts/dev_run.sh <PORT>` を利用できる
+- 実装が完了したら、空いているポートの `127.0.0.1` で修正版を起動し、Tailscale Serve の HTTPS URL からも確認できるようにすること
+  - `DEVELOPMENT.md` の `--public-origin` と `tailscale serve` の例を使うこと
   - サーバーはユーザーが確認できるよう起動したままにし、使用したポートとアクセス URL はユーザーとの会話で報告すること
   - PR のタイトル・本文・コメントには、Tailscale の IP アドレスや、その IP を含む URL を記載しないこと
   - 変更に対応する PR がマージされたら、その変更の確認用に起動したサーバーを停止すること

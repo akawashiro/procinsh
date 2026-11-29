@@ -2,18 +2,16 @@
 
 最新 main と、`cargo install procinsh --locked` でインストールできる crates.io の公開最新版を、systemd の user service で常設します。更新処理の終了から main は約10秒後、公開版は約1分後に再確認します。ビルド中は旧版が動き続け、成功した場合だけ再起動します。
 
-| 対象 | 待受 | 専用領域 | 本体 service |
-|---|---|---|---|
-| main | `<Tailscale IPv4>:9090`・`127.0.0.1:9090`・`[::1]:9090` | `~/procinsh-main-preview` | `procinsh-preview.service` |
-| 公開最新版 | `<Tailscale IPv4>:9091`・`127.0.0.1:9091`・`[::1]:9091` | `~/procinsh-release-preview` | `procinsh-release-preview.service` |
+| 対象 | ローカル待受 | Serve の HTTPS ポート | 専用領域 | 本体 service |
+|---|---|---|---|---|
+| main | `127.0.0.1:9090` | 9090 | `~/procinsh-main-preview` | `procinsh-preview.service` |
+| 公開最新版 | `127.0.0.1:9091` | 9091 | `~/procinsh-release-preview` | `procinsh-release-preview.service` |
 
-両版とも起動時に `tailscale ip -4` でこのホストの Tailscale IPv4 を取得し、その IP と IPv4/IPv6 の localhost で待ち受けます。Tailscale の IP を取得できない場合は起動しません。LAN の IP や wildcard には待ち受けません。どれか一つの待受に失敗した場合も起動しません。Tailscale 接続が起動時にまだ利用できない場合は、サービスの自動再起動で再試行します。
-
-両方または必要な片方を登録できます。既存 main のサービス名と配置先は変更しません。公開版で使うバイナリも `--listen` の複数指定に対応している必要があります。対応版が crates.io で公開されるまでは、公開版のサービスにこの待受スクリプトを配置しないでください。IPv6 loopback が利用できるホストが必要です。
+両方または片方だけ登録できます。ローカル待受は Tailscale の起動状態に依存しません。
 
 ## 前提
 
-ホストを Tailscale に接続し、ログインユーザーが `tailscale ip -4` で IPv4 を取得できることが前提です。`tailscale` は `/usr/local/bin`、`/usr/bin` または `/bin` から利用できる必要があります。それ以外の場所にある場合は本体・更新 unit の `PATH` を調整してください。
+Serve を使う場合はホストを tailnet に接続し、MagicDNS と HTTPS 証明書を有効にしてください。観測データにアクセスできる端末を tailnet のアクセスルールで制限してください。[Tailscale Serve の公式ドキュメント](https://tailscale.com/docs/features/tailscale-serve)
 
 main 用 unit はログインユーザーのホームを基準に、開発用 checkout `~/ghq/github.com/akawashiro/procinsh`、専用領域 `~/procinsh-main-preview` を使用します。専用領域内の worktree は更新処理が管理するため、手作業で編集しないでください。開発用 checkout のブランチとファイルは変更しませんが、専用 Git ref と worktree 登録を追加します。
 
@@ -85,13 +83,35 @@ systemctl --user start procinsh-release-preview-update.service
 
 ### 共通の運用設定
 
-初回ビルド成功後に常設サービスが起動します。以降はユーザーマネージャー起動時に自動起動します。ログアウト後も稼働させ、OS 起動時からログインせず利用するには、一度 `loginctl enable-linger "$USER"` を実行してください。これはユーザーの linger 設定を有効にします。[systemd の説明](https://www.freedesktop.org/software/systemd/man/252/loginctl.html)を参照してください。unit と更新スクリプト自身は自動更新の対象ではありません。これらを変更したときは timer を停止して更新処理の終了を待ち、再インストールと `daemon-reload` を行ってから本体サービスを再起動し、timer を再開してください。待受アドレスの設定を反映するには、`preview_bind.sh` の配置と本体サービスの再起動が必要です。再インストールと `daemon-reload` の後に、main は `systemctl --user restart procinsh-preview.service`、公開版は `systemctl --user restart procinsh-release-preview.service` を実行してください。
+初回ビルド成功後に常設サービスが起動します。OS 起動時からログインせず利用するには、一度 `loginctl enable-linger "$USER"` を実行してください。[systemd の説明](https://www.freedesktop.org/software/systemd/man/252/loginctl.html)
+
+unit とスクリプトを再登録する場合は、timer を停止して実行中の更新が終わるのを待ちます。対応する登録手順の `install` コマンドでファイルを配置し、`daemon-reload` 後に本体を再起動してから timer を再開してください。常設 main の自動更新が単一待受版を取り込む前に再登録してください。既設の公開版は、`--public-origin` 対応版が crates.io に出てから再登録してください。
 
 capability 一覧を変更したときは更新スクリプトの `setcap` 引数と sudo 権限を確認し、新しいペアをビルド・配置してください。既存ペアは書き換えず、使用されなくなってから削除します。
 
 以下のサービス操作では、公開版の場合は `procinsh-preview` を `procinsh-release-preview` に読み替えてください。
 
 本体のログは `RUST_LOG=debug` で journal に出力します。`journalctl --user -u procinsh-preview.service -f` で確認できます。この drop-in 設定は unit の再インストール後も維持されます。既に本体が稼働している場合は、`daemon-reload` 後に `systemctl --user restart procinsh-preview.service` を実行してログレベルを反映してください。
+
+### Tailscale Serve の登録
+
+`node.tailnet.ts.net` をこのホストの完全な MagicDNS 名で置き換え、利用するサービスに対応する行を実行します。既設サービスの直接 bind と競合しないよう、先に本体を再起動して loopback 待受に切り替えます。`--public-origin` に対応したバイナリが稼働すると HTTPS URL でアクセスできます。旧版へ復元した場合もローカル URL を利用できます。
+
+```sh
+node=node.tailnet.ts.net
+
+# main
+printf 'PROCINSH_PUBLIC_ORIGIN=https://%s:9090\n' "$node" > "$HOME/procinsh-main-preview/serve.env"
+systemctl --user restart procinsh-preview.service
+tailscale serve --bg --https=9090 http://127.0.0.1:9090
+
+# 公開最新版
+printf 'PROCINSH_PUBLIC_ORIGIN=https://%s:9091\n' "$node" > "$HOME/procinsh-release-preview/serve.env"
+systemctl --user restart procinsh-release-preview.service
+tailscale serve --bg --https=9091 http://127.0.0.1:9091
+```
+
+Serve の設定は `tailscale serve status` で確認できます。公開を止めるときは対象ポートに `tailscale serve --https=9090 off` または `tailscale serve --https=9091 off` を実行します。
 
 ## 更新と運用
 
@@ -107,7 +127,7 @@ capability 一覧を変更したときは更新スクリプトの `setcap` 引�
 
 ### 更新失敗と復元
 
-ビルド・インストール・権限付与失敗時は稼働版を維持します。成功時は同じ専用領域内で launcher を原子的に入れ替えて再起動し、約10秒を目安に Tailscale IPv4・IPv4/IPv6 localhost の画面と `/api/processes` の HTTP 成功応答、およびサービス状態を確認します。画面だけが成功しても、helper を使う検査 API が失敗した候補は有効化しません。起動失敗時は直前のペアを選ぶ launcher と commit または version に戻します。初回起動が失敗した場合は候補を撤去してサービスを停止します。失敗した版は次回の更新で再試行します。更新時には短い切断が発生し、観測履歴がリセットされます。
+ビルド・インストール・権限付与失敗時は稼働版を維持します。成功時は launcher を原子的に入れ替えて再起動し、ローカルの画面と `/api/processes` の HTTP 成功応答、およびサービス状態を確認します。起動確認に失敗した場合は直前のペアを選ぶ launcher と commit または version に戻し、次回更新で再試行します。初回起動が失敗した場合は候補を撤去してサービスを停止します。更新時には短い切断が発生し、観測履歴がリセットされます。
 
 ```sh
 # main: 稼働中の commit とログ
@@ -141,15 +161,8 @@ systemctl --user disable --now procinsh-release-preview.service
 
 ```sh
 systemctl --user status procinsh-preview.service procinsh-release-preview.service
-preview_ip=$(tailscale ip -4)
-curl --noproxy '*' --fail "http://$preview_ip:9090/"
-curl --noproxy '*' --fail "http://$preview_ip:9091/"
-curl --noproxy '*' --fail "http://localhost:9090/"
-curl --noproxy '*' --fail "http://localhost:9091/"
-curl --noproxy '*' --fail "http://[::1]:9090/"
-curl --noproxy '*' --fail "http://[::1]:9091/"
+curl --fail http://127.0.0.1:9090/
+curl --fail http://127.0.0.1:9091/
 ```
 
-同じホストからは http://localhost:9090 と http://localhost:9091 を利用できます。Tailscale に接続した端末からは、このホストの Tailscale IPv4 の 9090・9091 に接続します。ログアウト・OS 再起動後も接続できること、観測機能が動くこと、main の新しい commit と公開版の新しいバージョンがそれぞれ反映されることを実機で確認してください。更新失敗時の復元確認は検証用ホストで行ってください。
-
-外部接続、再起動後の起動、観測機能、更新と復元の実機確認はユーザーが行います。
+別の tailnet 端末から `https://node.tailnet.ts.net:9090/` または `https://node.tailnet.ts.net:9091/` を開き、画面・`/api/processes`・観測の更新を確認してください。再起動後の接続と、main の commit・公開版のバージョンの反映も確認してください。復元は検証用ホストで確認します。

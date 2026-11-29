@@ -25,7 +25,7 @@ zlib development files, and BTF information at `/sys/kernel/btf/vmlinux`.
 
 Support on WSL2 is very limited, I recommend building procinsh from source rather than installing it from crates.io.
 
-**Security warning: ProcInSh makes sensitive information on your machine, including process memory and environment variables accessible through your browser. Use extreme caution when exposing the service beyond localhost with `--allow-non-loopback`**
+**ProcInSh exposes sensitive information, including process memory and environment variables. Restrict access to trusted users when sharing it beyond localhost.**
 
 ### Install from crates.io
 
@@ -77,11 +77,12 @@ Options can also be kept in a TOML file, read from
 `$XDG_CONFIG_HOME/procinsh/config.toml` (usually
 `~/.config/procinsh/config.toml`) when it exists, or from `--config PATH`.
 Keys are the long option names; options given on the command line override the
-file. A relative `agent-token-file` is resolved against the file's directory.
+file. The HTTP listen address defaults to `127.0.0.1:8080`. A relative
+`agent-token-file` is resolved against the file's directory.
 
 ```toml
 # the hub above
-listen = ["127.0.0.1:9090"]
+listen = "127.0.0.1:9090"
 accept-agents = ["100.64.0.1:9190"]
 allow-non-loopback = true
 agent-token-file = "/home/me/procinsh-token"

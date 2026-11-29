@@ -3,21 +3,25 @@ use super::{
     middleware::{guard_http, log_request},
     web,
 };
-use axum::{Router, middleware};
+use axum::{Router, http::uri::Authority, middleware};
 use std::{net::SocketAddr, sync::Arc};
 use tower_http::compression::{
     CompressionLayer, CompressionLevel,
     predicate::{NotForContentType, Predicate, SizeAbove},
 };
 
-pub(super) fn router(state: Arc<AppState>, address: SocketAddr) -> Router {
+pub(super) fn router(
+    state: Arc<AppState>,
+    address: SocketAddr,
+    public_origin: Option<Authority>,
+) -> Router {
     web::router()
         .merge(api::router())
         // Unknown-length streams (including SSE) are compressed too. Keep the
         // size/content-type exclusions without the default SSE exclusion.
         .layer(compression_layer())
         .layer(middleware::from_fn(move |request, next| {
-            guard_http(request, next, address)
+            guard_http(request, next, address, public_origin.clone())
         }))
         .layer(middleware::from_fn(log_request))
         .with_state(state)

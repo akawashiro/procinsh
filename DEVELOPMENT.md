@@ -855,16 +855,18 @@ Run `bash scripts/docker_test.sh ordinary`, `bash scripts/docker_test.sh checks`
 
 `process_vm_readv` is constrained by ownership, dumpable attributes, Yama, `CAP_SYS_PTRACE`, seccomp, and other restrictions. BPF additionally requires kernel support and observation permissions. The application does not automatically change permissions/kernel settings or run sudo.
 
-The default listen address is `127.0.0.1:8080`. IPv4/IPv6 loopback addresses such as `127.0.0.1` and `::1` require no extra flag. Non-loopback addresses, including LAN addresses and wildcards (`0.0.0.0`, `::`), cause a nonzero exit before binding unless `--allow-non-loopback` is specified. For example: `procinsh --listen 0.0.0.0:9090 --allow-non-loopback`. Explicitly allowed non-loopback listening still produces a warning.
+ProcInSh binds one HTTP address. The default is `127.0.0.1:8080` for both CLI and TOML. Set `listen` to a string in TOML, or use a one-element array for compatibility. For IPv6 loopback, use `--listen '[::1]:9090'`. LAN addresses and wildcards require `--allow-non-loopback`.
 
-Repeating `--listen` makes one process listen on multiple addresses while sharing collection. Explicit addresses replace the default. All addresses are validated/bound before serving; any failure exits nonzero. Each listener validates Host against its own address. SIGINT/SIGTERM stops all listeners and collection. For example, use the same port on Tailscale and localhost with:
+For local access and tailnet HTTPS access, substitute your node's full MagicDNS name in both the startup command and the URL you open:
 
 ```sh
-./scripts/dev_run.sh --listen "$(tailscale ip -4):9090" \
-  --listen 127.0.0.1:9090 --listen '[::1]:9090' --allow-non-loopback
+./scripts/dev_run.sh --listen 127.0.0.1:9090 \
+  --public-origin https://node.tailnet.ts.net:9090
+# In another terminal:
+tailscale serve --https=9090 http://127.0.0.1:9090
 ```
 
-There is no authentication or TLS. Anyone who can connect can access process memory and environment variables; restrict non-loopback listening to trusted networks with controlled access. Host/Origin/Fetch Metadata validation and API `Cache-Control: no-store` remain in effect, but do not replace authentication.
+Direct HTTP access exposes process memory and environment variables to anyone who can connect. Restrict direct bind and Serve access to trusted users. Serve terminates TLS and enforces tailnet access policy. ProcInSh validates Host, Origin, and Fetch Metadata and sets `Cache-Control: no-store`.
 
 ## Logging
 
