@@ -8,6 +8,8 @@
   - [Build and runtime environment](#build-and-runtime-environment)
     - [Verification before publishing to crates.io](#verification-before-publishing-to-cratesio)
     - [Releases](#releases)
+      - [Install release tools on Ubuntu 26.04](#install-release-tools-on-ubuntu-2604)
+      - [Publish a release](#publish-a-release)
   - [Implementation structure](#implementation-structure)
     - [Frontend processing](#frontend-processing)
       - [Page entry points and file responsibilities](#page-entry-points-and-file-responsibilities)
@@ -103,7 +105,48 @@ cargo publish --dry-run
 
 ### Releases
 
-From a checkout of this repository, run one of:
+#### Install release tools on Ubuntu 26.04
+
+On an x86-64 Ubuntu 26.04 release machine, install the CLI, frontend, native build, and packaging tools.
+
+```sh
+sudo apt update
+sudo apt install git gh curl python3 nodejs npm build-essential clang llvm \
+  bpftool pkg-config libelf-dev zlib1g-dev zip
+```
+
+Use Node.js 22.12 or later. Install Rust and Cargo with rustup if needed. Run `cargo --version` from the checkout to select the toolchain pinned in `rust-toolchain.toml`. The running kernel must provide a readable `/sys/kernel/btf/vmlinux`. [Rust installation guide](https://rust-lang.org/install)
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+cargo --version
+test -r /sys/kernel/btf/vmlinux
+```
+
+Install the .NET 10 SDK to cross-build the Windows app. If it is already installed, check that `dotnet --list-sdks` lists a 10.0.x SDK. [Microsoft's Ubuntu .NET installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux-ubuntu-install)
+
+```sh
+sudo apt install dotnet-sdk-10.0
+dotnet --list-sdks
+```
+
+The Android build uses JDK 17–25, Android SDK Platform 36, and Build Tools 36.0.0. If `multiverse` is disabled, enable it with `sudo add-apt-repository multiverse` and refresh the package lists with `sudo apt update`. The installer packages download the SDK from Google during setup. Set `ANDROID_HOME` in the shell that runs the release script. [Ubuntu's Android Build Tools package](https://packages.ubuntu.com/resolute/google-android-build-tools-36.0.0-installer)
+
+```sh
+sudo apt install openjdk-21-jdk-headless \
+  google-android-platform-36-installer google-android-build-tools-36.0.0-installer
+export ANDROID_HOME=/usr/lib/android-sdk
+java --version
+test -r "$ANDROID_HOME/platforms/android-36/android.jar"
+test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+```
+
+Authenticate GitHub CLI and Cargo before running the release script. Use `gh auth login` if `gh auth status` reports that you are signed out. Use `cargo login --registry crates-io` to configure a crates.io publishing token if needed. [GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli) · [Cargo login](https://doc.rust-lang.org/cargo/commands/cargo-login.html)
+
+#### Publish a release
+
+From a checkout of this repository, run the command that matches the version bump.
 
 ```sh
 ./scripts/release.sh patch  # 0.1.13 -> 0.1.14
@@ -111,7 +154,7 @@ From a checkout of this repository, run one of:
 ./scripts/release.sh major  # 0.1.13 -> 1.0.0
 ```
 
-Release builds also require JDK 17–25, Android SDK Platform 36 and Build Tools 36.0.0 under `ANDROID_HOME`, the .NET 10 SDK, and `zip`. The script builds and verifies the Android APK, Windows x64 ZIP, and KDE Plasma 6 ZIP from the merged release commit before publishing the crate. Gradle signs the Android APK with its local debug key. If that key changes, uninstall the previous app before installing the new APK.
+The script builds and verifies the Android APK, Windows x64 ZIP, and KDE Plasma 6 ZIP from the merged release commit before publishing the crate. Gradle signs the Android APK with its local debug key. If that key changes, uninstall the previous app before installing the new APK.
 
 The script verifies the crates.io publication, pushes the version tag, and creates a GitHub Release titled `v<version>` with the three wallpaper apps attached. The notes start with a link to that version on crates.io and direct download links for the apps, followed by the merged pull requests and a comparison link since `v<previous-version>`. If GitHub Release creation fails, the published crate, tag, release worktree, and app files are retained for manual inspection.
 
