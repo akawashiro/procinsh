@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="server_url" />
+    <string name="app_name">procinsh Wallpaper</string>
+    <string name="wallpaper_description">Live Tour Mode from your procinsh Space</string>
+    <string name="settings_description">Connect to your procinsh server and preview its Tour Mode as your home screen wallpaper.</string>
+    <string name="url_label">procinsh server URL</string>
+    <string name="url_hint">https://host.example:9090/</string>
+    <string name="preview_button">Save and preview</string>
+    <string name="invalid_url">Enter a valid HTTPS URL without credentials.</string>
+    <string name="preview_unavailable">The live wallpaper picker is unavailable on this device.</string>
+    <string name="missing_url">Set a server URL in procinsh Wallpaper.</string>
+    <string name="loading">Connecting to procinsh…</string>
+    <string name="connection_error">Can’t reach procinsh. Check your server and Tailscale connection.</string>
+    <string name="certificate_error">The procinsh server’s HTTPS certificate could not be verified.</string>
+    <string name="wrong_page">This URL did not load procinsh Space.</string>
+    <string name="render_error">Can’t draw procinsh on this device.</string>
+</resources>
