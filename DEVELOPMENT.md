@@ -111,7 +111,9 @@ From a checkout of this repository, run one of:
 ./scripts/release.sh major  # 0.1.13 -> 1.0.0
 ```
 
-The script verifies the crates.io publication, pushes the version tag, and creates a published GitHub Release titled `v<version>` with automatically generated release notes and no uploaded assets. The notes start with a link to that version on crates.io, list pull requests merged since the previous version tag (`v<previous-version>`), and include a comparison link. If GitHub Release creation fails, the published crate, tag, and release worktree are retained for manual inspection.
+Release builds also require JDK 17–25, Android SDK Platform 36 and Build Tools 36.0.0 under `ANDROID_HOME`, the .NET 10 SDK, and `zip`. The script builds and verifies the Android APK, Windows x64 ZIP, and KDE Plasma 6 ZIP from the merged release commit before publishing the crate. Gradle signs the Android APK with its local debug key. If that key changes, uninstall the previous app before installing the new APK.
+
+The script verifies the crates.io publication, pushes the version tag, and creates a GitHub Release titled `v<version>` with the three wallpaper apps attached. The notes start with a link to that version on crates.io and direct download links for the apps, followed by the merged pull requests and a comparison link since `v<previous-version>`. If GitHub Release creation fails, the published crate, tag, release worktree, and app files are retained for manual inspection.
 
 ## Implementation structure
 
