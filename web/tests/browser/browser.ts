@@ -329,10 +329,13 @@ try {
     const first=position(${deepStack}), second=position(987654);
     const a = card(${deepStack}).parentElement.getBoundingClientRect();
     const b = card(987654).parentElement.getBoundingClientRect();
-    if (a.left >= b.right || b.left >= a.right)
-      throw Error('Fixture must include horizontally overlapping thread cards');
-    if (a.top < b.bottom && b.top < a.bottom)
-      throw Error('Thread cards at the same PC must be separated vertically');
+    if (a.left < b.right && b.left < a.right)
+      throw Error('Thread cards at the same PC must be separated horizontally');
+    document.querySelector('#top').click();
+    await paint();
+    if (position(${deepStack})[0] !== position(987654)[0])
+      throw Error('Top view must show the shared PC position in both lanes');
+    document.querySelector('#fit').click();
     const next=structuredClone(window.lastObservation);
     const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
     pc.value=next.maps.at(-1).start;
@@ -340,25 +343,25 @@ try {
     await paint();
     return [first,second,position(${deepStack}),position(987654)];
   })()`);
-  assert.equal(
+  assert.notEqual(
     alignment[0][0],
     alignment[1][0],
-    "same PC shares a floor position",
+    "cards at the same PC occupy different horizontal positions",
   );
   assert.notEqual(
     alignment[0][2],
     alignment[1][2],
     "different TIDs occupy separate lanes",
   );
-  assert.notEqual(
+  assert.equal(
     alignment[0][1],
     alignment[1][1],
-    "overlapping thread cards use different heights",
+    "cards share a height above the floor",
   );
   assert.deepEqual(
     [alignment[0][0], alignment[0][2]],
     [alignment[2][0], alignment[2][2]],
-    "stationary thread retains its PC and lane",
+    "stationary card retains its position and lane",
   );
   assert.notEqual(
     alignment[1][0],
