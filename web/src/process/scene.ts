@@ -108,7 +108,9 @@ export function createProcessScene(host: HTMLElement) {
     camera.position
       .copy(controls.target)
       .add(
-        top ? vec(0, distance, 0.01) : vec(1, 0.95, 1).multiplyScalar(distance),
+        top
+          ? vec(0, distance, 0.01)
+          : vec(-0.35, 0.8, 1).multiplyScalar(distance),
       );
     camera.lookAt(controls.target);
     camera.updateMatrixWorld();
@@ -118,9 +120,9 @@ export function createProcessScene(host: HTMLElement) {
         bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
     for (const card of cards.values()) {
       for (const dy of [0, 12])
-        for (const dz of [-7, 7])
+        for (const dx of [-7, 7])
           bounds.expandByPoint(
-            camera.worldToLocal(card.position.clone().add(vec(0, dy, dz))),
+            camera.worldToLocal(card.position.clone().add(vec(dx, dy, 0))),
           );
     }
     const extent = bounds.getSize(new THREE.Vector3());
@@ -147,7 +149,7 @@ export function createProcessScene(host: HTMLElement) {
     const faceWidth = panel.offsetWidth * card.scale.x;
     const faceHeight = panel.offsetHeight * card.scale.y;
     controls.target.copy(card.position).add(vec(0, faceHeight / 2, 0));
-    camera.position.copy(controls.target).add(vec(145, 40, 12));
+    camera.position.copy(controls.target).add(vec(-12, 40, 145));
     camera.zoom = Math.min(
       4,
       (camera.right - camera.left) / (faceWidth + 9),
@@ -250,7 +252,6 @@ export function createProcessScene(host: HTMLElement) {
       anchor.className = "thread-card-anchor";
       anchor.append(element());
       card = new CSS3DObject(anchor);
-      card.rotation.y = Math.PI / 2;
       card.scale.setScalar(0.038);
       annotations.add(card);
       cards.set(key, card);

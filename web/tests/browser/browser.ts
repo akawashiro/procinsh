@@ -365,6 +365,9 @@ try {
     document.querySelector('#fit').click();
     await paint();
     const before = transforms();
+    const pose = new DOMMatrix(before[0].match(/matrix3d[(].*?[)]/)[0]);
+    if (pose.m31 !== 0 || pose.m32 !== 0 || pose.m33 <= 0)
+      throw Error('The card must face the world Z axis');
     document.querySelector('#top').click();
     await paint();
     const after = transforms();
