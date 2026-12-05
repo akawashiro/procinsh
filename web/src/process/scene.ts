@@ -148,12 +148,14 @@ export function createProcessScene(host: HTMLElement) {
     const panel = card.element.firstElementChild as HTMLElement;
     const faceWidth = panel.offsetWidth * card.scale.x;
     const faceHeight = panel.offsetHeight * card.scale.y;
-    controls.target.copy(card.position).add(vec(0, faceHeight / 2, 0));
+    const heightAboveFloor = card.position.y + faceHeight;
+    controls.target.copy(card.position);
+    controls.target.y = heightAboveFloor / 2;
     camera.position.copy(controls.target).add(vec(-12, 40, 145));
     camera.zoom = Math.min(
       4,
       (camera.right - camera.left) / (faceWidth + 9),
-      (camera.top - camera.bottom) / (faceHeight + 7),
+      (camera.top - camera.bottom) / (heightAboveFloor + 4),
     );
     camera.updateProjectionMatrix();
     controls.update();
