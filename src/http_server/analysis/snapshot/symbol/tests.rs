@@ -51,14 +51,20 @@ fn addresses_account_for_load_bias_offsets_pages_and_returns() {
 fn absent_and_symbol_only_frames_respect_symbol_bounds() {
     let mut elf = empty_elf();
     assert_eq!(resolve_frame(0x100, &elf), None);
-    elf.symbols.push((0x100, 0x20, "function".into()));
-    let expected = SymbolInfo {
-        name: Some("function".into()),
-        offset: Some(3),
-        ..Default::default()
-    };
-    assert_eq!(resolve_frame(0x103, &elf), Some(expected));
-    assert_eq!(resolve_frame(0x120, &elf), None);
+    for (raw, display) in [
+        ("function", "function"),
+        ("_ZN4demo3run17h0123456789abcdefE", "demo::run"),
+        ("_ZN4demo3runEi", "demo::run(int)"),
+    ] {
+        elf.symbols = vec![(0x100, 0x20, raw.into())];
+        let expected = SymbolInfo {
+            name: Some(display.into()),
+            offset: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(resolve_frame(0x103, &elf), Some(expected));
+        assert_eq!(resolve_frame(0x120, &elf), None);
+    }
 }
 
 struct Fixture(PathBuf);
