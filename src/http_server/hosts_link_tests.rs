@@ -438,6 +438,7 @@ fn process_detail_fixture(
         rollup: None,
         live_samples: vec![],
         mapping_snapshots: vec![],
+        page_faults: Default::default(),
         sampling_error: None,
     }
 }

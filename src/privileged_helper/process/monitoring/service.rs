@@ -105,6 +105,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
 ) -> Result<ObservationSession> {
     use crate::privileged_helper::process::snapshot::{
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
+        take_page_faults,
     };
 
     let mut target = capture_target(id)?;
@@ -115,6 +116,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     if let Err(error) = bootstrap_sampler(&mut sampler, &structural_maps) {
         target.sampling_error = Some(format!("{error:#}"));
     }
+    target.page_faults = take_page_faults(&mut sampler);
     target.live_samples = latest_sampler(&sampler);
     target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
     let (tx, receiver) = watch::channel(target.clone());
@@ -188,6 +190,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                             .is_some_and(|e| e.to_string().starts_with("Process exited"));
                     }
                 }
+                target.page_faults = take_page_faults(&mut sampler);
                 target.live_samples = latest_sampler(&sampler);
                 target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
                 tx.send_replace(target.clone());
@@ -242,6 +245,7 @@ fn capture_target(id: ProcessId) -> Result<ProcessDetailSnapshot> {
         rollup: None,
         live_samples: Vec::new(),
         mapping_snapshots: Vec::new(),
+        page_faults: Default::default(),
         sampling_error: None,
     };
     refresh_maps(&mut target);

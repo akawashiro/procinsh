@@ -171,7 +171,19 @@ export interface ProcessObservation extends HistoryPoint {
   nice: number;
   priority: number;
 }
+export interface PageFault {
+  tid: number;
+  page: string;
+  major: boolean;
+  count: number;
+  observed_at: number;
+}
 export interface Target {
+  page_faults?: {
+    pages: PageFault[];
+    unavailable_threads: number;
+    lost: number;
+  };
   summary: ProcessSummary;
   observation: ProcessObservation | null;
   exited: boolean;

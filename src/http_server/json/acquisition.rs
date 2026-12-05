@@ -8,6 +8,29 @@
 
 use crate::ipc::acquisition::*;
 
+impl serde::Serialize for PageFaultSample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("PageFaultSample", 5)?;
+        s.serialize_field("tid", &self.tid)?;
+        s.serialize_field("page", &format!("{:#x}", self.page))?;
+        s.serialize_field("major", &self.major)?;
+        s.serialize_field("count", &self.count)?;
+        s.serialize_field("observed_at", &self.observed_at)?;
+        s.end()
+    }
+}
+impl serde::Serialize for PageFaultBatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("PageFaultBatch", 3)?;
+        s.serialize_field("pages", &self.pages)?;
+        s.serialize_field("lost", &self.lost)?;
+        s.serialize_field("unavailable_threads", &self.unavailable_threads)?;
+        s.end()
+    }
+}
+
 fn serialize_architecture<S: serde::Serializer>(
     header: &Option<[u8; 20]>,
     serializer: S,
@@ -149,6 +172,7 @@ struct ProcessDetailSnapshotJson {
     rollup: Option<MemoryRollup>,
     live_samples: Vec<LiveSample>,
     mapping_snapshots: Vec<MappingSnapshot>,
+    page_faults: PageFaultBatch,
     sampling_error: Option<String>,
 }
 impl serde::Serialize for crate::ipc::acquisition::ProcessDetailSnapshot {

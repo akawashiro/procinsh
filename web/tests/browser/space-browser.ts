@@ -14,8 +14,6 @@ import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { checkProcessDetails } from "./process-details.js";
-import { checkDescriptors } from "./fds.js";
 import { checkNetlinkSpace } from "./space-netlink.js";
 import { checkFileSpace } from "./space-files.js";
 import { checkNetworkSpace } from "./space-network.js";

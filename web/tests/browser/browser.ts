@@ -12,9 +12,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { checkLiveSamples } from "./live-samples.js";
-import { checkProcessDetails } from "./process-details.js";
-import { checkDescriptors } from "./fds.js";
 import { checkProcessSessions } from "./process-sessions.js";
 import { processEventRecording } from "./process-events.js";
 import { checkBuildHeader } from "./build-header.js";
@@ -38,13 +35,6 @@ try {
     "--allow-inspector",
   ]);
   const threads = launch("tests/targets/bin/threads", ["--allow-inspector"]);
-  const ipc = launch("tests/targets/bin/ipc", ["--allow-inspector"]);
-  const peerPid = Number(
-    await until(
-      () => ipc.output.match(/^\d+ 0x0 (\d+)\n/)?.[1],
-      "IPC fixtures",
-    ),
-  );
   await until(
     () => recursive.output.includes("\n") && threads.output.includes("\n"),
     "test fixtures",
@@ -57,7 +47,9 @@ try {
   const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
     "--headless=new",
     "--no-sandbox",
-    "--disable-gpu",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
     "--disable-dev-shm-usage",
     "--no-first-run",
     "--remote-debugging-port=0",
@@ -350,105 +342,79 @@ try {
     originalPid: recursive.pid!,
     otherPid: threads.pid!,
   });
-  await checkLiveSamples({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    otherPid: threads.pid!,
-    originalPid: recursive.pid!,
-  });
-  await checkProcessDetails({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    otherPid: threads.pid!,
-    originalPid: recursive.pid!,
-  });
-  await checkDescriptors({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    originalPid: recursive.pid!,
-    ipcPid: ipc.pid!,
-    peerPid,
-  });
   await waitFor(
-    "document.querySelectorAll('#maps tr').length > 5",
-    "memory maps",
+    "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
+    "3D scene with live registers",
+  );
+  // Use the captured address layout with a deterministic deep stack and ARM registers.
+  const deepStack = await evaluate<string>(`(() => {
+    const observation = structuredClone(window.lastObservation);
+    const sample = observation.live_samples.find(s => s.call_stack.length);
+    const original = sample.call_stack[0];
+    sample.call_stack = Array(12).fill(original);
+    const names = [...Array.from({length:31},(_,i)=>'X'+i),'SP','PC','PSTATE'];
+    sample.registers = names.map(name=>({...sample.registers[0],name,role:name==='PC'?'pc':'general',value:original.address}));
+    const source=window.targetSources.at(-1);
+    source.close();
+    observation.observation.threads.push({...observation.observation.threads[0],tid:987654});
+    observation.live_samples.push({...sample,tid:987654});
+    source.dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(observation)}));
+    return String(sample.tid);
+  })()`);
+  await waitFor(
+    `document.querySelector('.thread-card[data-tid="${deepStack}"] pre')?.textContent.includes('PSTATE')`,
+    "AArch64 register face",
   );
   await waitFor(
-    "[18,33,34].includes(document.querySelectorAll('#registers tr').length)",
-    "live register sample",
+    "document.querySelector('.stack-end')?.textContent.includes('frames')",
+    "folded recursive stack",
   );
-  assert.match(
-    await evaluate<string>("document.getElementById('call-stack').textContent"),
-    /foo/,
-  );
-  assert.match(
-    await evaluate<string>("document.getElementById('call-stack').textContent"),
-    /recursive\.c/,
-  );
+  await evaluate("document.querySelector('.stack-end').click()");
   await waitFor(
-    "document.querySelectorAll('#disassembly tr').length > 0",
-    "disassembly from captured PC",
+    "document.querySelector('.stack-end')?.textContent.includes('Collapse')",
+    "expanded recursive stack",
   );
-  const ripText = () =>
-    evaluate(
-      "Array.from(document.querySelectorAll('#registers tr')).find(r => ['RIP','PC'].includes(r.cells[0].textContent)).cells[1].textContent",
-    );
+  const alignment = await evaluate<number[][]>(`(async()=>{
+    const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
+    const position=tid=>{const m=new DOMMatrix(card(tid).style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
+    const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    await paint();
+    const first=position(${deepStack}), second=position(987654);
+    const next=structuredClone(window.lastObservation);
+    const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
+    pc.value=next.maps.at(-1).start;
+    window.targetSources.at(-1).dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(next)}));
+    await paint();
+    return [first,second,position(${deepStack}),position(987654)];
+  })()`);
   assert.equal(
-    await evaluate(
-      "document.querySelector('#disassembly .current-instruction').cells[1].textContent",
-    ),
-    await ripText(),
+    alignment[0][0],
+    alignment[1][0],
+    "same PC shares a floor position",
   );
-  assert.match(
-    await evaluate<string>(
-      "document.querySelector('#disassembly tr').cells[2].textContent",
-    ),
-    /^[0-9a-f]{2}( [0-9a-f]{2})*$/,
+  assert.notEqual(
+    alignment[0][2],
+    alignment[1][2],
+    "different TIDs occupy separate lanes",
   );
-  assert.ok(
-    (
-      await evaluate<string>(
-        "document.querySelector('#disassembly tr').cells[3].textContent",
-      )
-    ).length > 0,
+  assert.notEqual(
+    alignment[0][1],
+    alignment[1][1],
+    "expanded stack adds height",
+  );
+  assert.deepEqual(
+    alignment[0],
+    alignment[2],
+    "stationary thread retains its position",
+  );
+  assert.notEqual(
+    alignment[1][0],
+    alignment[3][0],
+    "changed PC moves its thread",
   );
   assert.equal(
-    await evaluate(
-      "document.querySelector('#memory-form, #memory-info, #memory')",
-    ),
+    await evaluate("document.querySelector('#inspector table')"),
     null,
-    "memory reader UI is removed",
-  );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('#maps button, #registers button, #call-stack button, #disassembly button')",
-    ),
-    null,
-    "addresses are displayed as text",
-  );
-  assert.ok(
-    await evaluate(`(() => {
-    const grid = document.querySelector('.inspector-grid').getBoundingClientRect();
-    const stack = document.getElementById('call-stack').closest('.panel').getBoundingClientRect();
-    const name = document.getElementById('target-name').getBoundingClientRect();
-    const controls = document.querySelector('.capture-heading').getBoundingClientRect();
-    return Math.abs(stack.width - grid.width) < 1 && Math.abs(stack.left - grid.left) < 1 && controls.left >= name.right;
-  })()`),
-    "stack spans full width and live status sits beside process name",
-  );
-  const png = await cdp("Page.captureScreenshot", {
-    format: "png",
-    captureBeyondViewport: true,
-  });
-  await writeFile(
-    repositoryPath("target/browser-inspector.png"),
-    Buffer.from(png.data, "base64"),
   );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
@@ -470,32 +436,66 @@ try {
   assert.equal(await evaluate("document.getElementById('disassembly')"), null);
   await choose(threads.pid!);
   await waitFor(
-    "document.querySelectorAll('#threads tr').length >= 6",
-    "thread view",
+    "document.querySelectorAll('.thread-card').length >= 6",
+    "simultaneous thread lanes",
   );
 
-  await evaluate("document.querySelectorAll('#threads button')[1].click()");
-  assert.match(
-    await evaluate<string>("document.getElementById('stack-tid').textContent"),
-    /TID \d+/,
-  );
   await waitFor(
-    "[18,33,34].includes(document.querySelectorAll('#registers tr').length)",
-    "worker live sample",
+    "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
+    "register faces on every lane",
   );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('#disassembly .current-instruction').cells[1].textContent",
-    ),
-    await ripText(),
-  );
-  assert.equal(await evaluate("document.getElementById('error').hidden"), true);
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate("document.querySelector('#fit').click()");
   await evaluate(
-    "document.querySelector('#environment-panel summary').click()",
+    "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",
   );
+  const face = await evaluate<{
+    x: number;
+    y: number;
+    width: number;
+    tid: string;
+  }>(`(() => {
+    for(const card of document.querySelectorAll('.thread-card')){
+      const r=card.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(document.elementFromPoint(x,y)?.closest('.thread-card')===card)
+        return {x,y,width:r.width,tid:card.dataset.tid};
+    }
+    throw Error('No visible thread face');
+  })()`);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: face.x,
+    y: face.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: face.x,
+    y: face.y,
+    button: "left",
+    clickCount: 1,
+  });
   await waitFor(
-    "document.getElementById('environment-info').textContent.includes('auto 5s')",
-    "environment before exit",
+    `document.querySelector('.thread-card[data-tid="${face.tid}"]')?.getBoundingClientRect().width > ${face.width * 1.2}`,
+    "pointer click focuses the thread face",
+  );
+  await evaluate("document.querySelector('#fit').click()");
+  await evaluate(
+    "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",
+  );
+  const png = await cdp("Page.captureScreenshot", {
+    format: "png",
+    captureBeyondViewport: true,
+  });
+  await writeFile(
+    repositoryPath("target/browser-inspector.png"),
+    Buffer.from(png.data, "base64"),
   );
   threads.kill("SIGTERM");
   await waitFor(

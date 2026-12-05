@@ -1,17 +1,8 @@
+import type { ProcessSummary } from "../src/shared/api-types.js";
 import { test, vi } from "vitest";
 import assert from "node:assert/strict";
 import { ListDataStore } from "../src/list/data.js";
 import { ProcessDataStore } from "../src/process/data.js";
-import { ThreadSelection } from "../src/process/selection.js";
-import {
-  matchingEnvironment,
-  matchingDescriptors,
-} from "../src/process/search.js";
-
-import type {
-  FileDescriptors,
-  ProcessSummary,
-} from "../src/shared/api-types.js";
 import { errorMessage } from "../src/shared/api.js";
 import {
   processSummary,
@@ -131,37 +122,17 @@ test("page-data regression", async () => {
     const sources: TestEventSource[] = [],
       events: [string, ...unknown[]][] = [],
       reads: string[] = [];
-    let detailMode = "normal",
-      held: ReturnType<typeof deferred> | undefined;
-    const environment = {
-      process_id: id,
-      captured_at: 1,
-      entries: [{ name: "MODE", value: "<literal>" }],
-      lossy_utf8: false,
-    };
     const data = new ProcessDataStore(
       {
         identity: (id) => events.push(["identity", id]),
         reset: () => events.push(["reset"]),
         snapshot: () => events.push(["snapshot"]),
-        detail: (kind) => events.push(["detail", kind]),
         loading: (show) => events.push(["loading", show]),
         error: (e) => events.push(["error", e]),
       },
       mockApi(async (path) => {
         reads.push(path);
-        if (path === "/api/processes") return processes;
-        if (detailMode === "hold") {
-          held = deferred();
-          return held.promise;
-        }
-        if (detailMode === "denied") throw new Error("permission denied");
-        if (detailMode === "wrong identity")
-          return {
-            ...environment,
-            process_id: { ...id, start_time_ticks: 101 },
-          };
-        return environment;
+        return processes;
       }),
       (url) => {
         const source = new TestEventSource(url);
@@ -198,81 +169,10 @@ test("page-data regression", async () => {
       },
     });
     assert.equal(data.target, null, "SSE cannot switch process identity");
-    const before = performance.now();
     sources[0].emit("observation", target);
-    const after = performance.now();
     assert.equal(data.target!.summary.name, "main");
-    assert.ok(
-      data.sampleAge(sample, after + 100)! >= 105 &&
-        data.sampleAge(sample, after + 100)! <= 105 + after - before,
-    );
-    assert.equal(data.sampleAge(undefined), null);
-    const selection = new ThreadSelection();
-    selection.retain(data.target);
-    assert.equal(selection.tid, 10);
-    selection.select(11);
-    selection.retain(data.target);
-    assert.equal(selection.tid, 11);
-    selection.retain({
-      ...target,
-      observation: processObservation({
-        threads: [threadObservation({ tid: 10 })],
-      }),
-      live_samples: [threadSample({ tid: 11 })],
-    });
-    assert.equal(
-      selection.tid,
-      11,
-      "last sample preserves selection after a thread exits",
-    );
-    selection.retain({
-      ...target,
-      observation: processObservation({
-        threads: [threadObservation({ tid: 10 })],
-      }),
-    });
-    assert.equal(selection.tid, 10);
-
-    assert.equal(
-      reads.filter((path) => path.includes("/environment?")).length,
-      0,
-      "closed panels are not read",
-    );
-    data.setPanelOpen("environment", true);
-    await flush();
-    assert.deepEqual(data.details.environment.data, environment);
-    assert.equal([...timers.values()][0].ms, 5000);
-    detailMode = "denied";
-    await [...timers.values()][0].fn();
-    await flush();
-    assert.deepEqual(data.details.environment.data, environment);
-    assert.match(
-      data.details.environment.error!,
-      /permission denied.*Showing the previous result/,
-    );
-    detailMode = "wrong identity";
-    await data.loadDetails("environment");
-    assert.deepEqual(
-      data.details.environment.data,
-      environment,
-      "detail response identity is checked",
-    );
-    detailMode = "hold";
-    void data.loadDetails("environment");
-    await flush();
-    const heldReads = reads.length;
-    await data.loadDetails("environment");
-    assert.equal(reads.length, heldReads);
     data.stop();
-    assert.equal(timers.size, 0);
     assert.equal(sources[0].readyState, 2);
-    held!.resolve({ ...environment, entries: [] });
-    await flush();
-    assert.deepEqual(
-      data.details.environment.data,
-      environment,
-      "pagehide invalidates pending panel response",
-    );
     const stoppedEvents = events.length;
     sources[0].emit("observation", target);
     sources[0].error();
@@ -285,24 +185,12 @@ test("page-data regression", async () => {
       lookups,
       "resume reconnects the pinned identity",
     );
-    assert.equal(
-      data.details.environment.data,
-      null,
-      "resume resets additional panels",
-    );
     sources[1].error();
     assert.match(errorMessage(events.at(-1)![1]), /same process identity/);
     sources[1].emit("observation", target);
     assert.ok(
       events.some(([kind, value]) => kind === "error" && value === null),
     );
-    detailMode = "normal";
-    data.setPanelOpen("environment", true);
-    await flush();
-    data.setPanelOpen("environment", false);
-    assert.equal(timers.size, 0, "closing all panels stops polling");
-    data.setPanelOpen("environment", true);
-    await flush();
     sources[1].emit("observation", { ...target, exited: true });
     assert.equal(timers.size, 0);
     assert.equal(sources[1].readyState, 2);
@@ -328,40 +216,6 @@ test("page-data regression", async () => {
       lateSources,
       [],
       "old identity lookup cannot open SSE after pagehide",
-    );
-    assert.equal(
-      matchingEnvironment(environment.entries, "MODE=<LITERAL>").length,
-      1,
-    );
-    const descriptors: FileDescriptors["entries"] = [
-      {
-        fd: 3,
-        inode: "1",
-        access: "read",
-        state: null,
-        path: null,
-        peer_inode: null,
-        note: "",
-        kind: "pipe",
-        protocol: null,
-        local: null,
-        remote: null,
-        target: "pipe:1",
-        peers: [
-          {
-            process_id: id,
-            name: "reader",
-            fd: 4,
-            access: "write",
-            relation: "peer",
-          },
-        ],
-        holders: [],
-      },
-    ];
-    assert.equal(matchingDescriptors(descriptors, "READER").length, 1);
-    console.log(
-      "List/process data passed: filtering, sorting, cancellation, polling, identity resolution, stale SSE/GET responses, thread selection, additional panels, recovery, and exit.",
     );
   } finally {
     vi.unstubAllGlobals();

@@ -9,6 +9,8 @@
 //! | [`MemoryMaps`] | `pub(crate)` | `struct MemoryMaps` |
 //! | [`InstructionBytes`] | `pub(crate)` | `struct InstructionBytes` |
 //! | [`LiveSample`] | `pub(crate)` | `struct LiveSample` |
+//! | [`PageFaultSample`] | `pub(crate)` | `struct PageFaultSample` |
+//! | [`PageFaultBatch`] | `pub(crate)` | `struct PageFaultBatch` |
 //! | [`ProcessDetailSnapshot`] | `pub(crate)` | `struct ProcessDetailSnapshot` |
 //! | [`SystemActivity`] | `pub(crate)` | `struct SystemActivity` |
 //! | [`SystemMonitorStatus`] | `pub(crate)` | `struct SystemMonitorStatus` |
@@ -92,6 +94,34 @@ pub(crate) struct LiveSample {
     pub(crate) unwind_stop: String,
     pub(crate) error: Option<String>,
 }
+/// Page-aligned fault observations within one delivery interval.
+#[derive(Clone, Debug)]
+pub(crate) struct PageFaultSample {
+    pub(crate) tid: i32,
+    pub(crate) page: u64,
+    pub(crate) major: bool,
+    pub(crate) count: u64,
+    pub(crate) observed_at: u64,
+}
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PageFaultBatch {
+    pub(crate) pages: Vec<PageFaultSample>,
+    pub(crate) lost: u64,
+    pub(crate) unavailable_threads: u32,
+}
+crate::ipc::codec::wire_struct!(PageFaultSample {
+    tid,
+    page,
+    major,
+    count,
+    observed_at
+});
+crate::ipc::codec::wire_struct!(PageFaultBatch {
+    pages,
+    lost,
+    unavailable_threads
+});
+
 /// SSE observation state with detailed maps and independently aged live samples.
 /// Map entries flatten structural mappings with optional RSS/PSS measurements.
 #[derive(Clone, Debug)]
@@ -106,6 +136,7 @@ pub(crate) struct ProcessDetailSnapshot {
     pub(crate) rollup: Option<MemoryRollup>,
     pub(crate) live_samples: Vec<LiveSample>,
     pub(crate) mapping_snapshots: Vec<MappingSnapshot>,
+    pub(crate) page_faults: PageFaultBatch,
     pub(crate) sampling_error: Option<String>,
 }
 #[derive(Clone)]
@@ -273,6 +304,7 @@ impl crate::ipc::codec::Wire for ProcessDetailSnapshot {
         crate::ipc::codec::Wire::write(&self.rollup, o)?;
         crate::ipc::codec::Wire::write(&self.live_samples, o)?;
         crate::ipc::codec::Wire::write(&self.mapping_snapshots, o)?;
+        crate::ipc::codec::Wire::write(&self.page_faults, o)?;
         crate::ipc::codec::Wire::write(&self.sampling_error, o)?;
         Ok(())
     }
@@ -288,6 +320,7 @@ impl crate::ipc::codec::Wire for ProcessDetailSnapshot {
             rollup: crate::ipc::codec::Wire::read(i)?,
             live_samples: crate::ipc::codec::Wire::read(i)?,
             mapping_snapshots: crate::ipc::codec::Wire::read(i)?,
+            page_faults: crate::ipc::codec::Wire::read(i)?,
             sampling_error: crate::ipc::codec::Wire::read(i)?,
         })
     }
