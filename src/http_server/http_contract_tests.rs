@@ -24,7 +24,7 @@ fn build_test_app() -> Router {
 async fn headers_report_the_binary_revision_on_all_pages() {
     let sha = env!("PROCINSH_BUILD_GIT_SHA");
     let dirty = env!("PROCINSH_BUILD_GIT_DIRTY") == "true";
-    for path in ["/", "/list", "/process/1", "/space"] {
+    for path in ["/", "/process/1", "/space"] {
         let response = build_test_app()
             .oneshot(
                 Request::builder()
@@ -44,8 +44,6 @@ async fn headers_report_the_binary_revision_on_all_pages() {
         if path == "/" || path == "/space" {
             assert!(html.contains("id=\"world\""), "{path} displays SPACE");
             assert!(!html.contains("id=\"process-list\""));
-        } else if path == "/list" {
-            assert!(html.contains("id=\"process-list\""));
         }
         if sha.is_empty() {
             assert!(!html.contains("id=\"build-commit\""));
@@ -68,7 +66,7 @@ async fn security_and_embedded_resources() {
             403,
         ),
         ("127.0.0.1:8080", None, "/", 200),
-        ("127.0.0.1:8080", None, "/list", 200),
+        ("127.0.0.1:8080", None, "/list", 404),
         ("localhost:8080", None, "/THREE-LICENSE.txt", 200),
         ("localhost:8080", None, "/assets/missing.js", 404),
         ("node.example:9090", None, "/api/config", 200),
@@ -202,7 +200,7 @@ async fn gzip_negotiation_and_resources() {
         "/space".to_owned(),
         "/api/processes".to_owned(),
     ]);
-    for page in ["/list", "/process/1", "/space"] {
+    for page in ["/process/1", "/space"] {
         let response = build_test_app()
             .oneshot(
                 Request::builder()

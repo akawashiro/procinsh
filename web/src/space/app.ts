@@ -26,12 +26,7 @@ import type {
 } from "./contracts.js";
 import { createSpaceDetails } from "./details.js";
 import { ALL_HOSTS, addressHost } from "./hosts.js";
-import {
-  hostUrl,
-  mountHostControls,
-  readHostParam,
-  withHost,
-} from "../shared/hosts.js";
+import { hostUrl, mountHostControls, readHostParam } from "../shared/hosts.js";
 import { spaceElement as $ } from "./dom-types.js";
 
 const replayMode = document.body.dataset.mode === "replay";
@@ -574,13 +569,6 @@ function resetView() {
   data.netlinkPositions.clear();
   lastFilePrune = 0;
 }
-/** The list view shows one host; the merged view links to this machine's list. */
-function syncListLink() {
-  $("back").href = withHost(
-    "/list",
-    data.host === ALL_HOSTS ? null : data.host,
-  );
-}
 /** Shows another host, or every host as layers, from the live server. */
 function switchHost(host: string | null) {
   if (host === data.host) return;
@@ -593,7 +581,6 @@ function switchHost(host: string | null) {
   data.localHost = null;
   renderSystemSnapshot({ processes: [], fd_relations: [] }, true);
   history.replaceState(history.state, "", hostUrl(host));
-  syncListLink();
   firstView = true;
   fittedLayers = 0;
   if (!document.hidden) data.start();
@@ -614,7 +601,6 @@ if (replayMode) {
   );
 } else {
   data.host = readHostParam();
-  syncListLink();
   mountRecordingControls(
     recorder,
     () => data.snapshot,

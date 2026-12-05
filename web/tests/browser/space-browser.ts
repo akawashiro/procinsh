@@ -189,16 +189,6 @@ try {
     "sensor status is removed",
   );
   assert.equal(
-    await evaluate("document.querySelector('header #back').textContent"),
-    "Go to list view",
-  );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('header #back').getAttribute('href')",
-    ),
-    "/list",
-  );
-  assert.equal(
     await evaluate("document.querySelector('footer')"),
     null,
     "footer content is moved into the header",

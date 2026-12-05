@@ -3,7 +3,6 @@ export interface SpaceElements {
   world: HTMLCanvasElement;
   labels: HTMLCanvasElement;
   brand: HTMLAnchorElement;
-  back: HTMLAnchorElement;
   fps: HTMLElement;
   search: HTMLInputElement;
   reset: HTMLButtonElement;

@@ -103,11 +103,7 @@ fn is_document_navigation(request: &Request) -> bool {
             .is_some_and(|route| {
                 matches!(
                     route.as_str(),
-                    "/" | "/list"
-                        | "/space"
-                        | "/process/{pid}"
-                        | "/replay/space"
-                        | "/replay/space/"
+                    "/" | "/space" | "/process/{pid}" | "/replay/space" | "/replay/space/"
                 )
             })
 }

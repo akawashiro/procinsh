@@ -19,7 +19,9 @@ export async function checkProcessSessions({
   debugPort: string;
 }) {
   const pinnedUrl = await evaluate<string>("location.href");
-  const { targetId } = await cdp("Target.createTarget", { url: url + "/list" });
+  const { targetId } = await cdp("Target.createTarget", {
+    url: url + "/space",
+  });
   let socket: WebSocket | undefined;
   try {
     const page = await until(async () => {
@@ -29,13 +31,13 @@ export async function checkProcessSessions({
     socket = connection.socket;
     const { cdp: call, evaluate: second } = connection;
     await until(
-      () => second("document.querySelectorAll('#process-list tr').length>2"),
-      "independent list",
+      () => second("document.querySelector('#world') !== null"),
+      "independent Space view",
     );
     assert.equal(
       await second("document.getElementById('inspector')"),
       null,
-      "list page has no process inspector",
+      "Space has no process inspector",
     );
     await call("Page.navigate", { url: pinnedUrl });
     await until(
@@ -50,7 +52,7 @@ export async function checkProcessSessions({
       pinnedUrl,
       "new tab retains the observed process identity",
     );
-    await evaluate("document.getElementById('back').click()");
+    await evaluate("document.getElementById('space-link').click()");
     await choose(otherPid);
     await delay(300);
     assert.ok(
@@ -59,7 +61,7 @@ export async function checkProcessSessions({
       ),
       "other tab keeps its own process",
     );
-    await evaluate("document.getElementById('back').click()");
+    await evaluate("document.getElementById('space-link').click()");
     const before = await second(
       "document.querySelector('.thread-card')?.getAttribute('aria-description')",
     );
@@ -71,13 +73,13 @@ export async function checkProcessSessions({
       "other tab keeps observing after back",
     );
     await until(
-      () => evaluate("document.querySelectorAll('#process-list tr').length>2"),
-      "main tab list",
+      () => evaluate("document.querySelector('#world') !== null"),
+      "main tab Space",
     );
     assert.equal(await evaluate("document.getElementById('inspector')"), null);
     await choose(originalPid);
     console.log(
-      "Process sessions passed: independent tabs, process list, independent selection and disconnect.",
+      "Process sessions passed: independent tabs, Space navigation, independent selection and disconnect.",
     );
   } finally {
     socket?.close();

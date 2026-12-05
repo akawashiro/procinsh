@@ -10,7 +10,7 @@ let scene: ReturnType<typeof createProcessScene> | undefined;
 const data = new ProcessDataStore({
   identity(id) {
     history.replaceState(null, "", processUrl(id, data.host));
-    links();
+    syncSpaceLink();
   },
   reset() {
     scene?.reset();
@@ -43,18 +43,14 @@ const data = new ProcessDataStore({
     el("error").textContent = error ? errorMessage(error) : "";
   },
 });
-function links() {
-  for (const [id, path] of [
-    ["back", "/list"],
-    ["space-link", "/space"],
-  ])
-    (el(id) as HTMLAnchorElement).href = withHost(path, data.host);
+function syncSpaceLink() {
+  (el("space-link") as HTMLAnchorElement).href = withHost("/space", data.host);
 }
 mountHostControls(
   el("host-picker"),
   () => data.host,
   (host) =>
-    location.assign(hostUrl(host, new URL("/list", location.href).href)),
+    location.assign(hostUrl(host, new URL("/space", location.href).href)),
 );
 addEventListener("pagehide", () => {
   data.stop();
@@ -70,5 +66,5 @@ addEventListener("pageshow", (event) => {
   }
 });
 void data.start(location.pathname, location.search);
-links();
+syncSpaceLink();
 watchMasked();
