@@ -6,11 +6,15 @@ import {
   CSS3DSprite,
 } from "three/addons/renderers/CSS3DRenderer.js";
 import type { Target } from "../shared/api-types.js";
-import { floorPosition, layoutFloor, type FloorBand } from "./address-space.js";
+import {
+  faultPulse,
+  floorPosition,
+  layoutFloor,
+  type FloorBand,
+} from "./address-space.js";
 
 const laneSpacing = 10,
-  frameHeight = 1.7,
-  pulseMs = 1700;
+  frameHeight = 1.7;
 const palette = {
   code: 0x347278,
   data: 0x354968,
@@ -59,6 +63,8 @@ export function createProcessScene(host: HTMLElement) {
   const lanes = new Map<number, number>(),
     expanded = new Set<number>();
   const centers = new Map<number, THREE.Vector3>();
+  const floorLabels = new THREE.Group();
+  annotations.add(floorLabels);
   const cards = new Map<string, CSS3DSprite>();
   const pulses = new Map<string, { box: Box; end: number }>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
@@ -105,9 +111,14 @@ export function createProcessScene(host: HTMLElement) {
   function fit(top = false) {
     const depth = Math.max(12, floorDepth);
     controls.target.set(0, 0, (depth - laneSpacing) / 2);
+    const distance = Math.max(150, depth);
     camera.position
       .copy(controls.target)
-      .add(top ? vec(0, 150, 0.01) : vec(-16, 105, 112));
+      .add(
+        top
+          ? vec(0, distance, 0.01)
+          : vec(-0.15, 0.95, 1).multiplyScalar(distance),
+      );
     camera.zoom = Math.min(
       1.1,
       (camera.right - camera.left) / 116,
@@ -156,7 +167,42 @@ export function createProcessScene(host: HTMLElement) {
     floorEpoch = target.maps_captured_at;
     floorDepth = depth;
     bands = layoutFloor(target.maps);
+    pulses.clear();
+    for (const obj of [...floorLabels.children]) floorLabels.remove(obj);
+    const near = depth - laneSpacing / 2;
+    let previous = -Infinity;
+    let lastObject = "";
+    const ticks: number[] = [];
+    for (const b of bands) {
+      const path = b.map.pathname || "[anonymous]";
+      if (b.left - previous < 18 || path === lastObject) continue;
+      previous = b.left;
+      lastObject = path;
+      ticks.push(b.left, 0.02, near, b.left, 0.02, near + 1.4);
+      const caption = document.createElement("div");
+      caption.className = "floor-caption";
+      const name = document.createElement("strong");
+      name.textContent = path.split("/").pop() || path;
+      const addr = document.createElement("span");
+      addr.textContent = "0x" + b.start.toString(16);
+      caption.append(name, addr);
+      const label = new CSS3DSprite(caption);
+      label.scale.setScalar(0.065);
+      label.position.set(b.left + 3, 0, near + 3.2);
+      floorLabels.add(label);
+    }
     clear(floor);
+    const ticksGeometry = new THREE.BufferGeometry();
+    ticksGeometry.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(ticks, 3),
+    );
+    floor.add(
+      new THREE.LineSegments(
+        ticksGeometry,
+        new THREE.LineBasicMaterial({ color: 0x6b8b9e }),
+      ),
+    );
     batch(
       floor,
       bands.map((b) => ({
@@ -370,19 +416,16 @@ export function createProcessScene(host: HTMLElement) {
     if (stamp != null && stamp > lastBatch) {
       lastBatch = stamp;
       for (const f of faults?.pages ?? []) {
-        const x = floorPosition(bands, f.page),
-          lane = lanes.get(f.tid);
-        const remaining = pulseMs - Math.max(0, stamp - f.observed_at);
-        if (x === null || lane === undefined || remaining <= 0) continue;
-        const band = bands.find((b) => x >= b.left && x <= b.left + b.width);
+        const pulse = faultPulse(f, bands, lanes, stamp);
+        if (!pulse) continue;
         pulses.set(`${f.tid}/${f.page}/${f.major}`, {
-          end: performance.now() + remaining,
+          end: performance.now() + pulse.remaining,
           box: {
             tid: f.tid,
-            center: vec(x, 0.12, lane * laneSpacing),
+            center: vec(pulse.x, 0.12, pulse.lane * laneSpacing),
             size: vec(0.28, 0.22, 3),
-            color: f.major ? 0xffb352 : 0x5cf4ee,
-            title: `${f.major ? "Major" : "Minor"} fault ×${f.count} · ${f.page} · ${band?.map.pathname || "[anonymous]"} · TID ${f.tid}`,
+            color: pulse.color,
+            title: pulse.title,
           },
         });
       }
@@ -495,6 +538,7 @@ export function createProcessScene(host: HTMLElement) {
     lastBatch = -1;
     initialized = false;
     floorEpoch = undefined;
+    floorLabels.clear();
     clear(floor);
     clear(actors);
     for (const [key, s] of cards) dropCard(key, s);

@@ -1,4 +1,4 @@
-import type { MemoryMap } from "../shared/api-types.js";
+import type { MemoryMap, PageFault } from "../shared/api-types.js";
 
 export interface FloorBand {
   map: MemoryMap;
@@ -8,7 +8,7 @@ export interface FloorBand {
   width: number;
 }
 
-export function address(value: string | undefined) {
+function address(value: string | undefined) {
   return value && /^0x[0-9a-f]+$/i.test(value) ? BigInt(value) : null;
 }
 
@@ -39,11 +39,7 @@ export function layoutFloor(maps: readonly MemoryMap[]): FloorBand[] {
   return bands;
 }
 
-export function floorPosition(
-  bands: readonly FloorBand[],
-  value: string | undefined,
-) {
-  const at = address(value);
+function findBand(bands: readonly FloorBand[], at: bigint | null) {
   if (at === null) return null;
   let lo = 0,
     hi = bands.length;
@@ -52,11 +48,42 @@ export function floorPosition(
       band = bands[mid];
     if (at < band.start) hi = mid;
     else if (at >= band.end) lo = mid + 1;
-    else
-      return (
-        band.left +
-        (band.width * Number(at - band.start)) / Number(band.end - band.start)
-      );
+    else return band;
   }
   return null;
+}
+
+function projectAddress(band: FloorBand, at: bigint) {
+  return (
+    band.left +
+    (band.width * Number(at - band.start)) / Number(band.end - band.start)
+  );
+}
+export function floorPosition(
+  bands: readonly FloorBand[],
+  value: string | undefined,
+) {
+  const at = address(value),
+    band = findBand(bands, at);
+  return band && at !== null ? projectAddress(band, at) : null;
+}
+/** Position a source-host observation in its thread lane using source-host time. */
+export function faultPulse(
+  fault: PageFault,
+  bands: readonly FloorBand[],
+  lanes: ReadonlyMap<number, number>,
+  timestamp: number,
+) {
+  const at = address(fault.page),
+    band = findBand(bands, at),
+    lane = lanes.get(fault.tid);
+  const remaining = 1700 - Math.max(0, timestamp - fault.observed_at);
+  if (!band || at === null || lane === undefined || remaining <= 0) return null;
+  return {
+    x: projectAddress(band, at),
+    lane,
+    remaining,
+    color: fault.major ? 0xffb352 : 0x5cf4ee,
+    title: `${fault.major ? "Major" : "Minor"} fault ×${fault.count} · ${fault.page} · ${band.map.pathname || "[anonymous]"} · TID ${fault.tid}`,
+  };
 }

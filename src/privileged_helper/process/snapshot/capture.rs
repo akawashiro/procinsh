@@ -193,7 +193,8 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 }
             };
             Thread {
-                faults: [false, true].map(|major| super::perf::open_fault_reader(tid, major).ok()),
+                faults: [false, true]
+                    .map(|major| super::perf::open_fault_reader(state.id.pid, tid, major).ok()),
                 switch_event,
                 setup_error: latest.error.clone(),
                 ptrace_error: None,

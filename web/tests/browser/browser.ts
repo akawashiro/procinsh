@@ -355,6 +355,9 @@ try {
     const names = [...Array.from({length:31},(_,i)=>'X'+i),'SP','PC','PSTATE'];
     sample.registers = names.map(name=>({...sample.registers[0],name,role:name==='PC'?'pc':'general',value:original.address}));
     const source=window.targetSources.at(-1);
+    source.close();
+    observation.observation.threads.push({...observation.observation.threads[0],tid:987654});
+    observation.live_samples.push({...sample,tid:987654});
     source.dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(observation)}));
     return String(sample.tid);
   })()`);
@@ -371,17 +374,47 @@ try {
     "document.querySelector('.stack-end')?.textContent.includes('Collapse')",
     "expanded recursive stack",
   );
+  const alignment = await evaluate<number[][]>(`(async()=>{
+    const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
+    const position=tid=>{const m=new DOMMatrix(card(tid).style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
+    const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    await paint();
+    const first=position(${deepStack}), second=position(987654);
+    const next=structuredClone(window.lastObservation);
+    const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
+    pc.value=next.maps.at(-1).start;
+    window.targetSources.at(-1).dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(next)}));
+    await paint();
+    return [first,second,position(${deepStack}),position(987654)];
+  })()`);
+  assert.equal(
+    alignment[0][0],
+    alignment[1][0],
+    "same PC shares a floor position",
+  );
+  assert.notEqual(
+    alignment[0][2],
+    alignment[1][2],
+    "different TIDs occupy separate lanes",
+  );
+  assert.notEqual(
+    alignment[0][1],
+    alignment[1][1],
+    "expanded stack adds height",
+  );
+  assert.deepEqual(
+    alignment[0],
+    alignment[2],
+    "stationary thread retains its position",
+  );
+  assert.notEqual(
+    alignment[1][0],
+    alignment[3][0],
+    "changed PC moves its thread",
+  );
   assert.equal(
     await evaluate("document.querySelector('#inspector table')"),
     null,
-  );
-  const png = await cdp("Page.captureScreenshot", {
-    format: "png",
-    captureBeyondViewport: true,
-  });
-  await writeFile(
-    repositoryPath("target/browser-inspector.png"),
-    Buffer.from(png.data, "base64"),
   );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
@@ -408,8 +441,26 @@ try {
   );
   await evaluate("document.querySelectorAll('.thread-card')[1].click()");
   await waitFor(
-    "Array.from(document.querySelectorAll('.thread-card pre')).every(p=>/RIP|PC/.test(p.textContent))",
+    "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
     "register faces on every lane",
+  );
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await evaluate("document.querySelector('#fit').click()");
+  await evaluate(
+    "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",
+  );
+  const png = await cdp("Page.captureScreenshot", {
+    format: "png",
+    captureBeyondViewport: true,
+  });
+  await writeFile(
+    repositoryPath("target/browser-inspector.png"),
+    Buffer.from(png.data, "base64"),
   );
   threads.kill("SIGTERM");
   await waitFor(

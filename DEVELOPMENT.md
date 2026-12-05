@@ -180,7 +180,7 @@ The list, process detail, and SPACE pages have separate HTML and TypeScript entr
 | [list/search.ts](web/src/list/search.ts) | PID/name/command-line search, CPU/RSS/PID sorting, interaction events |
 | [list/renderer.ts](web/src/list/renderer.ts) | DOM updates for the list table, identity-bearing detail links, counts, retrieval errors |
 | [process/index.html](web/process/index.html), [process/style.css](web/src/process/style.css), [process/app.ts](web/src/process/app.ts) | `/process/{pid}` HTML/CSS and startup; `app.ts` connects networking, rendering, and interactions; Vite bundles `process/app.ts` |
-| [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE, observation/sample/additional GET state, periodic fetching for open panels, stale-notification/response rejection |
+| [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
 | [process/scene.ts](web/src/process/scene.ts) | Thread lanes, stack frames, register faces, cameras and page pulses |
 | [process/address-space.ts](web/src/process/address-space.ts) | Virtual address mapping and compressed floor layout |
 | [space/index.html](web/space/index.html), [space/style.css](web/src/space/style.css), [space/app.ts](web/src/space/app.ts) | `/` and `/space` HTML/CSS and startup; `app.ts` connects data, scene, and interaction components; Vite bundles `space/app.ts` |
@@ -235,8 +235,8 @@ The helper opens per-thread minor and major software perf events during the obse
 
 | Coverage | Test source | Command |
 |---|---|---|
-| List search/sorting/refresh cancellation; detail identity validation/SSE/additional GETs/selection | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [list/search.ts](web/src/list/search.ts) and [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| List-to-detail navigation, extra panels, samples, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| List search/sorting/refresh cancellation; detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [list/search.ts](web/src/list/search.ts) and [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
+| List-to-detail navigation, thread lanes, register faces, stack expansion, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 

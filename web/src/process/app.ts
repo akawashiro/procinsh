@@ -19,8 +19,10 @@ const data = new ProcessDataStore({
     const target = data.target!;
     const summary = target.summary;
     el("inspector").hidden = false;
+    const threadCount =
+      target.observation?.threads.length ?? summary.thread_count;
     el("identity").textContent =
-      `PID ${summary.identity.pid} / ${target.observation?.threads.length ?? summary.thread_count} threads`;
+      `PID ${summary.identity.pid} / ${threadCount} ${threadCount === 1 ? "thread" : "threads"}`;
     el("target-name").textContent = summary.name;
     el("command").textContent =
       summary.command_line?.join(" ") || summary.executable || "";

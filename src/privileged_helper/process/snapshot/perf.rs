@@ -6,7 +6,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`PerfEventReader`] | `pub(super)` | `struct PerfEventReader` |
-//! | [`open_fault_reader`] | `pub(super)` | `fn open_fault_reader(tid: i32, major: bool) -> `[`Result`]`<`[`PerfEventReader`]`>` |
+//! | [`open_fault_reader`] | `pub(super)` | `fn open_fault_reader(pid: i32, tid: i32, major: bool) -> `[`Result`]`<`[`PerfEventReader`]`>` |
 //! | [`drain_fault_reader`] | `pub(super)` | `fn drain_fault_reader(reader: &mut `[`PerfEventReader`]`, record: impl FnMut(u64, u64)) -> `[`Result`]`<()>` |
 //! | [`open_perf_event_reader`] | `pub(super)` | `fn open_perf_event_reader(tid: i32) -> `[`Result`]`<`[`PerfEventReader`]`>` |
 //! | [`context_switch_perf_event_reader`] | `pub(super)` | `fn context_switch_perf_event_reader(tid: i32) -> `[`Result`]`<`[`PerfEventReader`]`>` |
@@ -70,6 +70,7 @@ pub(super) struct PerfEventReader {
     tail: u64,
     pub(super) lost: u64,
     context_switch: bool,
+    fault_process: Option<i32>,
     pending: Option<RawSample>,
 }
 // SAFETY: PerfEventReader exclusively owns its mmap and fd. Access requires &mut self;
@@ -123,22 +124,24 @@ pub(super) fn context_switch_perf_event_reader(tid: i32) -> Result<PerfEventRead
     )
 }
 
-pub(super) fn open_fault_reader(tid: i32, major: bool) -> Result<PerfEventReader> {
-    open_attr_perf_event_reader(
+pub(super) fn open_fault_reader(pid: i32, tid: i32, major: bool) -> Result<PerfEventReader> {
+    let mut reader = open_attr_perf_event_reader(
         tid,
         Attr {
             kind: 1,
             size: std::mem::size_of::<Attr>() as u32,
             config: if major { 6 } else { 5 },
             period: 1,
-            // PERF_SAMPLE_TIME | PERF_SAMPLE_ADDR, in CLOCK_MONOTONIC units.
-            sample_type: (1 << 2) | (1 << 3),
+            // PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_ADDR, in CLOCK_MONOTONIC units.
+            sample_type: (1 << 1) | (1 << 2) | (1 << 3),
             flags: 1 << 25,
             clock: libc::CLOCK_MONOTONIC,
             ..Attr::default()
         },
         false,
-    )
+    )?;
+    reader.fault_process = Some(pid);
+    Ok(reader)
 }
 
 fn open_attr_perf_event_reader(
@@ -192,6 +195,7 @@ fn open_attr_perf_event_reader(
         tail: 0,
         lost: 0,
         context_switch,
+        fault_process: None,
         pending: None,
     })
 }
@@ -251,6 +255,10 @@ fn drain_records(
                 PERF_RECORD_SAMPLE => {
                     if let Some(record) = fault.as_mut() {
                         let mut cursor = Cursor(&bytes);
+                        let ids = take_cursor(&mut cursor, 8)?;
+                        if Some(i32::from_ne_bytes(ids[..4].try_into()?)) != reader.fault_process {
+                            continue;
+                        }
                         let time = u64_cursor(&mut cursor)?;
                         record(time, u64_cursor(&mut cursor)?);
                         continue;
@@ -371,7 +379,7 @@ mod tests {
     #[test]
     fn first_write_reports_the_faulting_page() {
         let tid = unsafe { libc::gettid() };
-        let mut reader = open_fault_reader(tid, false).unwrap();
+        let mut reader = open_fault_reader(std::process::id() as i32, tid, false).unwrap();
         let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
         let page = unsafe {
             libc::mmap(
@@ -417,6 +425,7 @@ mod tests {
             tail: 0,
             lost: 0,
             context_switch: true,
+            fault_process: None,
             pending: None,
         }
     }
@@ -568,6 +577,7 @@ mod tests {
             tail: 4090,
             lost: 0,
             context_switch: false,
+            fault_process: None,
             pending: None,
         };
         let mut bytes = Vec::new();
