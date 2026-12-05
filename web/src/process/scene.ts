@@ -153,10 +153,17 @@ export function createProcessScene(host: HTMLElement) {
   function focus(tid: number) {
     const center = centers.get(tid);
     if (!center) return;
-    const shift = camera.position.clone().sub(controls.target);
-    controls.target.copy(center).add(vec(2, 1.5, 0));
-    camera.position.copy(controls.target).add(shift);
-    camera.zoom = Math.max(2.8, Math.min(6, (camera.right - camera.left) / 22));
+    const card = cards.get(String(tid));
+    if (!card) return;
+    controls.target.copy(center).lerp(card.position, 0.68);
+    camera.position.copy(controls.target).add(vec(-12, 145, 65));
+    const faceWidth = card.element.offsetWidth * card.scale.x;
+    const faceHeight = card.element.offsetHeight * card.scale.y;
+    camera.zoom = Math.min(
+      4,
+      (camera.right - camera.left) / (faceWidth + 9),
+      (camera.top - camera.bottom) / (faceHeight + 7),
+    );
     camera.updateProjectionMatrix();
     controls.update();
     dirty = true;
@@ -356,7 +363,7 @@ export function createProcessScene(host: HTMLElement) {
           );
           return button;
         },
-        pos.clone().add(vec(4.6, 2.0, 0)),
+        pos.clone().add(vec(8, 2.0, 0)),
       );
       card.setAttribute(
         "aria-description",
@@ -373,8 +380,14 @@ export function createProcessScene(host: HTMLElement) {
         ]
           .filter(Boolean)
           .join(" · "),
-        s?.registers.map((r) => `${r.name.padEnd(7)}${r.value}`).join("\n") ??
-          "",
+        (s?.registers ?? [])
+          .map((r) => `${r.name.padEnd(7)}${r.value}`)
+          .reduce<string[]>((rows, register, i) => {
+            if (i % 2 === 0) rows.push(register);
+            else rows[rows.length - 1] += "   " + register;
+            return rows;
+          }, [])
+          .join("\n"),
       ];
       texts.forEach((v, i) => {
         if (card.children[i].textContent !== v)
