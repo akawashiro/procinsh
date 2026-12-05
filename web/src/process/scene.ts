@@ -40,7 +40,7 @@ export function createProcessScene(host: HTMLElement) {
   const world = new THREE.Scene();
   world.background = new THREE.Color(0x0b131b);
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
-  const controls = new OrbitControls(camera, host);
+  const controls = new OrbitControls(camera, renderer.domElement);
   controls.maxPolarAngle = Math.PI * 0.485;
   controls.minZoom = 0.05;
   controls.maxZoom = 180;
@@ -119,11 +119,33 @@ export function createProcessScene(host: HTMLElement) {
           ? vec(0, distance, 0.01)
           : vec(-0.15, 0.95, 1).multiplyScalar(distance),
       );
-    camera.zoom = Math.min(
-      1.1,
-      (camera.right - camera.left) / 116,
-      (camera.top - camera.bottom) / (depth + 18),
+    camera.lookAt(controls.target);
+    camera.updateMatrixWorld();
+    const bounds = new THREE.Box3();
+    for (const x of [-53, 53])
+      for (const z of [-laneSpacing / 2, depth - laneSpacing / 2 + 7])
+        bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
+    for (const center of centers.values()) {
+      bounds.expandByPoint(
+        camera.worldToLocal(center.clone().add(vec(0, 5, 0))),
+      );
+      bounds.expandByPoint(
+        camera.worldToLocal(center.clone().add(vec(10, 5, 0))),
+      );
+    }
+    const extent = bounds.getSize(new THREE.Vector3());
+    const midpoint = bounds.getCenter(new THREE.Vector3());
+    const shift = vec(midpoint.x, midpoint.y, 0).applyQuaternion(
+      camera.quaternion,
     );
+    controls.target.add(shift);
+    camera.position.add(shift);
+    camera.zoom =
+      0.9 *
+      Math.min(
+        (camera.right - camera.left) / extent.x,
+        (camera.top - camera.bottom) / extent.y,
+      );
     camera.updateProjectionMatrix();
     controls.update();
     dirty = true;
@@ -229,7 +251,7 @@ export function createProcessScene(host: HTMLElement) {
     let sprite = cards.get(key);
     if (!sprite) {
       sprite = new CSS3DSprite(element());
-      sprite.scale.setScalar(0.025);
+      sprite.scale.setScalar(0.038);
       annotations.add(sprite);
       cards.set(key, sprite);
     }
@@ -308,6 +330,8 @@ export function createProcessScene(host: HTMLElement) {
       });
       if (x !== null) {
         link(pos, vec(x, 0.15, z));
+        for (const side of [-1, 1])
+          link(vec(x, 0.34, z + 0.65), vec(x + side * 0.34, 0.34, z + 0.16));
         boxes.push({
           center: vec(x, 0.18, z),
           size: vec(0.22, 0.32, 1.3),
@@ -332,7 +356,7 @@ export function createProcessScene(host: HTMLElement) {
           );
           return button;
         },
-        pos.clone().add(vec(3.4, 1.1, 0)),
+        pos.clone().add(vec(4.6, 2.0, 0)),
       );
       card.setAttribute(
         "aria-description",

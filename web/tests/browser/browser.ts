@@ -439,7 +439,7 @@ try {
     "document.querySelectorAll('.thread-card').length >= 6",
     "simultaneous thread lanes",
   );
-  await evaluate("document.querySelectorAll('.thread-card')[1].click()");
+
   await waitFor(
     "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
     "register faces on every lane",
@@ -450,6 +450,41 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
+  await evaluate("document.querySelector('#fit').click()");
+  await evaluate(
+    "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",
+  );
+  const face = await evaluate<{
+    x: number;
+    y: number;
+    width: number;
+    tid: string;
+  }>(`(() => {
+    for(const card of document.querySelectorAll('.thread-card')){
+      const r=card.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(document.elementFromPoint(x,y)?.closest('.thread-card')===card)
+        return {x,y,width:r.width,tid:card.dataset.tid};
+    }
+    throw Error('No visible thread face');
+  })()`);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: face.x,
+    y: face.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: face.x,
+    y: face.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await waitFor(
+    `document.querySelector('.thread-card[data-tid="${face.tid}"]')?.getBoundingClientRect().width > ${face.width * 1.2}`,
+    "pointer click focuses the thread face",
+  );
   await evaluate("document.querySelector('#fit').click()");
   await evaluate(
     "new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))",
