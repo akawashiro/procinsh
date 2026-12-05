@@ -422,6 +422,7 @@ export function createProcessScene(host: HTMLElement) {
           button.append(
             document.createElement("strong"),
             document.createElement("small"),
+            document.createElement("small"),
             document.createElement("pre"),
           );
           const stack = document.createElement("section");
@@ -442,6 +443,7 @@ export function createProcessScene(host: HTMLElement) {
       );
       const texts = [
         `${t.name} · ${t.tid}`,
+        `State ${t.state} · ${t.cpu_percent == null ? "—" : t.cpu_percent.toFixed(1) + "%"} CPU`,
         [
           s?.sample_age_ms != null
             ? `${(s.sample_age_ms / 1000).toFixed(1)}s`
