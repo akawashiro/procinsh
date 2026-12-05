@@ -11,6 +11,8 @@
 
 use super::cache::ElfSymbols;
 use crate::ipc::{model::memory::MemoryMap, stack::SourceFrame};
+use std::borrow::Cow;
+
 /// Symbol and source information for one ELF address.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SymbolInfo {
@@ -52,17 +54,31 @@ pub(crate) fn elf_address(
         .ok()
 }
 
+fn demangle_function_name(name: Cow<'_, str>, language: Option<gimli::DwLang>) -> String {
+    let language = match language {
+        Some(gimli::DW_LANG_C_plus_plus_17 | gimli::DW_LANG_C_plus_plus_20) => {
+            Some(gimli::DW_LANG_C_plus_plus)
+        }
+        language => language,
+    };
+    addr2line::demangle_auto(name, language)
+        .chars()
+        .take(4096)
+        .collect()
+}
+
 /// Resolve an ELF address without changing a frame or the ELF cache.
+/// Demangle function names from DWARF and the ELF symbol table when possible.
 /// Returns `None` only when no symbol, source location, or inline frame is found.
 /// DWARF reads only bounded in-memory sections under the ELF's private lock.
 pub(crate) fn resolve_frame(address: u64, elf: &ElfSymbols) -> Option<SymbolInfo> {
-    let mut info = SymbolInfo::default();
-    if let Some((start, _, name)) = elf.symbols.iter().rev().find(|(start, size, _)| {
+    let symbol = elf.symbols.iter().rev().find(|(start, size, _)| {
         *start <= address && (*size == 0 || address < start.saturating_add(*size))
-    }) {
-        info.name = Some(name.clone());
-        info.offset = Some(address - start);
-    }
+    });
+    let mut info = SymbolInfo {
+        offset: symbol.map(|(start, _, _)| address - start),
+        ..Default::default()
+    };
     if let Some(loader) = &elf.dwarf {
         let loader = loader.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(mut iter) = loader.find_frames(address).skip_all_loads() {
@@ -70,9 +86,11 @@ pub(crate) fn resolve_frame(address: u64, elf: &ElfSymbols) -> Option<SymbolInfo
                 let Ok(Some(f)) = iter.next() else {
                     break;
                 };
-                let function = f
-                    .function
-                    .and_then(|f| f.demangle().ok().map(|v| v.chars().take(4096).collect()));
+                let function = f.function.and_then(|f| {
+                    f.raw_name()
+                        .ok()
+                        .map(|name| demangle_function_name(name, f.language))
+                });
                 let file = f
                     .location
                     .as_ref()
@@ -86,15 +104,16 @@ pub(crate) fn resolve_frame(address: u64, elf: &ElfSymbols) -> Option<SymbolInfo
             }
         }
         if let Some(source) = info.inline_frames.first() {
-            if source.function.is_some() {
-                info.name = source.function.clone();
-            }
+            info.name = source.function.clone();
             info.file = source.file.clone();
             info.line = source.line;
         } else if let Ok(Some(location)) = loader.find_location(address) {
             info.file = location.file.map(|v| v.chars().take(4096).collect());
             info.line = location.line;
         }
+    }
+    if info.name.is_none() {
+        info.name = symbol.map(|(_, _, name)| demangle_function_name(Cow::Borrowed(name), None));
     }
     (info.name.is_some()
         || info.file.is_some()
