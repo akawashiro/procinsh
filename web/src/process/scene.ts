@@ -14,7 +14,7 @@ import {
   type FloorBand,
 } from "./address-space.js";
 
-const laneSpacing = 10;
+const laneSpacing = 12;
 const threadCardHeight = 4.5;
 const cardGap = 0.8;
 const overviewDirection = new THREE.Vector3(-0.35, 0.8, 1);
