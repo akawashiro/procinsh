@@ -114,6 +114,15 @@ export function createProcessScene(host: HTMLElement) {
       height: card.panel.offsetHeight * card.object.scale.y,
     };
   }
+  function connectorPoints({ object, pc }: ThreadCard) {
+    if (pc === null) return [];
+    const { x, y, z } = object.position;
+    const floor = vec(pc, 0.02, z);
+    const card = vec(x, y, z);
+    return x === pc
+      ? [floor, card]
+      : [floor, vec(pc, y / 3, z), vec(x, (2 * y) / 3, z), card];
+  }
   function requestLayout() {
     layoutDirty = true;
     dirty = true;
@@ -124,40 +133,63 @@ export function createProcessScene(host: HTMLElement) {
     const horizontal = vec(1, 0, 0).applyQuaternion(view);
     const rise = vec(0, 1, 0).applyQuaternion(view).y;
     const front = vec(0, 0, 1).applyQuaternion(view).z;
-    const projected = [...cards.values()].map((card) => {
-      const { position } = card.object;
-      position.y = threadCardHeight;
-      const base = position.clone().applyQuaternion(view);
-      const { halfWidth, height } = cardSize(card);
-      const halfProjectedWidth = halfWidth * Math.abs(horizontal.x);
-      const skew = halfWidth * Math.abs(horizontal.y);
-      return {
-        position,
-        left: base.x - halfProjectedWidth,
-        right: base.x + halfProjectedWidth,
-        bottom: base.y - skew,
-        height: height * rise + 2 * skew,
-      };
-    });
-    if (rise > 0.15 && front > 0.05) {
-      // Camera orbit keeps world Y vertical on screen, so only x-overlapping cards need lifting.
-      projected.sort((a, b) => a.bottom - b.bottom);
-      const placed: { left: number; right: number; top: number }[] = [];
-      for (const { position, left, right, bottom, height } of projected) {
-        let raised = bottom;
-        for (const other of placed)
-          if (left < other.right + cardGap && right > other.left - cardGap)
-            raised = Math.max(raised, other.top + cardGap);
-        position.y += (raised - bottom) / rise;
-        placed.push({ left, right, top: raised + height });
+    for (const { object, pc } of cards.values()) object.position.x = pc ?? -51;
+    if (rise > 0.15 && front > 0.05 && Math.abs(horizontal.x) > 0.2) {
+      // Undo the screen-space slope of world X so a sideways move preserves the vertical span.
+      const slope = horizontal.y / horizontal.x;
+      const placed: {
+        left: number;
+        right: number;
+        bottom: number;
+        top: number;
+      }[] = [];
+      for (const card of cards.values()) {
+        const { position } = card.object;
+        const base = position.clone().applyQuaternion(view);
+        const { halfWidth, height } = cardSize(card);
+        const halfSpan = halfWidth * Math.abs(horizontal.x);
+        const bottom = base.y - slope * base.x;
+        const top = bottom + height * rise;
+        const blocked = placed
+          .filter(
+            (other) =>
+              bottom < other.top + cardGap && top > other.bottom - cardGap,
+          )
+          .map(({ left, right }) => ({
+            left: left - halfSpan - cardGap,
+            right: right + halfSpan + cardGap,
+          }))
+          .sort((a, b) => a.left - b.left);
+        let center = base.x;
+        let left = -Infinity;
+        let right = -Infinity;
+        // Merge overlapping intervals and move to the nearest edge of the one blocking the PC.
+        for (const interval of blocked) {
+          if (interval.left >= right) {
+            if (left < center && center < right) break;
+            left = interval.left;
+          }
+          right = Math.max(right, interval.right);
+        }
+        if (left < center && center < right)
+          center = center - left < right - center ? left : right;
+        position.x += (center - base.x) / horizontal.x;
+        placed.push({
+          left: center - halfSpan,
+          right: center + halfSpan,
+          bottom,
+          top,
+        });
       }
     }
     clear(actors);
     const lines: number[] = [];
-    for (const { object, pc } of cards.values()) {
-      const { x, y, z } = object.position;
+    for (const card of cards.values()) {
+      const { z } = card.object.position;
       lines.push(-49, 0.06, z, 48, 0.06, z);
-      if (pc !== null) lines.push(x, 0.02, z, x, y, z);
+      const points = connectorPoints(card);
+      for (let i = 1; i < points.length; i++)
+        lines.push(...points[i - 1].toArray(), ...points[i].toArray());
     }
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
@@ -175,6 +207,34 @@ export function createProcessScene(host: HTMLElement) {
       ),
     );
     layoutDirty = false;
+  }
+  function expandCardBounds(bounds: THREE.Box3, card: ThreadCard) {
+    const { halfWidth, height } = cardSize(card);
+    const { position } = card.object;
+    for (const dy of [0, height])
+      for (const dx of [-halfWidth, halfWidth])
+        bounds.expandByPoint(
+          camera.worldToLocal(position.clone().add(vec(dx, dy, 0))),
+        );
+    for (const point of connectorPoints(card))
+      bounds.expandByPoint(camera.worldToLocal(point));
+  }
+  function frameBounds(bounds: THREE.Box3, maxZoom = Infinity) {
+    const extent = bounds.getSize(new THREE.Vector3());
+    const midpoint = bounds.getCenter(new THREE.Vector3());
+    const shift = vec(midpoint.x, midpoint.y, 0).applyQuaternion(
+      camera.quaternion,
+    );
+    controls.target.add(shift);
+    camera.position.add(shift);
+    camera.zoom = Math.min(
+      maxZoom,
+      (0.9 * (camera.right - camera.left)) / extent.x,
+      (0.9 * (camera.top - camera.bottom)) / extent.y,
+    );
+    camera.updateProjectionMatrix();
+    controls.update();
+    dirty = true;
   }
   function fit(top = false) {
     const depth = Math.max(12, floorDepth);
@@ -194,53 +254,20 @@ export function createProcessScene(host: HTMLElement) {
     for (const x of [-53, 53])
       for (const z of [-laneSpacing / 2, depth - laneSpacing / 2 + 7])
         bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
-    for (const card of cards.values()) {
-      const { halfWidth, height } = cardSize(card);
-      for (const dy of [0, height])
-        for (const dx of [-halfWidth, halfWidth])
-          bounds.expandByPoint(
-            camera.worldToLocal(
-              card.object.position.clone().add(vec(dx, dy, 0)),
-            ),
-          );
-    }
-    const extent = bounds.getSize(new THREE.Vector3());
-    const midpoint = bounds.getCenter(new THREE.Vector3());
-    const shift = vec(midpoint.x, midpoint.y, 0).applyQuaternion(
-      camera.quaternion,
-    );
-    controls.target.add(shift);
-    camera.position.add(shift);
-    camera.zoom =
-      0.9 *
-      Math.min(
-        (camera.right - camera.left) / extent.x,
-        (camera.top - camera.bottom) / extent.y,
-      );
-    camera.updateProjectionMatrix();
-    controls.update();
-    dirty = true;
+    for (const card of cards.values()) expandCardBounds(bounds, card);
+    frameBounds(bounds);
   }
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
     const direction = vec(-12, 40, 145);
-    camera.position.copy(card.object.position).add(direction);
-    camera.lookAt(card.object.position);
-    layoutCards();
-    const { halfWidth, height } = cardSize(card);
-    const heightAboveFloor = card.object.position.y + height;
     controls.target.copy(card.object.position);
-    controls.target.y = heightAboveFloor / 2;
     camera.position.copy(controls.target).add(direction);
-    camera.zoom = Math.min(
-      4,
-      (camera.right - camera.left) / (2 * halfWidth + 9),
-      (camera.top - camera.bottom) / (heightAboveFloor + 4),
-    );
-    camera.updateProjectionMatrix();
-    controls.update();
-    dirty = true;
+    camera.lookAt(controls.target);
+    layoutCards();
+    const bounds = new THREE.Box3();
+    expandCardBounds(bounds, card);
+    frameBounds(bounds, 4);
   }
   function sizeViewport() {
     const width = host.clientWidth,
@@ -393,7 +420,6 @@ export function createProcessScene(host: HTMLElement) {
           stack.className = "thread-stack";
           stack.setAttribute("aria-label", "Call stack");
           const frames = document.createElement("pre");
-          frames.tabIndex = 0;
           stack.append(frames, document.createElement("small"));
           panel.append(button, stack);
           return panel;
