@@ -14,6 +14,7 @@ import {
 } from "./address-space.js";
 
 const laneSpacing = 10;
+const threadMarkerHeight = 3.2;
 const palette = {
   code: 0x347278,
   data: 0x354968,
@@ -53,6 +54,8 @@ export function createProcessScene(host: HTMLElement) {
     roughness: 0.72,
     metalness: 0.15,
   });
+  const markerGeometry = new THREE.PlaneGeometry();
+  const markerMaterial = new THREE.MeshBasicMaterial();
   const floor = new THREE.Group(),
     actors = new THREE.Group(),
     annotations = new THREE.Scene();
@@ -80,9 +83,14 @@ export function createProcessScene(host: HTMLElement) {
   const fitButton = host.querySelector<HTMLButtonElement>("#fit")!;
   const topButton = host.querySelector<HTMLButtonElement>("#top")!;
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const batch = (group: THREE.Object3D, boxes: Box[]) => {
+  const batch = (
+    group: THREE.Object3D,
+    boxes: Box[],
+    shape: THREE.BufferGeometry = geometry,
+    surface: THREE.Material = material,
+  ) => {
     if (!boxes.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, boxes.length);
+    const mesh = new THREE.InstancedMesh(shape, surface, boxes.length);
     const matrix = new THREE.Matrix4(),
       rotation = new THREE.Quaternion();
     for (const [i, b] of boxes.entries()) {
@@ -93,6 +101,7 @@ export function createProcessScene(host: HTMLElement) {
     group.add(mesh);
     return mesh;
   };
+  let markers: ReturnType<typeof batch>;
   function clear(group: THREE.Group) {
     for (const obj of [...group.children]) {
       group.remove(obj);
@@ -295,11 +304,12 @@ export function createProcessScene(host: HTMLElement) {
       const frames = s?.call_stack ?? [];
       const pc = s?.registers.find((r) => r.role === "pc")?.value;
       const x = floorPosition(bands, pc),
-        pos = vec(x ?? -51, 0.45, z);
+        pos = vec(x ?? -51, threadMarkerHeight, z);
       centers.set(t.tid, pos);
+      if (x !== null) link(vec(x, 0.02, z), pos);
       boxes.push({
         center: pos,
-        size: vec(1.8, 0.9, 1.4),
+        size: vec(1.8, 0.9, 1),
         color: x === null ? palette.waiting : palette.thread,
         title: `TID ${t.tid} · ${pc ?? "Waiting for PC"}`,
         tid: t.tid,
@@ -374,7 +384,7 @@ export function createProcessScene(host: HTMLElement) {
     }
     for (const [key, sprite] of cards)
       if (!liveCards.has(key)) dropCard(key, sprite);
-    batch(actors, boxes);
+    markers = batch(actors, boxes, markerGeometry, markerMaterial);
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
       "position",
@@ -478,6 +488,15 @@ export function createProcessScene(host: HTMLElement) {
     const matrix = new THREE.Matrix4(),
       color = new THREE.Color(),
       rotation = new THREE.Quaternion();
+    if (dirty && markers) {
+      const boxes: Box[] = markers.userData.boxes;
+      for (const [i, box] of boxes.entries())
+        markers.setMatrixAt(
+          i,
+          matrix.compose(box.center, camera.quaternion, box.size),
+        );
+      markers.instanceMatrix.needsUpdate = true;
+    }
     for (const [key, p] of pulses) {
       if (p.end <= now || !lanes.has(p.box.tid!)) {
         pulses.delete(key);
@@ -518,6 +537,7 @@ export function createProcessScene(host: HTMLElement) {
     floorLabels.clear();
     clear(floor);
     clear(actors);
+    markers = undefined;
     for (const [key, s] of cards) dropCard(key, s);
     dirty = true;
   }
@@ -533,6 +553,8 @@ export function createProcessScene(host: HTMLElement) {
       pulseMaterial.dispose();
       geometry.dispose();
       material.dispose();
+      markerGeometry.dispose();
+      markerMaterial.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       labels.domElement.remove();
