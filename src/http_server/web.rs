@@ -72,7 +72,6 @@ fn embedded_asset(path: &str) -> Response {
 pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(|| async { embedded_asset("space/index.html") }))
-        .route("/list", get(|| async { embedded_asset("list/index.html") }))
         .route(
             "/process/{pid}",
             get(|| async { embedded_asset("process/index.html") }),
@@ -110,7 +109,7 @@ mod tests {
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
     fn templates() -> Vec<String> {
-        ["list", "process", "space"]
+        ["process", "space"]
             .into_iter()
             .map(|page| {
                 String::from_utf8(
@@ -147,7 +146,7 @@ mod tests {
             }
         }
         assert!(scripts > 0 && styles > 0);
-        for path in ["assets/missing.js", "../Cargo.toml", "src/list/app.ts"] {
+        for path in ["assets/missing.js", "../Cargo.toml", "src/process/app.ts"] {
             assert_eq!(embedded_asset(path).status(), StatusCode::NOT_FOUND);
         }
     }

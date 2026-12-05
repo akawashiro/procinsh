@@ -242,8 +242,7 @@ export function createSpaceRenderer({
     });
   } catch (e) {
     failure.hidden = false;
-    failure.textContent =
-      "WebGL2 is unavailable. Use Go to list view to return to the process list.";
+    failure.textContent = "WebGL2 is required to display process space.";
     throw e;
   }
   renderer.setPixelRatio(renderResolution.scale);

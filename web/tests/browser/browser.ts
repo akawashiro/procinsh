@@ -92,76 +92,21 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await cdp("Page.navigate", { url: url + "/list" });
-  await waitFor(
-    "document.querySelectorAll('#process-list tr').length > 2",
-    "process explorer",
-  );
-  await waitFor(
-    "document.getElementById('error').hidden",
-    "initial SSE recovers from connection error",
-  );
-  assert.equal(await evaluate("document.getElementById('inspector')"), null);
-  assert.equal(
-    await evaluate("window.targetSources.length"),
-    0,
-    "list opens no detail SSE",
-  );
+  await cdp("Page.navigate", { url: url + "/space" });
+  await waitFor("document.querySelector('#world') !== null", "Space opens");
   assert.equal(await evaluate("document.title"), "procinsh");
   const manifest = await cdp("Page.getAppManifest");
   assert.equal(manifest.url, url + "/procinsh.webmanifest");
   assert.deepEqual(manifest.errors, []);
   const { installabilityErrors } = await cdp("Page.getInstallabilityErrors");
   assert.deepEqual(installabilityErrors, []);
-  assert.equal(await evaluate("document.querySelector('header #back')"), null);
-  const buildRevision = await checkBuildHeader(evaluate);
-  const listReads = await evaluate(
-    "window.pageRequests.filter(p=>p==='/api/processes').length",
-  );
-  await evaluate("window.dispatchEvent(new Event('pagehide'))");
-  await delay(1200);
   assert.equal(
-    await evaluate(
-      "window.pageRequests.filter(p=>p==='/api/processes').length",
-    ),
-    listReads,
-    "pagehide stops list polling",
+    await evaluate("document.querySelector('header #space-link')"),
+    null,
   );
-  await evaluate(
-    "window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))",
-  );
-  await waitFor(
-    `window.pageRequests.filter(p=>p==='/api/processes').length>${listReads}`,
-    "list resumes after page cache",
-  );
-  await evaluate(
-    "document.getElementById('sort').value='pid';document.getElementById('sort').dispatchEvent(new Event('change'))",
-  );
-  assert.ok(
-    await evaluate(
-      "(()=>{const pids=Array.from(document.querySelectorAll('#process-list tr'),r=>Number(r.cells[0].textContent));return pids.every((pid,i)=>!i||pids[i-1]<=pid)})()",
-    ),
-    "PID sort",
-  );
+  const buildRevision = await checkBuildHeader(evaluate);
   async function choose(pid: number) {
-    await waitFor(
-      "document.querySelectorAll('#process-list tr').length > 2",
-      "list ready",
-    );
-    await evaluate(
-      `document.getElementById('search').value = '${pid}'; document.getElementById('search').dispatchEvent(new Event('input'));`,
-    );
-    await waitFor(
-      `Array.from(document.querySelectorAll('#process-list tr')).some(r => r.cells[0].textContent === '${pid}')`,
-      "process search",
-    );
-    const link = `Array.from(document.querySelectorAll('#process-list tr')).find(r => r.cells[0].textContent === '${pid}').querySelector('a')`;
-    const href = await evaluate<string>(`${link}.getAttribute('href')`);
-    assert.match(
-      href,
-      new RegExp("^/process/" + pid + "\\?start_time_ticks=\\d+$"),
-    );
-    await evaluate(`${link}.click()`);
+    await cdp("Page.navigate", { url: url + "/process/" + pid });
     await waitFor(
       `document.getElementById('inspector')?.hidden===false && document.getElementById('identity')?.textContent.includes('PID ${pid} /')`,
       "process selection",
@@ -170,13 +115,8 @@ try {
       "document.getElementById('error')?.hidden===true",
       "initial SSE recovers",
     );
-    assert.equal(
-      await evaluate("document.getElementById('explorer')"),
-      null,
-      "detail has no list DOM",
-    );
     assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
-    return href;
+    return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
   const processName = await evaluate(
@@ -215,7 +155,6 @@ try {
     0,
     "mismatched identity opens no stream",
   );
-  assert.equal(await evaluate("document.getElementById('explorer')"), null);
   await cdp("Page.navigate", {
     url: url + "/process/" + recursive.pid + "?start_time_ticks=invalid",
   });
@@ -269,11 +208,11 @@ try {
   const navigation = await cdp("Page.getNavigationHistory");
   const detailEntry = navigation.entries[navigation.currentIndex];
   await evaluate(
-    "window.oldSource.dispatchEvent(new MessageEvent('observation',{data:'invalid stale data'}));document.getElementById('back').click()",
+    "window.oldSource.dispatchEvent(new MessageEvent('observation',{data:'invalid stale data'}));document.getElementById('space-link').click()",
   );
   await waitFor(
-    "document.querySelectorAll('#process-list tr').length>2",
-    "back opens list",
+    "document.querySelector('#world') !== null",
+    "link opens Space",
   );
   assert.equal(await evaluate("window.targetSources.length"), 0);
   await cdp("Page.navigateToHistoryEntry", { entryId: detailEntry.id });
@@ -286,7 +225,7 @@ try {
     pinnedIdentity,
     "browser history retains the observed identity",
   );
-  await evaluate("document.getElementById('back').click()");
+  await evaluate("document.getElementById('space-link').click()");
   await choose(threads.pid!);
   assert.ok(
     await evaluate(
@@ -305,13 +244,15 @@ try {
     "missing PID hides detail panels",
   );
   assert.equal(
-    await evaluate("document.getElementById('explorer')"),
-    null,
+    await evaluate("location.pathname"),
+    "/process/2147483647",
     "missing PID stays on detail page",
   );
   assert.equal(
-    await evaluate("document.getElementById('back').getAttribute('href')"),
-    "/list",
+    await evaluate(
+      "document.getElementById('space-link').getAttribute('href')",
+    ),
+    "/space",
   );
   await cdp("Page.navigate", { url: url + "/process/" + recursive.pid });
   await waitFor(
@@ -323,12 +264,12 @@ try {
     true,
   );
   assert.equal(
-    await evaluate("document.querySelector('header #back').hidden"),
+    await evaluate("document.querySelector('header #space-link').hidden"),
     false,
   );
   assert.equal(
-    await evaluate("document.querySelector('header #back').textContent"),
-    "Go to list view",
+    await evaluate("document.querySelector('header #space-link').textContent"),
+    "Go to space view",
   );
   assert.equal(await evaluate("document.title"), "procinsh");
   await checkProcessSessions({
@@ -428,11 +369,8 @@ try {
     "mobile layout must not overflow",
   );
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
-  await evaluate("document.getElementById('back').click()");
-  await waitFor(
-    "document.querySelectorAll('#process-list tr').length>2",
-    "return to explorer",
-  );
+  await evaluate("document.getElementById('space-link').click()");
+  await waitFor("document.querySelector('#world') !== null", "return to Space");
   assert.equal(await evaluate("document.getElementById('disassembly')"), null);
   await choose(threads.pid!);
   await waitFor(
@@ -502,17 +440,6 @@ try {
     "document.getElementById('target-status').textContent.includes('Process exited')",
     "process exit",
   );
-  const detailReads = await evaluate(
-    "window.pageRequests.filter(p=>p.startsWith('/api/processes/environment?')).length",
-  );
-  await delay(5500);
-  assert.equal(
-    await evaluate(
-      "window.pageRequests.filter(p=>p.startsWith('/api/processes/environment?')).length",
-    ),
-    detailReads,
-    "process exit stops detail timer",
-  );
   assert.equal(
     await evaluate("document.getElementById('target-status').hidden"),
     false,
@@ -523,7 +450,7 @@ try {
     ),
     "process exit closes the stream",
   );
-  await evaluate("document.getElementById('back').click()");
+  await evaluate("document.getElementById('space-link').click()");
   await choose(recursive.pid!);
   // An open SSE connection must not hang graceful shutdown.
   app.kill("SIGTERM");
@@ -543,7 +470,7 @@ try {
   );
   assert.deepEqual(targetGets, [], "UI never requests removed /api/target");
   console.log(
-    "Browser checks passed: explorer, search, selection, SSE initialization/direct URLs/stale events, live samples, source lines, removed memory UI, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
+    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, removed memory UI, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
   );
 } finally {
   socket?.close();

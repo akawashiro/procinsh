@@ -168,7 +168,7 @@ if (import.meta.vitest) {
     );
     for (const [path, search] of [
       ["/process/0", ""],
-      ["/list", ""],
+      ["/space", ""],
       ["/process/9007199254740992", ""],
       ["/process/10", "?start_time_ticks=-1"],
       ["/process/10", "?start_time_ticks=1&start_time_ticks=2"],

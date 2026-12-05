@@ -13,9 +13,8 @@
   - [Implementation structure](#implementation-structure)
     - [Frontend processing](#frontend-processing)
       - [Page entry points and file responsibilities](#page-entry-points-and-file-responsibilities)
-      - [Process list `/list`](#process-list-list)
       - [Process details `/process/{pid}`](#process-details-processpid)
-        - [List and process detail verification entry points](#list-and-process-detail-verification-entry-points)
+        - [Process detail verification entry points](#process-detail-verification-entry-points)
       - [SPACE `/` and `/space`](#space--and-space)
         - [Receiving data and updating structure](#receiving-data-and-updating-structure)
         - [Layout of processes, peers, and files](#layout-of-processes-peers-and-files)
@@ -88,7 +87,7 @@ cargo build --locked
 cargo build --release --locked
 ```
 
-Open http://127.0.0.1:9090 in a browser. The web UI uses vanilla TypeScript in the separate `web/` project. `npm --prefix web run build` checks types, then uses Vite's multipage build to generate list, process, and space HTML, CSS, and JavaScript in `web/dist/`. It bundles shared modules and Three.js from npm (revision 180), with hashed asset names. Generated files are not tracked in Git, and Cargo does not run npm automatically. If the generated files are missing, the Cargo build fails with preparation instructions.
+Open http://127.0.0.1:9090 in a browser. The web UI uses vanilla TypeScript in the separate `web/` project. `npm --prefix web run build` checks types, then uses Vite's multipage build to generate process and space HTML, CSS, and JavaScript in `web/dist/`. It bundles shared modules and Three.js from npm (revision 180), with hashed asset names. Generated files are not tracked in Git, and Cargo does not run npm automatically. If the generated files are missing, the Cargo build fails with preparation instructions.
 
 ### Verification before publishing to crates.io
 
@@ -164,21 +163,17 @@ The script verifies the crates.io publication, pushes the version tag, and creat
 | `src/http_server/` | Unprivileged HTTP, helper supervision, IPC client and SSE formatting |
 | `src/privileged_helper/` | Privileged acquisition, collectors and IPC request dispatch |
 | `src/ipc/` | Message schema and bounded transport shared by both executables |
-| `web/src/` | TypeScript pages, SPACE, rendering models, and CSS (HTML entry points: `web/{list,process,space}/index.html`) |
+| `web/src/` | TypeScript pages, SPACE, rendering models, and CSS (HTML entry points: `web/{process,space}/index.html`) |
 | `tests/` | Rust, browser, log, and live sensor tests, plus C fixtures |
 
 ### Frontend processing
 
-The list, process detail, and SPACE pages have separate HTML and TypeScript entry points, with ordinary links between them. Each page manages its own state and connections. TypeScript loads as ES modules; every page's title is `procinsh`.
+The process detail and SPACE pages have separate HTML and TypeScript entry points, with ordinary links between them. Each page manages its own state and connections. TypeScript loads as ES modules; every page's title is `procinsh`.
 
 #### Page entry points and file responsibilities
 
 | Location/file | Responsibility |
 |---|---|
-| [list/index.html](web/list/index.html), [list/style.css](web/src/list/style.css), [list/app.ts](web/src/list/app.ts) | `/list` HTML/CSS and startup; `app.ts` connects data, search, and rendering; Vite bundles `list/app.ts` |
-| [list/data.ts](web/src/list/data.ts) | Fetching list/update interval, observation state, periodic refresh, cancellation on page departure, stale-response rejection |
-| [list/search.ts](web/src/list/search.ts) | PID/name/command-line search, CPU/RSS/PID sorting, interaction events |
-| [list/renderer.ts](web/src/list/renderer.ts) | DOM updates for the list table, identity-bearing detail links, counts, retrieval errors |
 | [process/index.html](web/process/index.html), [process/style.css](web/src/process/style.css), [process/app.ts](web/src/process/app.ts) | `/process/{pid}` HTML/CSS and startup; `app.ts` connects networking, rendering, and interactions; Vite bundles `process/app.ts` |
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
 | [process/scene.ts](web/src/process/scene.ts) | Thread lanes, stack frames, register faces, cameras and page pulses |
@@ -194,49 +189,30 @@ The list, process detail, and SPACE pages have separate HTML and TypeScript entr
 | [space/selection.ts](web/src/space/selection.ts) | Selection/hover state, click/drag detection, scene hit testing |
 | [space/camera.ts](web/src/space/camera.ts) | OrbitControls, camera bounds/projection, fit-all, focusing selection |
 | [space/details.ts](web/src/space/details.ts) | DOM updates for selected process/connection/file details and process links |
-| [shared/api.ts](web/src/shared/api.ts) | JSON fetching and API error handling shared by list/details |
+| [shared/api.ts](web/src/shared/api.ts) | JSON fetching and API error handling shared by process details and SPACE |
 | [shared/display.ts](web/src/shared/display.ts) | Formatting bytes, percentages, per-second rates, permissions, schedulers, sockets |
-| [shared/dom.ts](web/src/shared/dom.ts), [shared/style.css](web/src/shared/style.css) | List/detail element creation and shared header/form/table styles |
+| [shared/style.css](web/src/shared/style.css) | Base styles for process details |
 | [shared/navigation.ts](web/src/shared/navigation.ts) | Process identity matching, API queries, detail links preserving start time |
 | [shared/api-types.ts](web/src/shared/api-types.ts) | TypeScript types matching Rust JSON/SSE responses; no runtime input validation |
-| [list/dom-types.ts](web/src/list/dom-types.ts), [space/dom-types.ts](web/src/space/dom-types.ts) | HTML element ID/type mappings: `ListElements`, `SpaceElements`; shared typed element lookup through `listElement`, `spaceElement` |
+| [space/dom-types.ts](web/src/space/dom-types.ts) | Typed lookup of Space elements |
 | [web.rs](src/http_server/web.rs) | Embedding HTML/CSS, generated JavaScript, vendor files in the Rust binary and serving them at their URLs |
 
-TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in [package.json](web/package.json). Generated HTML goes to `web/dist/{list,process,space}/index.html`, JS/CSS to `web/dist/assets/`. Browser routes `/`, `/list`, `/process/{pid}`, and `/space` serve the corresponding generated HTML; HTML references assets under `/assets/`. To view changes, build the web assets and Rust binary as described in [Build and runtime environment](#build-and-runtime-environment).
-
-#### Process list `/list`
-
-[list/app.ts](web/src/list/app.ts) connects `ListDataStore`, search, and table rendering. See [`ListDataStore.start`](web/src/list/data.ts#L61)/[`ListDataStore.refresh`](web/src/list/data.ts#L26) for networking/state, [`matchingProcesses`](web/src/list/search.ts#L3) for search/sorting, and [`renderProcesses`](web/src/list/renderer.ts#L8) for DOM updates. Creating the data component does not start networking; data updates and searches calculate visible rows and update the table.
-
-The list page contains only list DOM and does not open detail SSE.
-
-| API used | Timing and purpose |
-|---|---|
-| `GET /api/config` | Fetch update interval on initialization or restoration from the page cache |
-| `GET /api/processes` | Fetch list for initial display and periodic refresh |
-
-The refresh interval is the greater of the configured interval and 1,000 ms. Refreshes are skipped while a list request is in progress. PID/name/command-line search and descending CPU/RSS or ascending PID sorting run in the browser against fetched data.
-
-Process names link to `/process/{pid}?start_time_ticks={start_time}` using [`processUrl`](web/src/shared/navigation.ts#L8). Normal navigation opens details while preserving the observed `{pid, start_time_ticks}`. The header's Go to space view opens `/space`.
-
-When other hosts are known, the header shows a host selector ([`mountHostControls`](web/src/shared/hosts.ts)). Selecting a host sets `?host=` in the page URL and lists that host's processes; process links and Go to space view keep the host.
-
-`pagehide` stops periodic refresh and cancels an in-flight list request. Restoring from the page cache refetches configuration/list and resumes refresh.
+TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in [package.json](web/package.json). Generated HTML goes to `web/dist/{process,space}/index.html`, JS/CSS to `web/dist/assets/`. Browser routes `/`, `/process/{pid}`, and `/space` serve the corresponding generated HTML; HTML references assets under `/assets/`. To view changes, build the web assets and Rust binary as described in [Build and runtime environment](#build-and-runtime-environment).
 
 #### Process details `/process/{pid}`
 
-The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Host selection and page-cache restoration preserve that identity. Exit closes the stream and keeps the final scene.
+The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
 The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Frames rise from the oldest visible caller to the current PC. Click a thread to read its registers, expand a deep stack at its base, or use Top view to compare execution positions. Hover over a floor band or frame to inspect its address.
 
 The helper opens per-thread minor and major software perf events during the observation session. Each SSE `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene shows dropped samples and setup failures, and fades observed pages on the faulting thread's lane.
 
-##### List and process detail verification entry points
+##### Process detail verification entry points
 
 | Coverage | Test source | Command |
 |---|---|---|
-| List search/sorting/refresh cancellation; detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [list/search.ts](web/src/list/search.ts) and [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| List-to-detail navigation, thread lanes, register faces, stack expansion, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
+| Space navigation, thread lanes, register faces, stack expansion, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 
@@ -804,7 +780,7 @@ npm --prefix web ci
 npm --prefix web run build:replay
 ```
 
-Publish **`web/dist-replay/`** as-is. Output includes `replay/space/index.html`, shared SPACE assets, and bundled `.json`/`.json.gz` recordings, excluding LIST, PROCESS, and LIVE pages. Directory `index.html` files support direct navigation and reloads. `/replay/` is reserved for a future selection page. Replay makes no SSE connections or live API calls.
+Publish **`web/dist-replay/`** as-is. Output includes `replay/space/index.html`, shared SPACE assets, and bundled `.json`/`.json.gz` recordings, excluding process details and live SPACE. Directory `index.html` files support direct navigation and reloads. `/replay/` is reserved for a future selection page. Replay makes no SSE connections or live API calls.
 
 Choose a recording in the live SPACE or replay menu and press **Open demo** for automatic looping playback. The selector and URL allowlist share `bundledRecordings` in [session-controls.ts](web/src/space/session-controls.ts). When adding recordings to `web/replay-public/recordings/`, also add their IDs, labels, and asset paths there.
 
@@ -960,7 +936,7 @@ CLANG_FORMAT="$PWD/.venv-format/bin/clang-format" python3 scripts/format_c.py --
 
 `--check` does not rewrite files and fails on formatting differences. It checks tracked and untracked `.c`/`.h` files, excluding ignored generated files such as `vmlinux.h`. Format C changes before committing. Updating clang-format combines changing the pinned version with reformatting all C files.
 
-CI runs Rust/C/TypeScript formatting checks, TypeScript type checking/Vite builds, Vitest, crate asset inclusion and builds without Node, all-target Rust builds, Clippy, rustdoc link validation, Rust tests, log checks, list/detail data and history graphs, and SPACE model/data verification. Live sensors run in the kernel job; browser tests run separately through Docker's browser suite.
+CI runs Rust/C/TypeScript formatting checks, TypeScript type checking/Vite builds, Vitest, crate asset inclusion and builds without Node, all-target Rust builds, Clippy, rustdoc link validation, Rust tests, log checks, process detail data, and SPACE model/data verification. Live sensors run in the kernel job; browser tests run separately through Docker's browser suite.
 
 Documentation is published at [main](https://akawashiro.github.io/procinsh/main/)
 and at `/procinsh/pr/<number>/` for open, same-repository pull requests, including
@@ -1009,7 +985,7 @@ To reconcile existing artifacts or retry publication without rebuilding:
 gh workflow run docs.yml --ref main
 ```
 
-TypeScript docs use [typedoc.json](web/typedoc.json) to recursively expand `web/src/` as entry points. They cover exported types/functions in list, details, SPACE, and shared modules, excluding external library docs. Locally, run `npm --prefix web ci` then `npm --prefix web run docs` and open `target/doc/typescript/index.html`.
+TypeScript docs use [typedoc.json](web/typedoc.json) to recursively expand `web/src/` as entry points. They cover exported types/functions in process, SPACE, and shared modules, excluding external library docs. Locally, run `npm --prefix web ci` then `npm --prefix web run docs` and open `target/doc/typescript/index.html`.
 
 [module-dependencies.ts](web/scripts/module-dependencies.ts) uses the TypeScript compiler API to analyze imports/re-exports in `web/src/` and draws SVG dependency graphs with Graphviz. This includes type-only imports, `import("...")` type references, and string-literal dynamic imports. External packages, `web/tests/`, and test blocks inside `if (import.meta.vitest)` are excluded. Arrows point from consumers to dependencies; the overview groups by directories directly under the source root, and detail diagrams show files.
 
@@ -1031,7 +1007,7 @@ Rust tests cover identities, SSE, procfs, PID reuse, memory reading, perf sample
 bash scripts/docker_test.sh browser
 ```
 
-Docker images include native Chromium packages on Ubuntu and Fedora. `browser` verifies both list/details and SPACE inside containers. Browsers use temporary profiles and are cleaned up with test servers on exit. SPACE builds the test web fixture through [vite.browser-test.config.ts](web/vite.browser-test.config.ts), embeds it in the Cargo binary, then runs it. Generated files stay inside the container.
+Docker images include native Chromium packages on Ubuntu and Fedora. `browser` verifies process details and SPACE inside containers. Browsers use temporary profiles and are cleaned up with test servers on exit. SPACE builds the test web fixture through [vite.browser-test.config.ts](web/vite.browser-test.config.ts), embeds it in the Cargo binary, then runs it. Generated files stay inside the container.
 
 ### Generating communication/IPC load with Chromium
 

@@ -128,7 +128,7 @@ impl Drop for Server {
 fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
     let mut server = start_server();
     let mut assets = std::collections::BTreeSet::new();
-    for path in ["/", "/list", "/process/1", "/space", "/api/config"] {
+    for path in ["/", "/process/1", "/space", "/api/config"] {
         let (status, headers, body) = get_server(&server, path);
         assert_eq!(status, 200, "{path}");
         assert!(headers.contains("cache-control: no-store"));
@@ -158,11 +158,9 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
             assert!(headers.contains("text/css; charset=utf-8"));
         }
     }
-    let list = get_server(&server, "/list").2;
+    assert_eq!(get_server(&server, "/list").0, 404);
     let process = get_server(&server, "/process/1").2;
     let space = get_server(&server, "/space").2;
-    assert!(list.contains("id=\"explorer\""));
-    assert!(!list.contains("id=\"inspector\""));
     assert!(process.contains("id=\"inspector\""));
     assert!(!process.contains("id=\"explorer\""));
     assert!(space.contains("id=\"world\""));
