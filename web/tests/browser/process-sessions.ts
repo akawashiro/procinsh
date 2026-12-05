@@ -61,12 +61,13 @@ export async function checkProcessSessions({
     );
     await evaluate("document.getElementById('back').click()");
     const before = await second(
-      "document.getElementById('metrics').textContent",
+      "document.querySelector('.thread-card')?.getAttribute('aria-description')",
     );
     await until(
       async () =>
-        (await second("document.getElementById('metrics').textContent")) !==
-        before,
+        (await second(
+          "document.querySelector('.thread-card')?.getAttribute('aria-description')",
+        )) !== before,
       "other tab keeps observing after back",
     );
     await until(

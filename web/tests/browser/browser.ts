@@ -12,9 +12,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { checkLiveSamples } from "./live-samples.js";
-import { checkProcessDetails } from "./process-details.js";
-import { checkDescriptors } from "./fds.js";
 import { checkProcessSessions } from "./process-sessions.js";
 import { processEventRecording } from "./process-events.js";
 import { checkBuildHeader } from "./build-header.js";
@@ -38,13 +35,6 @@ try {
     "--allow-inspector",
   ]);
   const threads = launch("tests/targets/bin/threads", ["--allow-inspector"]);
-  const ipc = launch("tests/targets/bin/ipc", ["--allow-inspector"]);
-  const peerPid = Number(
-    await until(
-      () => ipc.output.match(/^\d+ 0x0 (\d+)\n/)?.[1],
-      "IPC fixtures",
-    ),
-  );
   await until(
     () => recursive.output.includes("\n") && threads.output.includes("\n"),
     "test fixtures",
@@ -57,7 +47,9 @@ try {
   const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
     "--headless=new",
     "--no-sandbox",
-    "--disable-gpu",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
     "--disable-dev-shm-usage",
     "--no-first-run",
     "--remote-debugging-port=0",
@@ -350,97 +342,38 @@ try {
     originalPid: recursive.pid!,
     otherPid: threads.pid!,
   });
-  await checkLiveSamples({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    otherPid: threads.pid!,
-    originalPid: recursive.pid!,
-  });
-  await checkProcessDetails({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    otherPid: threads.pid!,
-    originalPid: recursive.pid!,
-  });
-  await checkDescriptors({
-    evaluate,
-    waitFor,
-    delay,
-    choose,
-    originalPid: recursive.pid!,
-    ipcPid: ipc.pid!,
-    peerPid,
-  });
   await waitFor(
-    "document.querySelectorAll('#maps tr').length > 5",
-    "memory maps",
+    "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
+    "3D scene with live registers",
+  );
+  // Use the captured address layout with a deterministic deep stack and ARM registers.
+  const deepStack = await evaluate<string>(`(() => {
+    const observation = structuredClone(window.lastObservation);
+    const sample = observation.live_samples.find(s => s.call_stack.length);
+    const original = sample.call_stack[0];
+    sample.call_stack = Array(12).fill(original);
+    const names = [...Array.from({length:31},(_,i)=>'X'+i),'SP','PC','PSTATE'];
+    sample.registers = names.map(name=>({...sample.registers[0],name,role:name==='PC'?'pc':'general',value:original.address}));
+    const source=window.targetSources.at(-1);
+    source.dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(observation)}));
+    return String(sample.tid);
+  })()`);
+  await waitFor(
+    `document.querySelector('.thread-card[data-tid="${deepStack}"] pre')?.textContent.includes('PSTATE')`,
+    "AArch64 register face",
   );
   await waitFor(
-    "[18,33,34].includes(document.querySelectorAll('#registers tr').length)",
-    "live register sample",
+    "document.querySelector('.stack-end')?.textContent.includes('frames')",
+    "folded recursive stack",
   );
-  assert.match(
-    await evaluate<string>("document.getElementById('call-stack').textContent"),
-    /foo/,
-  );
-  assert.match(
-    await evaluate<string>("document.getElementById('call-stack').textContent"),
-    /recursive\.c/,
-  );
+  await evaluate("document.querySelector('.stack-end').click()");
   await waitFor(
-    "document.querySelectorAll('#disassembly tr').length > 0",
-    "disassembly from captured PC",
-  );
-  const ripText = () =>
-    evaluate(
-      "Array.from(document.querySelectorAll('#registers tr')).find(r => ['RIP','PC'].includes(r.cells[0].textContent)).cells[1].textContent",
-    );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('#disassembly .current-instruction').cells[1].textContent",
-    ),
-    await ripText(),
-  );
-  assert.match(
-    await evaluate<string>(
-      "document.querySelector('#disassembly tr').cells[2].textContent",
-    ),
-    /^[0-9a-f]{2}( [0-9a-f]{2})*$/,
-  );
-  assert.ok(
-    (
-      await evaluate<string>(
-        "document.querySelector('#disassembly tr').cells[3].textContent",
-      )
-    ).length > 0,
+    "document.querySelector('.stack-end')?.textContent.includes('Collapse')",
+    "expanded recursive stack",
   );
   assert.equal(
-    await evaluate(
-      "document.querySelector('#memory-form, #memory-info, #memory')",
-    ),
+    await evaluate("document.querySelector('#inspector table')"),
     null,
-    "memory reader UI is removed",
-  );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('#maps button, #registers button, #call-stack button, #disassembly button')",
-    ),
-    null,
-    "addresses are displayed as text",
-  );
-  assert.ok(
-    await evaluate(`(() => {
-    const grid = document.querySelector('.inspector-grid').getBoundingClientRect();
-    const stack = document.getElementById('call-stack').closest('.panel').getBoundingClientRect();
-    const name = document.getElementById('target-name').getBoundingClientRect();
-    const controls = document.querySelector('.capture-heading').getBoundingClientRect();
-    return Math.abs(stack.width - grid.width) < 1 && Math.abs(stack.left - grid.left) < 1 && controls.left >= name.right;
-  })()`),
-    "stack spans full width and live status sits beside process name",
   );
   const png = await cdp("Page.captureScreenshot", {
     format: "png",
@@ -470,32 +403,13 @@ try {
   assert.equal(await evaluate("document.getElementById('disassembly')"), null);
   await choose(threads.pid!);
   await waitFor(
-    "document.querySelectorAll('#threads tr').length >= 6",
-    "thread view",
+    "document.querySelectorAll('.thread-card').length >= 6",
+    "simultaneous thread lanes",
   );
-
-  await evaluate("document.querySelectorAll('#threads button')[1].click()");
-  assert.match(
-    await evaluate<string>("document.getElementById('stack-tid').textContent"),
-    /TID \d+/,
-  );
+  await evaluate("document.querySelectorAll('.thread-card')[1].click()");
   await waitFor(
-    "[18,33,34].includes(document.querySelectorAll('#registers tr').length)",
-    "worker live sample",
-  );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('#disassembly .current-instruction').cells[1].textContent",
-    ),
-    await ripText(),
-  );
-  assert.equal(await evaluate("document.getElementById('error').hidden"), true);
-  await evaluate(
-    "document.querySelector('#environment-panel summary').click()",
-  );
-  await waitFor(
-    "document.getElementById('environment-info').textContent.includes('auto 5s')",
-    "environment before exit",
+    "Array.from(document.querySelectorAll('.thread-card pre')).every(p=>/RIP|PC/.test(p.textContent))",
+    "register faces on every lane",
   );
   threads.kill("SIGTERM");
   await waitFor(

@@ -9,6 +9,7 @@
 //! | [`bootstrap_sampler`] | `pub(in crate::privileged_helper::process)` | `fn bootstrap_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`poll_sampler`] | `pub(in crate::privileged_helper::process)` | `fn poll_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`mapping_snapshots_sampler`] | `pub(in crate::privileged_helper::process)` | `fn mapping_snapshots_sampler( state: &`[`Sampler`]`, ) -> `[`Vec`]`<`[`MappingSnapshot`]`>` |
+//! | [`take_page_faults`] | `pub(in crate::privileged_helper::process)` | `fn take_page_faults(state: &mut `[`Sampler`]`) -> `[`PageFaultBatch`] |
 //! | [`latest_sampler`] | `pub(in crate::privileged_helper::process)` | `fn latest_sampler(state: &`[`Sampler`]`) -> `[`Vec`]`<`[`LiveSample`]`>` |
 //!
 
@@ -42,7 +43,7 @@ fn executable_header(id: ProcessId) -> Option<[u8; 20]> {
 
 const PTRACE_INTERVAL: Duration = Duration::from_secs(10);
 
-use crate::ipc::acquisition::LiveSample;
+use crate::ipc::acquisition::{LiveSample, PageFaultBatch, PageFaultSample};
 fn create_waiting_live_sample(tid: i32, executable_header: Option<[u8; 20]>) -> LiveSample {
     LiveSample {
         tid,
@@ -69,6 +70,7 @@ struct Thread {
     start_time: u64,
     event: Option<PerfEventReader>,
     switch_event: Option<PerfEventReader>,
+    faults: [Option<PerfEventReader>; 2],
     setup_error: Option<String>,
     ptrace_error: Option<String>,
     latest: LiveSample,
@@ -79,6 +81,9 @@ pub(in crate::privileged_helper::process) struct Sampler {
     id: ProcessId,
     executable_header: Option<[u8; 20]>,
     threads: BTreeMap<i32, Thread>,
+    faults: BTreeMap<(i32, u64, bool), PageFaultSample>,
+    fault_loss: u64,
+    page_size: u64,
     next_ptrace: Option<Instant>,
     context: Arc<MappingSnapshot>,
 }
@@ -87,6 +92,9 @@ pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId) -> Sa
         id,
         executable_header: executable_header(id),
         threads: BTreeMap::new(),
+        faults: BTreeMap::new(),
+        fault_loss: 0,
+        page_size: unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64,
         next_ptrace: None,
         context: Arc::new(MappingSnapshot {
             epoch: 0,
@@ -185,6 +193,7 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 }
             };
             Thread {
+                faults: [false, true].map(|major| super::perf::open_fault_reader(tid, major).ok()),
                 switch_event,
                 setup_error: latest.error.clone(),
                 ptrace_error: None,
@@ -195,6 +204,36 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 code_pac_mask: None,
             }
         });
+        let wall = crate::privileged_helper::timestamp_ms();
+        let now = monotonic_ns();
+        for (index, event) in thread.faults.iter_mut().enumerate() {
+            let Some(event) = event else { continue };
+            let major = index == 1;
+            let previous_loss = event.lost;
+            let _ = super::perf::drain_fault_reader(event, |time, addr| {
+                let page = addr - addr % state.page_size;
+                let key = (tid, page, major);
+                let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
+                if let Some(entry) = state.faults.get_mut(&key) {
+                    entry.count += 1;
+                    entry.observed_at = observed_at;
+                } else if state.faults.len() < 1024 {
+                    state.faults.insert(
+                        key,
+                        PageFaultSample {
+                            tid,
+                            page,
+                            major,
+                            count: 1,
+                            observed_at,
+                        },
+                    );
+                } else {
+                    state.fault_loss += 1;
+                }
+            });
+            state.fault_loss += event.lost.saturating_sub(previous_loss);
+        }
         let mut newest = None;
         let mut lost = 0u64;
         thread.latest.error = match (&thread.setup_error, &thread.ptrace_error) {
@@ -235,6 +274,20 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
     }
     process::validate_process_id(state.id)?;
     Ok(())
+}
+
+pub(in crate::privileged_helper::process) fn take_page_faults(
+    state: &mut Sampler,
+) -> PageFaultBatch {
+    PageFaultBatch {
+        pages: std::mem::take(&mut state.faults).into_values().collect(),
+        lost: std::mem::take(&mut state.fault_loss),
+        unavailable_threads: state
+            .threads
+            .values()
+            .filter(|thread| thread.faults.iter().any(Option::is_none))
+            .count() as u32,
+    }
 }
 
 /// Returns each mapping context referenced by retained thread samples once.

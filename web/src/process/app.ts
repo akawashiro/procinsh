@@ -1,70 +1,72 @@
-// Compose process data, rendering, and user actions; own page lifecycle events.
+// Compose the process stream and its address-space scene.
 import { processUrl } from "../shared/navigation.js";
 import { watchMasked } from "../shared/privacy.js";
 import { hostUrl, mountHostControls, withHost } from "../shared/hosts.js";
+import { errorMessage } from "../shared/api.js";
 import { ProcessDataStore } from "./data.js";
-import { createProcessRenderer } from "./renderer.js";
-import { ThreadSelection, createThreadSelectionView } from "./selection.js";
-import { createProcessSamples } from "./samples.js";
-import { drawHistory } from "./history.js";
-import { createProcessDetails } from "./details.js";
-import { bindProcessSearch } from "./search.js";
-import { processElement as $ } from "./dom-types.js";
-const selection = new ThreadSelection();
+import { createProcessScene } from "./scene.js";
+const el = (id: string) => document.getElementById(id)!;
+let scene: ReturnType<typeof createProcessScene> | undefined;
 const data = new ProcessDataStore({
   identity(id) {
     history.replaceState(null, "", processUrl(id, data.host));
     links();
   },
   reset() {
-    selection.reset();
-    renderer.reset();
-    samples.reset();
-    details.reset();
+    scene?.reset();
   },
-  snapshot: render,
-  detail(kind) {
-    details.update(kind);
+  snapshot() {
+    const target = data.target!;
+    const summary = target.summary;
+    el("inspector").hidden = false;
+    el("identity").textContent =
+      `PID ${summary.identity.pid} / ${target.observation?.threads.length ?? summary.thread_count} threads`;
+    el("target-name").textContent = summary.name;
+    el("command").textContent =
+      summary.command_line?.join(" ") || summary.executable || "";
+    el("target-status").hidden = !target.exited;
+    el("target-status").textContent = target.exited ? "Process exited" : "";
+    try {
+      scene ??= createProcessScene(el("scene"));
+      scene.update(target);
+    } catch (error) {
+      el("scene-status").textContent = errorMessage(error);
+    }
   },
   loading(show) {
-    renderer.loading(show);
+    el("loading").hidden = !show;
   },
   error(error) {
-    renderer.error(error);
+    el("error").hidden = !error;
+    el("error").textContent = error ? errorMessage(error) : "";
   },
 });
-const renderer = createProcessRenderer(data);
-const threads = createThreadSelectionView(data, selection, render);
-const samples = createProcessSamples(data, selection);
-const details = createProcessDetails(data);
-bindProcessSearch(details.render);
-/** View links keep the host of this process. */
 function links() {
-  $("back").href = withHost("/list", data.host);
-  $("space-link").href = withHost("/space", data.host);
+  for (const [id, path] of [
+    ["back", "/list"],
+    ["space-link", "/space"],
+  ])
+    (el(id) as HTMLAnchorElement).href = withHost(path, data.host);
 }
-// Another host has other processes; switching hosts goes to its list.
 mountHostControls(
-  $("host-picker"),
+  el("host-picker"),
   () => data.host,
   (host) =>
     location.assign(hostUrl(host, new URL("/list", location.href).href)),
 );
-function renderHistory() {
-  drawHistory($("history"), $("history-scale"), data.target?.history ?? []);
-}
-function render() {
-  selection.retain(data.target);
-  renderer.update();
-  threads.update();
-  samples.update();
-  if (data.target?.observation) renderHistory();
-}
-addEventListener("pagehide", () => data.stop());
-addEventListener("pageshow", (event) => {
-  if (event.persisted) data.resume(location.pathname, location.search);
+addEventListener("pagehide", () => {
+  data.stop();
+  scene?.dispose();
+  scene = undefined;
 });
-addEventListener("resize", renderHistory);
+addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    if (data.target?.exited) {
+      scene = createProcessScene(el("scene"));
+      scene.update(data.target);
+    } else data.resume(location.pathname, location.search);
+  }
+});
 void data.start(location.pathname, location.search);
 links();
 watchMasked();

@@ -1,30 +1,13 @@
-// Own process identity resolution, SSE observations, and additional panel reads.
-import { api, errorMessage } from "../shared/api.js";
+// Own process identity resolution, SSE observations, and SSE lifecycle.
+import { api } from "../shared/api.js";
 import { same, query } from "../shared/navigation.js";
 import { readHostParam, withHost } from "../shared/hosts.js";
-import type {
-  ProcessId,
-  ProcessSummary,
-  Target,
-  ThreadSample,
-  DetailData,
-} from "../shared/api-types.js";
+import type { ProcessId, ProcessSummary, Target } from "../shared/api-types.js";
 
-export type DetailKind = keyof DetailData;
-export const detailKinds = ["environment", "auxv", "fds"] as const;
-/** @inline */
-interface DetailView<D> {
-  data: D | null;
-  busy: boolean;
-  error: string | null;
-}
-/** @inline */
-type DetailViews = { [K in DetailKind]: DetailView<DetailData[K]> };
 export interface ProcessDataEvents {
   identity(id: ProcessId): void;
   reset(): void;
   snapshot(): void;
-  detail(kind: DetailKind): void;
   loading(show: boolean): void;
   error(error: unknown | null): void;
 }
@@ -32,7 +15,6 @@ const quietEvents: ProcessDataEvents = {
   identity() {},
   reset() {},
   snapshot() {},
-  detail() {},
   loading() {},
   error() {},
 };
@@ -60,18 +42,9 @@ export class ProcessDataStore {
   target: Target | null = null;
   /** The remote host of the process; null is this machine. */
   host: string | null = null;
-  readonly details: DetailViews = {
-    environment: { data: null, busy: false, error: null },
-    auxv: { data: null, busy: false, error: null },
-    fds: { data: null, busy: false, error: null },
-  };
-  private readonly openPanels = new Set<DetailKind>();
-  private samplesReceivedAt = performance.now();
   private requestedId: ProcessId | null = null;
   private active = false;
   private startupGeneration = 0;
-  private detailEpoch = 0;
-  private detailTimer: ReturnType<typeof setInterval> | null = null;
   private source: EventSource | null = null;
   private sourceGeneration = 0;
 
@@ -85,79 +58,7 @@ export class ProcessDataStore {
   private identity() {
     return this.target?.summary.identity;
   }
-  sampleAge(thread: ThreadSample | undefined, now = performance.now()) {
-    return thread?.sample_age_ms == null
-      ? null
-      : thread.sample_age_ms + Math.max(0, now - this.samplesReceivedAt);
-  }
-  private stopDetailRefresh() {
-    if (this.detailTimer !== null) clearInterval(this.detailTimer);
-    this.detailTimer = null;
-    this.detailEpoch++;
-  }
-  private updateDetailRefresh() {
-    if (
-      !this.target ||
-      this.target.exited ||
-      !this.source ||
-      !this.openPanels.size
-    ) {
-      if (this.detailTimer !== null) this.stopDetailRefresh();
-      return;
-    }
-    if (this.detailTimer === null)
-      this.detailTimer = setInterval(() => {
-        for (const kind of this.openPanels) void this.loadDetails(kind);
-      }, 5000);
-  }
-  setPanelOpen(kind: DetailKind, open: boolean) {
-    if (open) {
-      this.openPanels.add(kind);
-      void this.loadDetails(kind);
-    } else this.openPanels.delete(kind);
-    this.updateDetailRefresh();
-  }
-  private resetDetails() {
-    this.stopDetailRefresh();
-    this.openPanels.clear();
-    for (const kind of detailKinds)
-      this.details[kind] = { data: null, busy: false, error: null };
-    this.events.reset();
-  }
-  async loadDetails<K extends DetailKind>(kind: K) {
-    const id = this.identity(),
-      epoch = this.detailEpoch,
-      view = this.details[kind];
-    if (!id || !this.target || this.target.exited || !this.source || view.busy)
-      return;
-    view.busy = true;
-    view.error = null;
-    this.events.detail(kind);
-    try {
-      const data = await this.read<DetailData[K]>(
-        `/api/processes/${kind}?${query(id, this.host)}`,
-      );
-      if (
-        epoch !== this.detailEpoch ||
-        !same(id, this.identity()) ||
-        !same(id, data.process_id)
-      )
-        return;
-      view.data = data;
-      view.busy = false;
-      this.events.detail(kind);
-    } catch (e) {
-      if (epoch === this.detailEpoch && same(id, this.identity())) {
-        view.error = `${errorMessage(e)}${view.data ? " Showing the previous result." : ""}`;
-        view.busy = false;
-        this.events.detail(kind);
-      }
-    } finally {
-      view.busy = false;
-    }
-  }
   private closeSource() {
-    this.stopDetailRefresh();
     this.sourceGeneration++;
     this.source?.close();
     this.source = null;
@@ -165,7 +66,7 @@ export class ProcessDataStore {
   private connect(id: ProcessId) {
     this.closeSource();
     this.target = null;
-    this.resetDetails();
+    this.events.reset();
     this.events.loading(true);
     this.events.error(null);
     const generation = this.sourceGeneration;
@@ -186,7 +87,6 @@ export class ProcessDataStore {
         }
         this.acceptTarget(next);
         if (next.exited) {
-          this.stopDetailRefresh();
           events.close();
           this.source = null;
         }
@@ -207,9 +107,8 @@ export class ProcessDataStore {
     };
   }
   private acceptTarget(next: Target) {
-    if (!same(this.identity(), next.summary.identity)) this.resetDetails();
+    if (!same(this.identity(), next.summary.identity)) this.events.reset();
     this.target = next;
-    this.samplesReceivedAt = performance.now();
     this.events.loading(false);
     this.events.snapshot();
   }

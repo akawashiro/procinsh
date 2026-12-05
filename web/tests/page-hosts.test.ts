@@ -68,7 +68,7 @@ test("the list reads the selected host and drops the previous host's rows", asyn
   }
 });
 
-test("a remote process page resolves, observes, and loads details on its host", async () => {
+test("a remote process page resolves and observes the target on its host", async () => {
   const id = { pid: 10, start_time_ticks: 100 };
   const paths: string[] = [];
   const sources: TestEventSource[] = [];
@@ -96,11 +96,6 @@ test("a remote process page resolves, observes, and loads details on its host", 
     "observation",
     targetInfo({ summary: processSummary({ identity: id }) }),
   );
-  store.setPanelOpen("fds", true);
-  await flush();
-  assert.deepEqual(paths, [
-    "/api/processes?host=node-b",
-    "/api/processes/fds?pid=10&start_time_ticks=100&host=node-b",
-  ]);
+  assert.deepEqual(paths, ["/api/processes?host=node-b"]);
   store.stop();
 });
