@@ -14,7 +14,6 @@ import {
 } from "./address-space.js";
 
 const laneSpacing = 10;
-const visibleFrames = 8;
 const palette = {
   code: 0x347278,
   data: 0x354968,
@@ -324,17 +323,9 @@ export function createProcessScene(host: HTMLElement) {
           const stack = document.createElement("section");
           stack.className = "thread-stack";
           stack.setAttribute("aria-label", "Call stack");
-          const more = document.createElement("details");
-          more.className = "stack-more";
-          more.append(
-            document.createElement("summary"),
-            document.createElement("pre"),
-          );
-          stack.append(
-            document.createElement("pre"),
-            more,
-            document.createElement("small"),
-          );
+          const frames = document.createElement("pre");
+          frames.tabIndex = 0;
+          stack.append(frames, document.createElement("small"));
           panel.append(button, stack);
           return panel;
         },
@@ -368,23 +359,18 @@ export function createProcessScene(host: HTMLElement) {
         if (button.children[i].textContent !== v)
           button.children[i].textContent = v;
       });
-      const [preview, details, unwind] = stack.children;
-      const [summary, remainder] = details.children;
-      const rows = frames.map(
-        ({ address, symbol }, i) =>
-          `#${i} ${address}${symbol ? ` ${symbol}` : ""}`,
-      );
+      const [frameText, unwind] = stack.children;
+      const rows = frames
+        .map(
+          ({ address, symbol }, i) =>
+            `#${i} ${address}${symbol ? ` ${symbol}` : ""}`,
+        )
+        .join("\n");
       const stop = s?.unwind_stop;
-      (stack as HTMLElement).hidden = !rows.length;
-      (details as HTMLDetailsElement).hidden = rows.length <= visibleFrames;
-      for (const [element, value] of [
-        [preview, rows.slice(0, visibleFrames).join("\n")],
-        [summary, `${Math.max(0, rows.length - visibleFrames)} more frames`],
-        [remainder, rows.slice(visibleFrames).join("\n")],
-        [unwind, stop && stop !== "end of stack" ? stop : ""],
-      ] as const) {
-        if (element.textContent !== value) element.textContent = value;
-      }
+      const stopText = stop && stop !== "end of stack" ? stop : "";
+      (stack as HTMLElement).hidden = !frames.length;
+      if (frameText.textContent !== rows) frameText.textContent = rows;
+      if (unwind.textContent !== stopText) unwind.textContent = stopText;
     }
     for (const [key, sprite] of cards)
       if (!liveCards.has(key)) dropCard(key, sprite);
