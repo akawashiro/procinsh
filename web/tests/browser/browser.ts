@@ -310,10 +310,16 @@ try {
   );
   await waitFor(
     `(() => {
-      const rows = document.querySelector('.thread-card[data-tid="${deepStack}"] + .thread-stack pre')?.innerText.split('\\n');
-      return rows?.length === 32 && rows[1].includes('sample_caller') && rows[31] === '#31 0x0';
+      const card = document.querySelector('.thread-card[data-tid="${deepStack}"]');
+      const stack = card.nextElementSibling;
+      const frames = stack.querySelector('pre');
+      const rows = frames.innerText.split('\\n');
+      return stack.offsetLeft >= card.offsetLeft + card.offsetWidth &&
+        frames.scrollHeight === frames.clientHeight &&
+        frames.scrollWidth === frames.clientWidth &&
+        rows.length === 32 && rows[1].includes('sample_caller') && rows[31] === '#31 0x0';
     })()`,
-    "every frame is shown as text without expanding the stack",
+    "all frames fit beside the registers without scrolling",
   );
   const alignment = await evaluate<number[][]>(`(async()=>{
     const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
@@ -398,6 +404,17 @@ try {
     await evaluate("document.documentElement.scrollWidth <= 390"),
     true,
     "mobile layout must not overflow",
+  );
+  await waitFor(
+    `(() => {
+      const card = document.querySelector('.thread-card[data-tid="${deepStack}"]');
+      const stack = card.nextElementSibling;
+      const frames = stack.querySelector('pre');
+      return stack.offsetTop >= card.offsetTop + card.offsetHeight &&
+        frames.scrollHeight === frames.clientHeight &&
+        frames.scrollWidth === frames.clientWidth;
+    })()`,
+    "the full stack fits below the registers on mobile",
   );
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");

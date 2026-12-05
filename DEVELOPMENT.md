@@ -203,7 +203,7 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Its register card faces +Z as the camera orbits. Cards move up when their projected bounds would otherwise overlap. A vertical line connects the sampled PC on the floor to the center of the card's bottom edge. Click the card to face the registers and call stack. The card lists every frame address and available symbol from the innermost frame outward. Scroll within the card to read long stacks. Use Top view to compare execution positions, or hover over a floor band to inspect its address.
+The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Its register card faces +Z as the camera orbits. Cards move up when their projected bounds would otherwise overlap. A vertical line connects the sampled PC on the floor to the center of the card's bottom edge. Click the card to face the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. The stack lists every sampled frame address and available symbol from the innermost frame outward, and the card grows to fit. Use Top view to compare execution positions, or hover over a floor band to inspect its address.
 
 The helper opens per-thread minor and major software perf events during the observation session. Each SSE `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene shows dropped samples and setup failures, and fades observed pages on the faulting thread's lane.
 
@@ -212,7 +212,7 @@ The helper opens per-thread minor and major software perf events during the obse
 | Coverage | Test source | Command |
 |---|---|---|
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| Space navigation, thread lanes, register faces, stack expansion, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| Space navigation, thread lanes, register faces, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 

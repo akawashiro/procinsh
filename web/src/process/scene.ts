@@ -393,7 +393,6 @@ export function createProcessScene(host: HTMLElement) {
           stack.className = "thread-stack";
           stack.setAttribute("aria-label", "Call stack");
           const frames = document.createElement("pre");
-          frames.tabIndex = 0;
           stack.append(frames, document.createElement("small"));
           panel.append(button, stack);
           return panel;
