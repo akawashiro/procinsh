@@ -14,9 +14,19 @@ import {
   type FloorBand,
 } from "./address-space.js";
 
-const laneSpacing = 10;
+const laneSpacing = 12;
 const threadCardHeight = 4.5;
 const cardGap = 0.8;
+const overviewDirection = new THREE.Vector3(-0.35, 0.8, 1);
+const layoutView = new THREE.Quaternion()
+  .setFromRotationMatrix(
+    new THREE.Matrix4().lookAt(
+      overviewDirection,
+      new THREE.Vector3(),
+      THREE.Object3D.DEFAULT_UP,
+    ),
+  )
+  .invert();
 const palette = {
   code: 0x347278,
   data: 0x354968,
@@ -129,58 +139,54 @@ export function createProcessScene(host: HTMLElement) {
   }
   const cardResize = new ResizeObserver(requestLayout);
   function layoutCards() {
-    const view = camera.quaternion.clone().invert();
-    const horizontal = vec(1, 0, 0).applyQuaternion(view);
-    const rise = vec(0, 1, 0).applyQuaternion(view).y;
-    const front = vec(0, 0, 1).applyQuaternion(view).z;
-    for (const { object, pc } of cards.values()) object.position.x = pc ?? -51;
-    if (rise > 0.15 && front > 0.05 && Math.abs(horizontal.x) > 0.2) {
-      // Undo the screen-space slope of world X so a sideways move preserves the vertical span.
-      const slope = horizontal.y / horizontal.x;
-      const placed: {
-        left: number;
-        right: number;
-        bottom: number;
-        top: number;
-      }[] = [];
-      for (const card of cards.values()) {
-        const { position } = card.object;
-        const base = position.clone().applyQuaternion(view);
-        const { halfWidth, height } = cardSize(card);
-        const halfSpan = halfWidth * Math.abs(horizontal.x);
-        const bottom = base.y - slope * base.x;
-        const top = bottom + height * rise;
-        const blocked = placed
-          .filter(
-            (other) =>
-              bottom < other.top + cardGap && top > other.bottom - cardGap,
-          )
-          .map(({ left, right }) => ({
-            left: left - halfSpan - cardGap,
-            right: right + halfSpan + cardGap,
-          }))
-          .sort((a, b) => a.left - b.left);
-        let center = base.x;
-        let left = -Infinity;
-        let right = -Infinity;
-        // Merge overlapping intervals and move to the nearest edge of the one blocking the PC.
-        for (const interval of blocked) {
-          if (interval.left >= right) {
-            if (left < center && center < right) break;
-            left = interval.left;
-          }
-          right = Math.max(right, interval.right);
+    const horizontal = vec(1, 0, 0).applyQuaternion(layoutView);
+    const rise = vec(0, 1, 0).applyQuaternion(layoutView).y;
+    // Undo the slope of world X in the fixed overview so a sideways move preserves the vertical span.
+    const slope = horizontal.y / horizontal.x;
+    const placed: {
+      left: number;
+      right: number;
+      bottom: number;
+      top: number;
+    }[] = [];
+    for (const card of cards.values()) {
+      const { position } = card.object;
+      position.x = card.pc ?? -51;
+      const base = position.clone().applyQuaternion(layoutView);
+      const { halfWidth, height } = cardSize(card);
+      const halfSpan = halfWidth * horizontal.x;
+      const bottom = base.y - slope * base.x;
+      const top = bottom + height * rise;
+      const blocked = placed
+        .filter(
+          (other) =>
+            bottom < other.top + cardGap && top > other.bottom - cardGap,
+        )
+        .map(({ left, right }) => ({
+          left: left - halfSpan - cardGap,
+          right: right + halfSpan + cardGap,
+        }))
+        .sort((a, b) => a.left - b.left);
+      let center = base.x;
+      let left = -Infinity;
+      let right = -Infinity;
+      // Merge overlapping intervals and move to the nearest edge of the one blocking the PC.
+      for (const interval of blocked) {
+        if (interval.left >= right) {
+          if (left < center && center < right) break;
+          left = interval.left;
         }
-        if (left < center && center < right)
-          center = center - left < right - center ? left : right;
-        position.x += (center - base.x) / horizontal.x;
-        placed.push({
-          left: center - halfSpan,
-          right: center + halfSpan,
-          bottom,
-          top,
-        });
+        right = Math.max(right, interval.right);
       }
+      if (left < center && center < right)
+        center = center - left < right - center ? left : right;
+      position.x += (center - base.x) / horizontal.x;
+      placed.push({
+        left: center - halfSpan,
+        right: center + halfSpan,
+        bottom,
+        top,
+      });
     }
     clear(actors);
     const lines: number[] = [];
@@ -237,6 +243,7 @@ export function createProcessScene(host: HTMLElement) {
     dirty = true;
   }
   function fit(top = false) {
+    if (layoutDirty) layoutCards();
     const depth = Math.max(12, floorDepth);
     controls.target.set(0, 0, (depth - laneSpacing) / 2);
     const distance = Math.max(150, depth);
@@ -245,11 +252,10 @@ export function createProcessScene(host: HTMLElement) {
       .add(
         top
           ? vec(0, distance, 0.01)
-          : vec(-0.35, 0.8, 1).multiplyScalar(distance),
+          : overviewDirection.clone().multiplyScalar(distance),
       );
     camera.lookAt(controls.target);
     camera.updateMatrixWorld();
-    layoutCards();
     const bounds = new THREE.Box3();
     for (const x of [-53, 53])
       for (const z of [-laneSpacing / 2, depth - laneSpacing / 2 + 7])
@@ -260,11 +266,11 @@ export function createProcessScene(host: HTMLElement) {
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
+    if (layoutDirty) layoutCards();
     const direction = vec(-12, 40, 145);
     controls.target.copy(card.object.position);
     camera.position.copy(controls.target).add(direction);
     camera.lookAt(controls.target);
-    layoutCards();
     const bounds = new THREE.Box3();
     expandCardBounds(bounds, card);
     frameBounds(bounds, 4);
@@ -286,7 +292,9 @@ export function createProcessScene(host: HTMLElement) {
   sizeViewport();
   const resize = new ResizeObserver(sizeViewport);
   resize.observe(host);
-  controls.addEventListener("change", requestLayout);
+  controls.addEventListener("change", () => {
+    dirty = true;
+  });
   fitButton.onclick = () => fit();
   topButton.onclick = () => fit(true);
 
@@ -502,12 +510,12 @@ export function createProcessScene(host: HTMLElement) {
     ]
       .filter(Boolean)
       .join(" / ");
+    requestLayout();
     if (!initialized && threads.length) {
       labels.render(annotations, camera);
       fit();
       initialized = true;
     }
-    requestLayout();
   }
 
   const ray = new THREE.Raycaster();
