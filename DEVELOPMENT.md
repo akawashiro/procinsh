@@ -203,7 +203,7 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Frames rise from the oldest visible caller to the current PC. Click a thread to read its registers, expand a deep stack at its base, or use Top view to compare execution positions. Hover over a floor band or frame to inspect its address.
+The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane and its marker sits at the sampled PC. Click a thread to focus its registers and call stack. The card lists frame addresses and available symbols from the innermost frame outward. Expand the list to see frames beyond the first eight. Use Top view to compare execution positions, or hover over a floor band or thread marker to inspect its address.
 
 The helper opens per-thread minor and major software perf events during the observation session. Each SSE `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene shows dropped samples and setup failures, and fades observed pages on the faulting thread's lane.
 

@@ -293,6 +293,8 @@ try {
     const sample = observation.live_samples.find(s => s.call_stack.length);
     const original = sample.call_stack[0];
     sample.call_stack = Array(12).fill(original);
+    sample.call_stack[1] = {...original, symbol:'sample_caller'};
+    sample.call_stack[11] = {...original, address:'0x0', symbol:null};
     const names = [...Array.from({length:31},(_,i)=>'X'+i),'SP','PC','PSTATE'];
     sample.registers = names.map(name=>({...sample.registers[0],name,role:name==='PC'?'pc':'general',value:original.address}));
     const source=window.targetSources.at(-1);
@@ -307,18 +309,21 @@ try {
     "AArch64 register face",
   );
   await waitFor(
-    "document.querySelector('.stack-end')?.textContent.includes('frames')",
-    "folded recursive stack",
+    `document.querySelector('.thread-card[data-tid="${deepStack}"]').nextElementSibling.firstElementChild.textContent.includes('sample_caller')`,
+    "caller frame is readable as text",
   );
-  await evaluate("document.querySelector('.stack-end').click()");
-  await waitFor(
-    "document.querySelector('.stack-end')?.textContent.includes('Collapse')",
-    "expanded recursive stack",
+  assert.equal(
+    await evaluate("document.querySelector('.stack-more').open"),
+    false,
   );
   const alignment = await evaluate<number[][]>(`(async()=>{
     const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
-    const position=tid=>{const m=new DOMMatrix(card(tid).style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
+    const position=tid=>{const m=new DOMMatrix(card(tid).parentElement.style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const more=card(${deepStack}).nextElementSibling.querySelector('.stack-more');
+    more.querySelector('summary').click();
+    if (!more.open || !more.querySelector('pre').innerText.includes('#11 0x0'))
+      throw Error('Expanded stack must show frames without symbols or mappings');
     await paint();
     const first=position(${deepStack}), second=position(987654);
     const next=structuredClone(window.lastObservation);
@@ -338,10 +343,10 @@ try {
     alignment[1][2],
     "different TIDs occupy separate lanes",
   );
-  assert.notEqual(
+  assert.equal(
     alignment[0][1],
     alignment[1][1],
-    "expanded stack adds height",
+    "stack expansion keeps PC markers at the same height",
   );
   assert.deepEqual(
     alignment[0],
