@@ -292,13 +292,15 @@ try {
     const observation = structuredClone(window.lastObservation);
     const sample = observation.live_samples.find(s => s.call_stack.length);
     const original = sample.call_stack[0];
-    sample.call_stack = Array(12).fill(original);
+    sample.call_stack = Array(32).fill(original);
+    sample.call_stack[1] = {...original, symbol:'sample_caller'};
+    sample.call_stack[31] = {...original, address:'0x0', symbol:null};
     const names = [...Array.from({length:31},(_,i)=>'X'+i),'SP','PC','PSTATE'];
     sample.registers = names.map(name=>({...sample.registers[0],name,role:name==='PC'?'pc':'general',value:original.address}));
     const source=window.targetSources.at(-1);
     source.close();
     observation.observation.threads.push({...observation.observation.threads[0],tid:987654});
-    observation.live_samples.push({...sample,tid:987654});
+    observation.live_samples.push({...sample,tid:987654,call_stack:[original]});
     source.dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(observation)}));
     return String(sample.tid);
   })()`);
@@ -307,17 +309,15 @@ try {
     "AArch64 register face",
   );
   await waitFor(
-    "document.querySelector('.stack-end')?.textContent.includes('frames')",
-    "folded recursive stack",
-  );
-  await evaluate("document.querySelector('.stack-end').click()");
-  await waitFor(
-    "document.querySelector('.stack-end')?.textContent.includes('Collapse')",
-    "expanded recursive stack",
+    `(() => {
+      const rows = document.querySelector('.thread-card[data-tid="${deepStack}"] + .thread-stack pre')?.innerText.split('\\n');
+      return rows?.length === 32 && rows[1].includes('sample_caller') && rows[31] === '#31 0x0';
+    })()`,
+    "every frame is shown as text without expanding the stack",
   );
   const alignment = await evaluate<number[][]>(`(async()=>{
     const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
-    const position=tid=>{const m=new DOMMatrix(card(tid).style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
+    const position=tid=>{const m=new DOMMatrix(card(tid).parentElement.style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     await paint();
     const first=position(${deepStack}), second=position(987654);
@@ -338,10 +338,10 @@ try {
     alignment[1][2],
     "different TIDs occupy separate lanes",
   );
-  assert.notEqual(
+  assert.equal(
     alignment[0][1],
     alignment[1][1],
-    "expanded stack adds height",
+    "different stack depths keep PC markers at the same height",
   );
   assert.deepEqual(
     alignment[0],

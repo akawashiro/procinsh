@@ -1,4 +1,4 @@
-// The floor, sampled frames and page pulses share a compressed virtual-address axis.
+// The floor, thread PCs and page pulses share a compressed virtual-address axis.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
@@ -13,8 +13,7 @@ import {
   type FloorBand,
 } from "./address-space.js";
 
-const laneSpacing = 10,
-  frameHeight = 1.7;
+const laneSpacing = 10;
 const palette = {
   code: 0x347278,
   data: 0x354968,
@@ -22,8 +21,6 @@ const palette = {
   stack: 0x655270,
   read: 0x304451,
   thread: 0x8dffcf,
-  caller: 0x568db1,
-  guide: 0x69ceb1,
   waiting: 0x64717a,
 };
 interface Box {
@@ -60,8 +57,7 @@ export function createProcessScene(host: HTMLElement) {
     actors = new THREE.Group(),
     annotations = new THREE.Scene();
   world.add(floor, actors);
-  const lanes = new Map<number, number>(),
-    expanded = new Set<number>();
+  const lanes = new Map<number, number>();
   const centers = new Map<number, THREE.Vector3>();
   const floorLabels = new THREE.Group();
   annotations.add(floorLabels);
@@ -75,8 +71,7 @@ export function createProcessScene(host: HTMLElement) {
   let bands: FloorBand[] = [],
     floorEpoch: number | null | undefined,
     floorDepth = 0;
-  let latest: Target | undefined,
-    initialized = false,
+  let initialized = false,
     dirty = true,
     lastBatch = -1;
 
@@ -271,14 +266,9 @@ export function createProcessScene(host: HTMLElement) {
     cards.delete(key);
   }
   function update(target: Target) {
-    latest = target;
     const threads = target.observation?.threads ?? [];
     const active = new Set(threads.map((t) => t.tid));
-    for (const tid of lanes.keys())
-      if (!active.has(tid)) {
-        lanes.delete(tid);
-        expanded.delete(tid);
-      }
+    for (const tid of lanes.keys()) if (!active.has(tid)) lanes.delete(tid);
     const used = new Set(lanes.values());
     let next = 0;
     for (const t of threads)
@@ -302,32 +292,11 @@ export function createProcessScene(host: HTMLElement) {
       const z = lanes.get(t.tid)! * laneSpacing,
         s = samples.get(t.tid);
       link(vec(-49, 0.06, z), vec(48, 0.06, z));
-      const frames = s?.call_stack ?? [],
-        n = expanded.has(t.tid) ? frames.length : Math.min(8, frames.length);
+      const frames = s?.call_stack ?? [];
       const pc = s?.registers.find((r) => r.role === "pc")?.value;
       const x = floorPosition(bands, pc),
-        pos = vec(x ?? -51, Math.max(1, n) * frameHeight, z);
+        pos = vec(x ?? -51, 0.45, z);
       centers.set(t.tid, pos);
-      let prior: THREE.Vector3 | undefined;
-      for (let i = n - 1; i >= 1; i--) {
-        const frame = frames[i],
-          fx = floorPosition(bands, frame.address);
-        if (fx === null) {
-          prior = undefined;
-          continue;
-        }
-        const center = vec(fx, (n - i) * frameHeight, z);
-        boxes.push({
-          center,
-          size: vec(1.25, 0.4, 1.1),
-          color: palette.caller,
-          title: `${frame.symbol ?? "Frame"} · ${frame.address}`,
-          tid: t.tid,
-        });
-        if (prior) link(prior, center);
-        prior = center;
-      }
-      if (prior) link(prior, pos);
       boxes.push({
         center: pos,
         size: vec(1.8, 0.9, 1.4),
@@ -335,23 +304,13 @@ export function createProcessScene(host: HTMLElement) {
         title: `TID ${t.tid} · ${pc ?? "Waiting for PC"}`,
         tid: t.tid,
       });
-      if (x !== null) {
-        link(pos, vec(x, 0.15, z));
-        for (const side of [-1, 1])
-          link(vec(x, 0.34, z + 0.65), vec(x + side * 0.34, 0.34, z + 0.16));
-        boxes.push({
-          center: vec(x, 0.18, z),
-          size: vec(0.22, 0.32, 1.3),
-          color: palette.guide,
-          title: pc!,
-          tid: t.tid,
-        });
-      }
       const key = String(t.tid);
       liveCards.add(key);
       const card = label(
         key,
         () => {
+          const panel = document.createElement("div");
+          panel.className = "thread-panel";
           const button = document.createElement("button");
           button.className = "thread-card";
           button.dataset.tid = key;
@@ -361,18 +320,25 @@ export function createProcessScene(host: HTMLElement) {
             document.createElement("small"),
             document.createElement("pre"),
           );
-          return button;
+          const stack = document.createElement("section");
+          stack.className = "thread-stack";
+          stack.setAttribute("aria-label", "Call stack");
+          const frames = document.createElement("pre");
+          frames.tabIndex = 0;
+          stack.append(frames, document.createElement("small"));
+          panel.append(button, stack);
+          return panel;
         },
         pos.clone().add(vec(8, 2.0, 0)),
       );
-      card.setAttribute(
+      const [button, stack] = card.children;
+      button.setAttribute(
         "aria-description",
         `Observed ${new Date(target.observation!.timestamp).toISOString()}`,
       );
       const texts = [
         `${t.name} · ${t.tid}`,
         [
-          frames[0]?.symbol,
           s?.sample_age_ms != null
             ? `${(s.sample_age_ms / 1000).toFixed(1)}s`
             : "Waiting for sample",
@@ -390,45 +356,21 @@ export function createProcessScene(host: HTMLElement) {
           .join("\n"),
       ];
       texts.forEach((v, i) => {
-        if (card.children[i].textContent !== v)
-          card.children[i].textContent = v;
+        if (button.children[i].textContent !== v)
+          button.children[i].textContent = v;
       });
+      const [frameText, unwind] = stack.children;
+      const rows = frames
+        .map(
+          ({ address, symbol }, i) =>
+            `#${i} ${address}${symbol ? ` ${symbol}` : ""}`,
+        )
+        .join("\n");
       const stop = s?.unwind_stop;
-      if (
-        frames.length > 8 ||
-        (frames.length && stop && stop !== "end of stack")
-      ) {
-        const endKey = key + "-end";
-        liveCards.add(endKey);
-        const end = label(
-          endKey,
-          () => {
-            const button = document.createElement("button");
-            button.className = "stack-end";
-            button.onclick = () => {
-              if (expanded.has(t.tid)) expanded.delete(t.tid);
-              else expanded.add(t.tid);
-              if (latest) update(latest);
-            };
-            return button;
-          },
-          vec(
-            floorPosition(bands, frames[n - 1]?.address) ?? -51,
-            0.8,
-            z + 1.3,
-          ),
-        );
-        end.textContent = [
-          frames.length > 8
-            ? expanded.has(t.tid)
-              ? "Collapse"
-              : `+${frames.length - 8} frames`
-            : "",
-          stop !== "end of stack" ? stop : "",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-      }
+      const stopText = stop && stop !== "end of stack" ? stop : "";
+      (stack as HTMLElement).hidden = !frames.length;
+      if (frameText.textContent !== rows) frameText.textContent = rows;
+      if (unwind.textContent !== stopText) unwind.textContent = stopText;
     }
     for (const [key, sprite] of cards)
       if (!liveCards.has(key)) dropCard(key, sprite);
@@ -567,9 +509,7 @@ export function createProcessScene(host: HTMLElement) {
     dirty = false;
   });
   function reset() {
-    latest = undefined;
     lanes.clear();
-    expanded.clear();
     pulses.clear();
     centers.clear();
     lastBatch = -1;
