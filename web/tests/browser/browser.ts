@@ -119,6 +119,19 @@ try {
     return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
+  await waitFor(
+    `(() => {
+      const observation = window.lastObservation?.observation;
+      if (observation?.cpu_percent == null || observation?.rates.minor_faults == null)
+        return false;
+      const metrics = [...document.querySelectorAll('.activity-metric')];
+      return metrics.length === 5 &&
+        metrics[0].querySelector('strong').textContent === observation.cpu_percent.toFixed(1) + '%' &&
+        metrics[3].querySelector('strong').textContent.endsWith('/s') &&
+        document.querySelector('#activity-time').textContent.startsWith('Updated ');
+    })()`,
+    "process activity displays sampled CPU and fault rates",
+  );
   const processName = await evaluate(
     "document.getElementById('target-name').textContent",
   );

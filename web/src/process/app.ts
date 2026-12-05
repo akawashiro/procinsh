@@ -4,8 +4,10 @@ import { watchMasked } from "../shared/privacy.js";
 import { hostUrl, mountHostControls, withHost } from "../shared/hosts.js";
 import { errorMessage } from "../shared/api.js";
 import { ProcessDataStore } from "./data.js";
+import { createProcessActivity } from "./activity.js";
 import { createProcessScene } from "./scene.js";
 const el = (id: string) => document.getElementById(id)!;
+const activity = createProcessActivity(el("activity"));
 let scene: ReturnType<typeof createProcessScene> | undefined;
 const data = new ProcessDataStore({
   identity(id) {
@@ -13,6 +15,7 @@ const data = new ProcessDataStore({
     syncSpaceLink();
   },
   reset() {
+    activity.reset();
     scene?.reset();
   },
   snapshot() {
@@ -28,6 +31,7 @@ const data = new ProcessDataStore({
       summary.command_line?.join(" ") || summary.executable || "";
     el("target-status").hidden = !target.exited;
     el("target-status").textContent = target.exited ? "Process exited" : "";
+    activity.update(target);
     try {
       scene ??= createProcessScene(el("scene"));
       scene.update(target);
@@ -39,6 +43,7 @@ const data = new ProcessDataStore({
     el("loading").hidden = !show;
   },
   error(error) {
+    if (error) activity.disconnect();
     el("error").hidden = !error;
     el("error").textContent = error ? errorMessage(error) : "";
   },
