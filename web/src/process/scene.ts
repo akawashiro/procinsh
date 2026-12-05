@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
+  CSS3DObject,
   CSS3DRenderer,
   CSS3DSprite,
 } from "three/addons/renderers/CSS3DRenderer.js";
@@ -14,15 +15,13 @@ import {
 } from "./address-space.js";
 
 const laneSpacing = 10;
-const threadMarkerHeight = 4.5;
+const threadCardHeight = 4.5;
 const palette = {
   code: 0x347278,
   data: 0x354968,
   heap: 0x52604b,
   stack: 0x655270,
   read: 0x304451,
-  thread: 0x8dffcf,
-  waiting: 0x64717a,
 };
 interface Box {
   center: THREE.Vector3;
@@ -54,16 +53,14 @@ export function createProcessScene(host: HTMLElement) {
     roughness: 0.72,
     metalness: 0.15,
   });
-  const markerMaterial = new THREE.MeshBasicMaterial();
   const floor = new THREE.Group(),
     actors = new THREE.Group(),
     annotations = new THREE.Scene();
   world.add(floor, actors);
   const lanes = new Map<number, number>();
-  const centers = new Map<number, THREE.Vector3>();
   const floorLabels = new THREE.Group();
   annotations.add(floorLabels);
-  const cards = new Map<string, CSS3DSprite>();
+  const cards = new Map<string, CSS3DObject>();
   const pulses = new Map<string, { box: Box; end: number }>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
   const pulseMesh = new THREE.InstancedMesh(geometry, pulseMaterial, 2048);
@@ -82,13 +79,9 @@ export function createProcessScene(host: HTMLElement) {
   const fitButton = host.querySelector<HTMLButtonElement>("#fit")!;
   const topButton = host.querySelector<HTMLButtonElement>("#top")!;
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const batch = (
-    group: THREE.Object3D,
-    boxes: Box[],
-    surface: THREE.Material = material,
-  ) => {
+  const batch = (group: THREE.Object3D, boxes: Box[]) => {
     if (!boxes.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, surface, boxes.length);
+    const mesh = new THREE.InstancedMesh(geometry, material, boxes.length);
     const matrix = new THREE.Matrix4(),
       rotation = new THREE.Quaternion();
     for (const [i, b] of boxes.entries()) {
@@ -115,9 +108,7 @@ export function createProcessScene(host: HTMLElement) {
     camera.position
       .copy(controls.target)
       .add(
-        top
-          ? vec(0, distance, 0.01)
-          : vec(-0.15, 0.95, 1).multiplyScalar(distance),
+        top ? vec(0, distance, 0.01) : vec(1, 0.95, 1).multiplyScalar(distance),
       );
     camera.lookAt(controls.target);
     camera.updateMatrixWorld();
@@ -125,13 +116,12 @@ export function createProcessScene(host: HTMLElement) {
     for (const x of [-53, 53])
       for (const z of [-laneSpacing / 2, depth - laneSpacing / 2 + 7])
         bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
-    for (const center of centers.values()) {
-      bounds.expandByPoint(
-        camera.worldToLocal(center.clone().add(vec(0, 5, 0))),
-      );
-      bounds.expandByPoint(
-        camera.worldToLocal(center.clone().add(vec(10, 5, 0))),
-      );
+    for (const card of cards.values()) {
+      for (const dy of [0, 12])
+        for (const dz of [-7, 7])
+          bounds.expandByPoint(
+            camera.worldToLocal(card.position.clone().add(vec(0, dy, dz))),
+          );
     }
     const extent = bounds.getSize(new THREE.Vector3());
     const midpoint = bounds.getCenter(new THREE.Vector3());
@@ -151,14 +141,13 @@ export function createProcessScene(host: HTMLElement) {
     dirty = true;
   }
   function focus(tid: number) {
-    const center = centers.get(tid);
-    if (!center) return;
     const card = cards.get(String(tid));
     if (!card) return;
-    controls.target.copy(center).lerp(card.position, 0.68);
-    camera.position.copy(controls.target).add(vec(-12, 145, 65));
-    const faceWidth = card.element.offsetWidth * card.scale.x;
-    const faceHeight = card.element.offsetHeight * card.scale.y;
+    const panel = card.element.firstElementChild as HTMLElement;
+    const faceWidth = panel.offsetWidth * card.scale.x;
+    const faceHeight = panel.offsetHeight * card.scale.y;
+    controls.target.copy(card.position).add(vec(0, faceHeight / 2, 0));
+    camera.position.copy(controls.target).add(vec(145, 40, 12));
     camera.zoom = Math.min(
       4,
       (camera.right - camera.left) / (faceWidth + 9),
@@ -250,24 +239,28 @@ export function createProcessScene(host: HTMLElement) {
       })),
     );
   }
-  function label(
+  function placeCard(
     key: string,
     element: () => HTMLElement,
     position: THREE.Vector3,
   ) {
-    let sprite = cards.get(key);
-    if (!sprite) {
-      sprite = new CSS3DSprite(element());
-      sprite.scale.setScalar(0.038);
-      annotations.add(sprite);
-      cards.set(key, sprite);
+    let card = cards.get(key);
+    if (!card) {
+      const anchor = document.createElement("div");
+      anchor.className = "thread-card-anchor";
+      anchor.append(element());
+      card = new CSS3DObject(anchor);
+      card.rotation.y = Math.PI / 2;
+      card.scale.setScalar(0.038);
+      annotations.add(card);
+      cards.set(key, card);
     }
-    sprite.position.copy(position);
-    return sprite.element;
+    card.position.copy(position);
+    return card.element.firstElementChild!;
   }
-  function dropCard(key: string, sprite: CSS3DSprite) {
-    annotations.remove(sprite);
-    sprite.element.remove();
+  function dropCard(key: string, card: CSS3DObject) {
+    annotations.remove(card);
+    card.element.remove();
     cards.delete(key);
   }
   function update(target: Target) {
@@ -286,9 +279,7 @@ export function createProcessScene(host: HTMLElement) {
     for (const idx of used) depth = Math.max(depth, (idx + 1) * laneSpacing);
     paintFloor(target, depth);
     clear(actors);
-    centers.clear();
-    const boxes: Box[] = [],
-      lines: number[] = [],
+    const lines: number[] = [],
       liveCards = new Set<string>();
     const link = (a: THREE.Vector3, b: THREE.Vector3) =>
       lines.push(...a.toArray(), ...b.toArray());
@@ -300,19 +291,11 @@ export function createProcessScene(host: HTMLElement) {
       const frames = s?.call_stack ?? [];
       const pc = s?.registers.find((r) => r.role === "pc")?.value;
       const x = floorPosition(bands, pc),
-        pos = vec(x ?? -51, threadMarkerHeight, z);
-      centers.set(t.tid, pos);
+        pos = vec(x ?? -51, threadCardHeight, z);
       if (x !== null) link(vec(x, 0.02, z), pos);
-      boxes.push({
-        center: pos,
-        size: vec(0.2, 0.9, 1.8),
-        color: x === null ? palette.waiting : palette.thread,
-        title: `TID ${t.tid} · ${pc ?? "Waiting for PC"}`,
-        tid: t.tid,
-      });
       const key = String(t.tid);
       liveCards.add(key);
-      const card = label(
+      const card = placeCard(
         key,
         () => {
           const panel = document.createElement("div");
@@ -335,7 +318,7 @@ export function createProcessScene(host: HTMLElement) {
           panel.append(button, stack);
           return panel;
         },
-        pos.clone().add(vec(8, 2.0, 0)),
+        pos,
       );
       const [button, stack] = card.children;
       button.setAttribute(
@@ -378,9 +361,8 @@ export function createProcessScene(host: HTMLElement) {
       if (frameText.textContent !== rows) frameText.textContent = rows;
       if (unwind.textContent !== stopText) unwind.textContent = stopText;
     }
-    for (const [key, sprite] of cards)
-      if (!liveCards.has(key)) dropCard(key, sprite);
-    batch(actors, boxes, markerMaterial);
+    for (const [key, card] of cards)
+      if (!liveCards.has(key)) dropCard(key, card);
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
       "position",
@@ -446,10 +428,7 @@ export function createProcessScene(host: HTMLElement) {
       camera,
     );
     const first = ray
-      .intersectObjects(
-        [...floor.children, ...actors.children, pulseMesh],
-        false,
-      )
+      .intersectObjects([...floor.children, pulseMesh], false)
       .find((h) => h.instanceId !== undefined);
     return first?.object.userData.boxes[first.instanceId!] as Box | undefined;
   }
@@ -517,7 +496,6 @@ export function createProcessScene(host: HTMLElement) {
   function reset() {
     lanes.clear();
     pulses.clear();
-    centers.clear();
     lastBatch = -1;
     initialized = false;
     floorEpoch = undefined;
@@ -539,7 +517,6 @@ export function createProcessScene(host: HTMLElement) {
       pulseMaterial.dispose();
       geometry.dispose();
       material.dispose();
-      markerMaterial.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       labels.domElement.remove();
