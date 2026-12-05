@@ -321,6 +321,12 @@ try {
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     await paint();
     const first=position(${deepStack}), second=position(987654);
+    const a = card(${deepStack}).parentElement.getBoundingClientRect();
+    const b = card(987654).parentElement.getBoundingClientRect();
+    if (a.left >= b.right || b.left >= a.right)
+      throw Error('Fixture must include horizontally overlapping thread cards');
+    if (a.top < b.bottom && b.top < a.bottom)
+      throw Error('Thread cards at the same PC must be separated vertically');
     const next=structuredClone(window.lastObservation);
     const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
     pc.value=next.maps.at(-1).start;
@@ -338,15 +344,15 @@ try {
     alignment[1][2],
     "different TIDs occupy separate lanes",
   );
-  assert.equal(
+  assert.notEqual(
     alignment[0][1],
     alignment[1][1],
-    "different stack depths keep PC markers at the same height",
+    "overlapping thread cards use different heights",
   );
   assert.deepEqual(
-    alignment[0],
-    alignment[2],
-    "stationary thread retains its position",
+    [alignment[0][0], alignment[0][2]],
+    [alignment[2][0], alignment[2][2]],
+    "stationary thread retains its PC and lane",
   );
   assert.notEqual(
     alignment[1][0],
@@ -360,14 +366,16 @@ try {
     if (panel.offsetTop + panel.offsetHeight !== 0 ||
         Math.abs(panel.offsetLeft + shift.m41 + panel.offsetWidth / 2) > 1)
       throw Error('The card must meet the connector at the center of its bottom edge');
-    const transforms = () => [card.style.transform, card.parentElement.style.transform];
+    const transforms = () => {
+      const pose = new DOMMatrix(card.style.transform.match(/matrix3d[(].*?[)]/)[0]);
+      if (pose.m31 !== 0 || pose.m32 !== 0 || pose.m33 <= 0)
+        throw Error('The card must face the world Z axis');
+      return [Array.from(pose.toFloat64Array().slice(0, 12)).join(','), card.parentElement.style.transform];
+    };
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     document.querySelector('#fit').click();
     await paint();
     const before = transforms();
-    const pose = new DOMMatrix(before[0].match(/matrix3d[(].*?[)]/)[0]);
-    if (pose.m31 !== 0 || pose.m32 !== 0 || pose.m33 <= 0)
-      throw Error('The card must face the world Z axis');
     document.querySelector('#top').click();
     await paint();
     const after = transforms();
@@ -375,7 +383,7 @@ try {
     return [before, after];
   })()`);
   assert.notEqual(beforeOrbit[1], afterOrbit[1], "camera changes angle");
-  assert.equal(beforeOrbit[0], afterOrbit[0], "card stays fixed in the scene");
+  assert.equal(beforeOrbit[0], afterOrbit[0], "card orientation stays fixed");
   assert.equal(
     await evaluate("document.querySelector('#inspector table')"),
     null,
