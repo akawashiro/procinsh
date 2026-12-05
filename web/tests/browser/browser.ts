@@ -331,11 +331,14 @@ try {
     const b = card(987654).parentElement.getBoundingClientRect();
     if (a.left < b.right && b.left < a.right)
       throw Error('Thread cards at the same PC must be separated horizontally');
-    document.querySelector('#top').click();
-    await paint();
-    if (position(${deepStack})[0] !== position(987654)[0])
-      throw Error('Top view must show the shared PC position in both lanes');
-    document.querySelector('#fit').click();
+    const worldPositions = () => JSON.stringify([position(${deepStack}), position(987654)]);
+    const before = worldPositions();
+    for (const control of [document.querySelector('#top'), card(987654), document.querySelector('#fit')]) {
+      control.click();
+      await paint();
+      if (worldPositions() !== before)
+        throw Error('Changing the view must preserve both thread cards’ world positions');
+    }
     const next=structuredClone(window.lastObservation);
     const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
     pc.value=next.maps.at(-1).start;
