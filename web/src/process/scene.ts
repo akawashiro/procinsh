@@ -14,7 +14,7 @@ import {
 } from "./address-space.js";
 
 const laneSpacing = 10;
-const threadMarkerHeight = 3.2;
+const threadMarkerHeight = 4.5;
 const palette = {
   code: 0x347278,
   data: 0x354968,
