@@ -11,7 +11,8 @@ h1{font-size:27px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 .scene-tools{right:12px;top:12px;display:flex;gap:6px}.scene-tools button{background:#14222e}
 #scene-status{left:14px;bottom:0;color:#ebc38c;max-width:85%;background:#0b131bc9}
 #scene .labels{pointer-events:none}
-.thread-panel{width:max-content;font:12px/1.3 ui-monospace,monospace;background:#101d27eb;color:#dceced;border:1px solid #45706e;border-radius:4px;pointer-events:auto}
+.thread-card-anchor{width:0;height:0;backface-visibility:hidden}
+.thread-panel{position:absolute;bottom:0;left:0;transform:translateX(-50%);width:max-content;font:12px/1.3 ui-monospace,monospace;background:#101d27eb;color:#dceced;border:1px solid #45706e;border-radius:4px;pointer-events:auto}
 .thread-card{display:block;width:100%;padding:6px 8px;text-align:left;white-space:pre;border:0;background:transparent}
 .thread-card strong{display:block;color:#9bffe1}.thread-panel small{display:block;color:#a7b8c5}
 .thread-panel pre{line-height:1.25;font-size:11px;min-height:0;max-height:none;padding:4px 0 0;margin:0;overflow:visible}
