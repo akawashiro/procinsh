@@ -1,56 +1,53 @@
-// The floor, thread PCs and page pulses share a compressed virtual-address axis.
+// Mappings, thread PCs and page pulses share one vertical address axis.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   CSS3DObject,
   CSS3DRenderer,
-  CSS3DSprite,
 } from "three/addons/renderers/CSS3DRenderer.js";
 import type {
   PageFaultBatch,
   ProcessSceneSample,
   Target,
 } from "../shared/api-types.js";
+import { regionColor } from "../shared/memory-layout.js";
 import {
+  addressHeight,
   faultPulse,
-  floorPosition,
-  layoutFloor,
-  type FloorBand,
+  layoutMemory,
+  mappingDescription,
+  towerHeight,
+  type MemoryBand,
 } from "./address-space.js";
 
-const laneWidth = 6;
-const laneGap = 4;
-const laneSpacing = laneWidth + laneGap;
-const threadCardHeight = 4.5;
-const cardGap = 0.8;
-const overviewDirection = new THREE.Vector3(-0.35, 0.8, 1);
-const layoutView = new THREE.Quaternion()
-  .setFromRotationMatrix(
-    new THREE.Matrix4().lookAt(
-      overviewDirection,
-      new THREE.Vector3(),
-      THREE.Object3D.DEFAULT_UP,
-    ),
-  )
-  .invert();
-const palette = {
-  code: 0x347278,
-  data: 0x354968,
-  heap: 0x52604b,
-  stack: 0x655270,
-  read: 0x304451,
-};
+const towerSide = 5;
+const towerEdge = towerSide / 2;
+const cardGap = 1.4;
+const overviewDirection = new THREE.Vector3(0.26, 0.12, 1);
 interface Box {
   center: THREE.Vector3;
   size: THREE.Vector3;
   color: number;
   title: string;
+  mapStart: string;
+}
+interface ScenePick {
+  title: string;
+  mapStart?: string;
   tid?: number;
 }
 interface ThreadCard {
   object: CSS3DObject;
   panel: HTMLElement;
   pc: number | null;
+}
+
+interface FaultPulse {
+  page: string;
+  major: boolean;
+  y: number;
+  color: number;
+  threads: Map<number, { end: number; count: number; observedAt: number }>;
 }
 
 export function createProcessScene(host: HTMLElement) {
@@ -75,29 +72,23 @@ export function createProcessScene(host: HTMLElement) {
     roughness: 0.72,
     metalness: 0.15,
   });
-  const floor = new THREE.Group(),
+  const tower = new THREE.Group(),
     actors = new THREE.Group(),
     annotations = new THREE.Scene();
-  world.add(floor, actors);
-  const lanes = new Map<number, number>();
-  const floorLabels = new THREE.Group();
-  annotations.add(floorLabels);
+  world.add(tower, actors);
+  const addressLabels = new THREE.Group();
+  annotations.add(addressLabels);
   const cards = new Map<string, ThreadCard>();
-  const pulses = new Map<
-    string,
-    { box: Box; end: number; observedAt: number }
-  >();
+  const pulses = new Map<string, FaultPulse>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
   const pulseMesh = new THREE.InstancedMesh(geometry, pulseMaterial, 2048);
   pulseMesh.count = 0;
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
-  let bands: FloorBand[] = [],
-    floorEpoch: number | null | undefined,
-    floorLanes: number[] = [];
+  let bands: MemoryBand[] = [];
+  let mapsEpoch: number | null | undefined;
+  let pinned: ScenePick | undefined;
 
-  const floorEdge = () =>
-    (floorLanes.at(-1) ?? 0) * laneSpacing + laneWidth / 2;
   let initialized = false,
     dirty = true,
     layoutDirty = true,
@@ -107,7 +98,7 @@ export function createProcessScene(host: HTMLElement) {
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
   const fitButton = host.querySelector<HTMLButtonElement>("#fit")!;
-  const topButton = host.querySelector<HTMLButtonElement>("#top")!;
+  const frontButton = host.querySelector<HTMLButtonElement>("#front")!;
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const batch = (group: THREE.Object3D, boxes: Box[]) => {
     if (!boxes.length) return;
@@ -137,69 +128,24 @@ export function createProcessScene(host: HTMLElement) {
       height: card.panel.offsetHeight * card.object.scale.y,
     };
   }
-  function connectorPoints({ object, pc }: ThreadCard) {
-    if (pc === null) return [];
-    const { x, y, z } = object.position;
-    const floor = vec(pc, 0.02, z);
-    const card = vec(x, y, z);
-    return x === pc
-      ? [floor, card]
-      : [floor, vec(pc, y / 3, z), vec(x, (2 * y) / 3, z), card];
-  }
   function requestLayout() {
     layoutDirty = true;
     dirty = true;
   }
   const cardResize = new ResizeObserver(requestLayout);
   function layoutCards() {
-    const horizontal = vec(1, 0, 0).applyQuaternion(layoutView);
-    const rise = vec(0, 1, 0).applyQuaternion(layoutView).y;
-    // Undo the slope of world X in the fixed overview so a sideways move preserves the vertical span.
-    const slope = horizontal.y / horizontal.x;
-    const placed: {
-      left: number;
-      right: number;
-      bottom: number;
-      top: number;
-    }[] = [];
-    for (const card of cards.values()) {
-      const { position } = card.object;
-      position.x = card.pc ?? -51;
-      const base = position.clone().applyQuaternion(layoutView);
-      const { halfWidth, height } = cardSize(card);
-      const halfSpan = halfWidth * horizontal.x;
-      const bottom = base.y - slope * base.x;
-      const top = bottom + height * rise;
-      const blocked = placed
-        .filter(
-          (other) =>
-            bottom < other.top + cardGap && top > other.bottom - cardGap,
-        )
-        .map(({ left, right }) => ({
-          left: left - halfSpan - cardGap,
-          right: right + halfSpan + cardGap,
-        }))
-        .sort((a, b) => a.left - b.left);
-      let center = base.x;
-      let left = -Infinity;
-      let right = -Infinity;
-      // Merge overlapping intervals and move to the nearest edge of the one blocking the PC.
-      for (const interval of blocked) {
-        if (interval.left >= right) {
-          if (left < center && center < right) break;
-          left = interval.left;
-        }
-        right = Math.max(right, interval.right);
-      }
-      if (left < center && center < right)
-        center = center - left < right - center ? left : right;
-      position.x += (center - base.x) / horizontal.x;
-      placed.push({
-        left: center - halfSpan,
-        right: center + halfSpan,
-        bottom,
-        top,
-      });
+    const measured = Array.from(cards.values(), (card) => ({
+      card,
+      ...cardSize(card),
+    }));
+    const height =
+      measured.reduce((sum, card) => sum + card.height, 0) +
+      Math.max(0, measured.length - 1) * cardGap;
+    let top = (towerHeight + height) / 2;
+    for (const { card, height, halfWidth } of measured) {
+      top -= height;
+      card.object.position.set(towerEdge + 8 + halfWidth, top, towerEdge + 0.3);
+      top -= cardGap;
     }
     layoutDirty = false;
     paintConnectors();
@@ -208,12 +154,9 @@ export function createProcessScene(host: HTMLElement) {
   function paintConnectors() {
     clear(actors);
     const lines: number[] = [];
-    for (const card of cards.values()) {
-      const { z } = card.object.position;
-      lines.push(-49, 0.06, z, 48, 0.06, z);
-      const points = connectorPoints(card);
-      for (let i = 1; i < points.length; i++)
-        lines.push(...points[i - 1].toArray(), ...points[i].toArray());
+    for (const { object, pc } of cards.values()) {
+      if (pc === null) continue;
+      lines.push(towerEdge, pc, towerEdge + 0.03, ...object.position.toArray());
     }
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
@@ -240,44 +183,46 @@ export function createProcessScene(host: HTMLElement) {
         bounds.expandByPoint(
           camera.worldToLocal(position.clone().add(vec(dx, dy, 0))),
         );
-    for (const point of connectorPoints(card))
-      bounds.expandByPoint(camera.worldToLocal(point));
   }
   function frameBounds(bounds: THREE.Box3, maxZoom = Infinity) {
     const extent = bounds.getSize(new THREE.Vector3());
     const midpoint = bounds.getCenter(new THREE.Vector3());
-    const shift = vec(midpoint.x, midpoint.y, 0).applyQuaternion(
+    const topPadding = 56,
+      bottomPadding = 24;
+    const pixels = Math.max(host.clientHeight, topPadding + bottomPadding + 1);
+    const viewportHeight = camera.top - camera.bottom;
+    camera.zoom = Math.min(
+      maxZoom,
+      (0.9 * (camera.right - camera.left)) / extent.x,
+      (viewportHeight * (1 - (topPadding + bottomPadding) / pixels)) / extent.y,
+    );
+    const offset =
+      (((topPadding - bottomPadding) / 2) * viewportHeight) /
+      (pixels * camera.zoom);
+    const shift = vec(midpoint.x, midpoint.y + offset, 0).applyQuaternion(
       camera.quaternion,
     );
     controls.target.add(shift);
     camera.position.add(shift);
-    camera.zoom = Math.min(
-      maxZoom,
-      (0.9 * (camera.right - camera.left)) / extent.x,
-      (0.9 * (camera.top - camera.bottom)) / extent.y,
-    );
     camera.updateProjectionMatrix();
     controls.update();
     dirty = true;
   }
-  function fit(top = false) {
+  function fit(front = false) {
     if (layoutDirty) layoutCards();
-    const near = floorEdge();
-    controls.target.set(0, 0, (near - laneWidth / 2) / 2);
-    const distance = Math.max(150, near + laneWidth / 2);
+    controls.target.set(0, towerHeight / 2, 0);
     camera.position
       .copy(controls.target)
       .add(
-        top
-          ? vec(0, distance, 0.01)
-          : overviewDirection.clone().multiplyScalar(distance),
+        front ? vec(0, 0, 150) : overviewDirection.clone().multiplyScalar(150),
       );
     camera.lookAt(controls.target);
     camera.updateMatrixWorld();
     const bounds = new THREE.Box3();
-    for (const x of [-53, 53])
-      for (const z of [-laneWidth / 2, near + 7])
-        bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
+    for (const x of [-towerEdge - 11, towerEdge])
+      for (const y of [-1, towerHeight + 1])
+        for (const z of [-towerEdge, towerEdge])
+          bounds.expandByPoint(camera.worldToLocal(vec(x, y, z)));
     for (const card of cards.values()) expandCardBounds(bounds, card);
     frameBounds(bounds);
   }
@@ -285,10 +230,11 @@ export function createProcessScene(host: HTMLElement) {
     const card = cards.get(String(tid));
     if (!card) return;
     if (layoutDirty) layoutCards();
-    const direction = vec(-12, 40, 145);
+    const direction = vec(0, 0, 150);
     controls.target.copy(card.object.position);
     camera.position.copy(controls.target).add(direction);
     camera.lookAt(controls.target);
+    camera.updateMatrixWorld();
     const bounds = new THREE.Box3();
     expandCardBounds(bounds, card);
     frameBounds(bounds, 4);
@@ -314,86 +260,57 @@ export function createProcessScene(host: HTMLElement) {
     dirty = true;
   });
   fitButton.onclick = () => fit();
-  topButton.onclick = () => fit(true);
+  frontButton.onclick = () => fit(true);
 
-  function paintFloor(target: Target, used: ReadonlySet<number>) {
-    const occupied = used.size ? [...used].sort((a, b) => a - b) : [0];
-    const mapsChanged = floorEpoch !== target.maps_captured_at;
-    if (
-      !mapsChanged &&
-      floorLanes.length === occupied.length &&
-      floorLanes.every((lane, i) => lane === occupied[i])
-    )
-      return;
-    if (mapsChanged || !floorLanes.length) {
-      floorEpoch = target.maps_captured_at;
-      bands = layoutFloor(target.maps);
-      pulses.clear();
-    }
-    floorLanes = occupied;
-    for (const obj of [...floorLabels.children]) floorLabels.remove(obj);
-    const near = floorEdge();
-    let previous = -Infinity;
-    let lastObject = "";
-    const ticks: number[] = [];
-    for (const b of bands) {
-      const path = b.map.pathname || "[anonymous]";
-      if (b.left - previous < 18 || path === lastObject) continue;
-      previous = b.left;
-      lastObject = path;
-      ticks.push(b.left, 0.02, near, b.left, 0.02, near + 1.4);
-      const caption = document.createElement("div");
-      caption.className = "floor-caption";
-      const name = document.createElement("strong");
-      name.textContent = path.split("/").pop() || path;
-      const addr = document.createElement("span");
-      addr.textContent = "0x" + b.start.toString(16);
-      caption.append(name, addr);
-      const label = new CSS3DSprite(caption);
-      label.scale.setScalar(0.065);
-      label.position.set(b.left + 3, 0, near + 3.2);
-      floorLabels.add(label);
-    }
-    clear(floor);
-    const ticksGeometry = new THREE.BufferGeometry();
-    ticksGeometry.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(ticks, 3),
-    );
-    floor.add(
-      new THREE.LineSegments(
-        ticksGeometry,
-        new THREE.LineBasicMaterial({ color: 0x6b8b9e }),
-      ),
-    );
+  function paintTower(target: Target) {
+    if (mapsEpoch === target.maps_captured_at) return;
+    mapsEpoch = target.maps_captured_at;
+    bands = layoutMemory(target.maps);
+    clear(tower);
     batch(
-      floor,
-      bands.flatMap((b) => {
-        const color = b.map.executable
-          ? palette.code
-          : b.map.pathname === "[heap]"
-            ? palette.heap
-            : b.map.pathname?.startsWith("[stack")
-              ? palette.stack
-              : b.map.writable
-                ? palette.data
-                : palette.read;
-        const title = `${b.map.pathname || "[anonymous]"} · ${b.map.start}–${b.map.end}`;
-        const size = vec(b.width * 0.985, 0.5, laneWidth);
-        return floorLanes.map((lane) => ({
-          center: vec(b.left + b.width / 2, -0.25, lane * laneSpacing),
-          size,
-          color,
-          title,
-        }));
-      }),
+      tower,
+      bands.map((band) => ({
+        center: vec(0, band.y + band.height / 2, 0),
+        size: vec(towerSide, band.height, towerSide),
+        color: regionColor(band.map),
+        title: mappingDescription(band),
+        mapStart: band.map.start,
+      })),
     );
+    for (const object of [...addressLabels.children])
+      addressLabels.remove(object);
+    const low = bands[0],
+      high = bands.at(-1);
+    if (low && high) {
+      for (const [address, height] of [
+        [low.map.start, 0],
+        [high.map.end, high.y + high.height],
+      ] as const) {
+        const caption = document.createElement("span");
+        caption.className = "address-bound";
+        caption.textContent = address;
+        const label = new CSS3DObject(caption);
+        label.scale.setScalar(0.047);
+        label.position.set(-towerEdge - 5.5, height, towerEdge);
+        addressLabels.add(label);
+      }
+    }
+    for (const [key, pulse] of pulses) {
+      const y = addressHeight(bands, pulse.page);
+      if (y === null) pulses.delete(key);
+      else pulse.y = y;
+    }
+    if (pinned?.mapStart) {
+      pinned = (tower.children[0]?.userData.boxes as Box[] | undefined)?.find(
+        (box) => box.mapStart === pinned?.mapStart,
+      );
+      showPick(pinned);
+    }
   }
   function placeCard(
     key: string,
     element: () => HTMLElement,
     pc: number | null,
-    lane: number,
   ) {
     let card = cards.get(key);
     if (!card) {
@@ -407,37 +324,27 @@ export function createProcessScene(host: HTMLElement) {
       card = { object, panel, pc };
       cards.set(key, card);
       cardResize.observe(panel);
+      requestLayout();
     }
     card.pc = pc;
-    card.object.position.set(pc ?? -51, threadCardHeight, lane);
     return card.panel;
   }
   function dropCard(key: string, card: ThreadCard) {
     cardResize.unobserve(card.panel);
     annotations.remove(card.object);
     cards.delete(key);
+    requestLayout();
   }
   function update(target: Target) {
     const threads = target.observation?.threads ?? [];
-    const active = new Set(threads.map((t) => t.tid));
-    for (const tid of lanes.keys()) if (!active.has(tid)) lanes.delete(tid);
-    const used = new Set(lanes.values());
-    let next = 0;
-    for (const t of threads)
-      if (!lanes.has(t.tid)) {
-        while (used.has(next)) next++;
-        lanes.set(t.tid, next);
-        used.add(next++);
-      }
-    paintFloor(target, used);
+    paintTower(target);
     const liveCards = new Set<string>();
     const samples = new Map(target.live_samples.map((s) => [s.tid, s]));
     for (const t of threads) {
-      const z = lanes.get(t.tid)! * laneSpacing,
-        s = samples.get(t.tid);
+      const s = samples.get(t.tid);
       const frames = s?.call_stack ?? [];
       const pc = s?.registers.find((r) => r.role === "pc")?.value;
-      const x = floorPosition(bands, pc);
+      const height = addressHeight(bands, pc);
       const key = String(t.tid);
       liveCards.add(key);
       const card = placeCard(
@@ -463,8 +370,7 @@ export function createProcessScene(host: HTMLElement) {
           panel.append(button, stack);
           return panel;
         },
-        x,
-        z,
+        height,
       );
       const [button, stack] = card.children;
       button.setAttribute(
@@ -529,8 +435,8 @@ export function createProcessScene(host: HTMLElement) {
     ]
       .filter(Boolean)
       .join(" / ");
-    requestLayout();
-    if (!initialized && threads.length) {
+    if (!layoutDirty) paintConnectors();
+    if (!initialized && (bands.length || threads.length)) {
       labels.render(annotations, camera);
       fit();
       initialized = true;
@@ -540,21 +446,33 @@ export function createProcessScene(host: HTMLElement) {
   function paintFaults(faults: PageFaultBatch | undefined, timestamp: number) {
     const now = performance.now();
     for (const f of faults?.pages ?? []) {
-      const key = `${f.tid}/${f.page}/${f.major}`;
-      const prior = pulses.get(key);
-      if (prior && prior.observedAt >= f.observed_at) continue;
-      const pulse = faultPulse(f, bands, lanes, timestamp);
-      if (!pulse) continue;
-      pulses.set(key, {
+      const sample = faultPulse(f, bands, timestamp);
+      if (!sample) continue;
+      const key = `${f.page}/${f.major}`;
+      let pulse = pulses.get(key);
+      if (!pulse) {
+        pulse = {
+          page: f.page,
+          major: f.major,
+          y: sample.y,
+          color: sample.color,
+          threads: new Map(),
+        };
+        pulses.set(key, pulse);
+      }
+      const prior = pulse.threads.get(f.tid);
+      // Full observations can repeat a fault already delivered in a scene sample.
+      if (prior && prior.observedAt > f.observed_at) continue;
+      pulse.threads.set(f.tid, {
         observedAt: f.observed_at,
-        end: now + pulse.remaining,
-        box: {
-          tid: f.tid,
-          center: vec(pulse.x, 0.12, pulse.lane * laneSpacing),
-          size: vec(0.28, 0.22, 3),
-          color: pulse.color,
-          title: pulse.title,
-        },
+        count:
+          prior?.observedAt === f.observed_at
+            ? Math.max(prior.count, f.count)
+            : f.count,
+        end:
+          prior?.observedAt === f.observed_at
+            ? prior.end
+            : now + sample.remaining,
       });
     }
   }
@@ -567,7 +485,7 @@ export function createProcessScene(host: HTMLElement) {
     let moved = false;
     for (const { tid, pc } of sample.pcs) {
       const card = cards.get(String(tid));
-      const position = floorPosition(bands, pc);
+      const position = addressHeight(bands, pc);
       if (!card || card.pc === position) continue;
       card.pc = position;
       moved = true;
@@ -576,7 +494,7 @@ export function createProcessScene(host: HTMLElement) {
   }
 
   const ray = new THREE.Raycaster();
-  function hit(event: PointerEvent) {
+  function hit(event: PointerEvent): ScenePick | undefined {
     const r = host.getBoundingClientRect();
     ray.setFromCamera(
       new THREE.Vector2(
@@ -586,9 +504,23 @@ export function createProcessScene(host: HTMLElement) {
       camera,
     );
     const first = ray
-      .intersectObjects([...floor.children, pulseMesh], false)
+      .intersectObjects([...tower.children, pulseMesh], false)
       .find((h) => h.instanceId !== undefined);
-    return first?.object.userData.boxes[first.instanceId!] as Box | undefined;
+    if (!first) return;
+    if (first.object !== pulseMesh)
+      return (first.object.userData.boxes as Box[])[first.instanceId!];
+    const pulse = (pulseMesh.userData.pulses as FaultPulse[])[
+      first.instanceId!
+    ];
+    const threads = [...pulse.threads].sort(([a], [b]) => a - b);
+    return {
+      title: `${pulse.major ? "Major" : "Minor"} fault · ${pulse.page}\n${threads.map(([tid, observation]) => `TID ${tid} ×${observation.count}`).join(" · ")}`,
+      tid: threads.length === 1 ? threads[0][0] : undefined,
+    };
+  }
+  function showPick(item: ScenePick | undefined) {
+    pick.hidden = !item;
+    pick.textContent = item?.title ?? "";
   }
   let downX = 0,
     downY = 0;
@@ -601,16 +533,19 @@ export function createProcessScene(host: HTMLElement) {
       Math.hypot(e.clientX - downX, e.clientY - downY) < 5 &&
       e.target === renderer.domElement
     ) {
-      const b = hit(e);
-      if (b?.tid !== undefined) focus(b.tid);
+      const item = hit(e);
+      pinned = item;
+      showPick(pinned);
+      if (item?.tid !== undefined) focus(item.tid);
     }
   };
   const move = (e: PointerEvent) => {
     const b =
       e.target === renderer.domElement && !e.buttons ? hit(e) : undefined;
-    pick.hidden = !b;
-    if (b) pick.textContent = b.title;
+    showPick(b ?? pinned);
   };
+  const leave = () => showPick(pinned);
+  host.addEventListener("pointerleave", leave);
   host.addEventListener("pointerdown", down);
   host.addEventListener("pointerup", up);
   host.addEventListener("pointermove", move);
@@ -618,33 +553,33 @@ export function createProcessScene(host: HTMLElement) {
     if (!dirty && !pulses.size && !pulseMesh.count) return;
     if (layoutDirty) layoutCards();
     const now = performance.now(),
-      boxes: Box[] = [];
-    const matrix = new THREE.Matrix4(),
-      color = new THREE.Color(),
-      rotation = new THREE.Quaternion();
-    for (const [key, p] of pulses) {
-      if (p.end <= now || !lanes.has(p.box.tid!)) {
-        pulses.delete(key);
-        continue;
+      visible: FaultPulse[] = [];
+    const matrix = new THREE.Matrix4().makeScale(2.4, 0.3, 0.2),
+      color = new THREE.Color();
+    for (const [key, pulse] of pulses) {
+      let end = 0;
+      for (const [tid, observation] of pulse.threads) {
+        if (observation.end <= now) pulse.threads.delete(tid);
+        else end = Math.max(end, observation.end);
       }
-      if (boxes.length >= pulseMesh.instanceMatrix.count) {
+      if (!end || visible.length >= pulseMesh.instanceMatrix.count) {
         pulses.delete(key);
         continue;
       }
       pulseMesh.setMatrixAt(
-        boxes.length,
-        matrix.compose(p.box.center, rotation, p.box.size),
+        visible.length,
+        matrix.setPosition(pulse.major ? 1.3 : -1.3, pulse.y, towerEdge + 0.12),
       );
       pulseMesh.setColorAt(
-        boxes.length,
+        visible.length,
         color
-          .setHex(p.box.color)
-          .multiplyScalar(Math.min(1, (p.end - now) / 700)),
+          .setHex(pulse.color)
+          .multiplyScalar(Math.min(1, (end - now) / 700)),
       );
-      boxes.push(p.box);
+      visible.push(pulse);
     }
-    pulseMesh.count = boxes.length;
-    pulseMesh.userData.boxes = boxes;
+    pulseMesh.count = visible.length;
+    pulseMesh.userData.pulses = visible;
     pulseMesh.instanceMatrix.needsUpdate = true;
     if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
     pulseMesh.boundingSphere = null;
@@ -653,15 +588,16 @@ export function createProcessScene(host: HTMLElement) {
     dirty = false;
   });
   function reset() {
-    lanes.clear();
     pulses.clear();
     lastObservation = lastScene = -1;
     initialized = false;
-    floorEpoch = undefined;
-    floorLanes = [];
+    mapsEpoch = undefined;
+    pinned = undefined;
+    showPick(undefined);
     bands = [];
-    floorLabels.clear();
-    clear(floor);
+    for (const object of [...addressLabels.children])
+      addressLabels.remove(object);
+    clear(tower);
     clear(actors);
     for (const [key, s] of cards) dropCard(key, s);
     dirty = true;
@@ -687,7 +623,8 @@ export function createProcessScene(host: HTMLElement) {
       host.removeEventListener("pointerup", up);
       host.removeEventListener("pointermove", move);
       fitButton.onclick = null;
-      topButton.onclick = null;
+      frontButton.onclick = null;
+      host.removeEventListener("pointerleave", leave);
     },
   };
 }

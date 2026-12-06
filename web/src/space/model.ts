@@ -7,7 +7,6 @@ import type {
   FdRelation,
   IpcIdentity,
   FileIdentity,
-  MemoryMap,
 } from "../shared/api-types.js";
 import type { Region } from "./types.js";
 export const PROCESS_SIDE = 2.2;
@@ -113,29 +112,6 @@ export function signalName(signal: number) {
     names[signal] ||
     (signal >= 32 && signal <= 64 ? `SIGRT${signal - 32}` : `SIG${signal}`)
   );
-}
-
-export function layoutMaps<M extends Pick<MemoryMap, "start" | "end">>(
-  maps: M[],
-) {
-  // Parse each address once; comparing BigInts parsed inside the sort
-  // comparator dominated snapshot updates.
-  const sorted = maps
-    .map((m) => ({ m, start: BigInt(m.start) }))
-    .sort((a, b) => (a.start < b.start ? -1 : 1));
-  const sizes = sorted.map(({ m, start }) => Number(BigInt(m.end) - start));
-  const total = sizes.reduce((a, b) => a + b, 0) || 1,
-    gap = 0.018;
-  const heights = sizes.map((size) => Math.max(0.008, (size / total) * 7));
-  let end = 0;
-  for (const h of heights) end += h + gap;
-  let z = 0;
-  return sorted.map(({ m }, i) => {
-    const h = heights[i];
-    const result = { ...m, z: (z / end) * 8, h: (h / end) * 8 };
-    z += h + gap;
-    return result;
-  });
 }
 
 export function findNearestRegion(

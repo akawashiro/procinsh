@@ -176,7 +176,7 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 |---|---|
 | [process/index.html](web/process/index.html), [process/style.css](web/src/process/style.css), [process/app.ts](web/src/process/app.ts) | `/process/{pid}` HTML/CSS and startup; `app.ts` connects networking, rendering, and interactions; Vite bundles `process/app.ts` |
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
-| [process/scene.ts](web/src/process/scene.ts) | Thread lanes, stack frames, register faces, cameras and page pulses |
+| [process/scene.ts](web/src/process/scene.ts) | Shared memory tower, stack frames, register faces, cameras and page pulses |
 | [process/address-space.ts](web/src/process/address-space.ts) | Virtual address mapping and compressed floor layout |
 | [space/index.html](web/space/index.html), [space/style.css](web/src/space/style.css), [space/app.ts](web/src/space/app.ts) | `/` and `/space` HTML/CSS and startup; `app.ts` connects data, scene, and interaction components; Vite bundles `space/app.ts` |
 | [space/types.ts](web/src/space/types.ts), [space/contracts.ts](web/src/space/contracts.ts) | Shared layout/activity/selection/rendering data types and component input/callback contracts |
@@ -203,16 +203,18 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Its register card faces +Z as the camera orbits. Cards share a height above the floor and use lateral offsets to avoid overlap in the overview. Orbiting, focusing a card, and switching views preserve those offsets. A line connects the sampled PC on the floor to the center of the card's bottom edge, bending when the card is offset. Click the card to face the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. The stack lists every sampled frame address and available symbol from the innermost frame outward, and the card grows to fit. Use Top view to compare the floor ends of the connectors, or hover over a floor band to inspect its address.
+The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. Front view shows the tower along its vertical address axis.
 
-The helper opens per-thread minor and major software perf events during the observation session. Each `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene uses the lightweight `process_scene` event to update the connectors and fade observed pages on the faulting thread's lane. Full observations update the thread cards, charts, floor and sampling diagnostics.
+Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
+
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update charts, thread cards, the memory tower and sampling diagnostics.
 
 ##### Process detail verification entry points
 
 | Coverage | Test source | Command |
 |---|---|---|
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| Space navigation, thread lanes, register faces, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| Space navigation, shared memory tower, thread cards, register faces, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 
@@ -249,7 +251,7 @@ On initial display or redisplay, `app.ts` calls [`SpaceDataStore.start`](web/src
 | Target | Layout and display | Main implementation |
 |---|---|---|
 | Processes and parent/child relations | Initial layout/Rearrange groups leaf children in one wrapping region. This region sits in a horizontal row alongside regions for sibling branches with descendants. Regions containing processes with more distinct socket peers sit nearer the center; within leaf regions, processes with more peers get central positions first. Peer counts use verified local connections for current identities, deduplicate multiple FDs to the same peer, and exclude shared FDs, candidates, external peers, and self-connections. Without processes having multiple peers, the leaf region occupies the first leaf's position in PID/start-time order. Branch regions do not stack vertically; separate root trees can wrap as whole units. Wrapped rows shift right by one process width each. Leaf wrapping can place nodes at different vertical positions despite equal depth. Regular updates retain positions and put new processes in free space near their parents, without enforcing horizontal branch separation | [`treeLayout`, `stableLayout`](web/src/space/process-layout.ts) |
-| Virtual address spaces | Stack memory regions in address order, compress gaps, normalize height per process; equal heights across processes do not imply equal addresses | [`layoutMaps`](web/src/space/data.ts), [`regionColor`](web/src/space/scene.ts#L81) |
+| Virtual address spaces | Stack memory regions in address order, compress gaps, normalize height per process; equal heights across processes do not imply equal addresses | [`layoutMaps` and `regionColor`](web/src/shared/memory-layout.ts) |
 | User identity | Top/bottom box frames use real UID colors; vertical frames use effective UID colors | [`userColor`, `processColors`](web/src/space/model.ts) |
 | IPC/network connections | Solid FD-relation lines: green tones for confirmed inter-process connections, pale ochre for candidates, pale blue-gray for shared FDs. Network peers are grouped by process/protocol/peer IP/port and placed above processes. IPoIB peer labels include “IB”; details show peer InfiniBand GID | [`buildScene`](web/src/space/scene.ts#L99), [`networkGroups`](web/src/space/resource-layout.ts), [`networkLayout`](web/src/space/resource-layout.ts) |
 | Recently accessed files | File markers and connection lines below processes, updated in a group separate from structure | [`fileLayout`](web/src/space/resource-layout.ts), [`refreshFileScene`](web/src/space/scene.ts#L400) |
