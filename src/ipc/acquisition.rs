@@ -11,6 +11,7 @@
 //! | [`LiveSample`] | `pub(crate)` | `struct LiveSample` |
 //! | [`PageFaultSample`] | `pub(crate)` | `struct PageFaultSample` |
 //! | [`PageFaultBatch`] | `pub(crate)` | `struct PageFaultBatch` |
+//! | [`ProcessSceneSample`] | `pub(crate)` | `struct ProcessSceneSample` |
 //! | [`ProcessDetailSnapshot`] | `pub(crate)` | `struct ProcessDetailSnapshot` |
 //! | [`SystemActivity`] | `pub(crate)` | `struct SystemActivity` |
 //! | [`SystemMonitorStatus`] | `pub(crate)` | `struct SystemMonitorStatus` |
@@ -120,6 +121,23 @@ crate::ipc::codec::wire_struct!(PageFaultBatch {
     pages,
     lost,
     unavailable_threads
+});
+
+/// Lightweight activity for the process address-space scene.
+#[derive(Clone, Debug)]
+pub(crate) struct ProcessSceneSample {
+    pub(crate) process_id: ProcessId,
+    pub(crate) captured_at: u64,
+    pub(crate) executable_header: Option<[u8; 20]>,
+    pub(crate) pcs: Vec<(i32, u64)>,
+    pub(crate) page_faults: PageFaultBatch,
+}
+crate::ipc::codec::wire_struct!(ProcessSceneSample {
+    process_id,
+    captured_at,
+    executable_header,
+    pcs,
+    page_faults
 });
 
 /// SSE observation state with detailed maps and independently aged live samples.

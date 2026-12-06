@@ -300,6 +300,16 @@ try {
     "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
     "3D scene with live registers",
   );
+  await waitFor(
+    `(() => {
+      const observations = window.processObservations.slice(-2);
+      const [prev, next] = observations.map(o => o.observation.timestamp);
+      return window.processSceneSamples.filter(s => prev < s.captured_at &&
+        s.captured_at < next && s.process_id.pid === ${recursive.pid} &&
+        s.pcs.some(p => p.tid === ${recursive.pid} && /^0x[0-9a-f]+$/.test(p.pc))).length >= 3;
+    })()`,
+    "multiple lightweight PC samples between consecutive full observations",
+  );
   assert.equal(
     await evaluate(
       "getComputedStyle(document.querySelector('#target-name')).fontSize",

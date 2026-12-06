@@ -5,7 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`encode_sse_events`] | `pub(super)` | `fn encode_sse_events( event: `[`MonitorEvent`]`, delivery: &mut `[`SnapshotEncoder`]`, ) -> (`[`Vec`]`<(&'static str, `[`String`]`)>, `[`Option`]`<`[`Arc`]`<`[`Value`]`>>)` |
-//! | [`build_sse_response`] | `pub(super)` | `fn build_sse_response( state: `[`Arc`]`<`[`AppState`]`>, mut session: `[`ObservationSession`]`, ) -> `[`Response`] |
+//! | [`build_sse_response`] | `pub(super)` | `fn build_sse_response( state: `[`Arc`]`<`[`AppState`]`>, mut session: `[`ObservationSession`]`, idle_delay: `[`Duration`]`, ) -> `[`Response`] |
 
 use super::super::{AppState, client::ObservationSession, delivery::SnapshotEncoder};
 use crate::http_server::protocol::MonitorEvent;
@@ -33,6 +33,7 @@ pub(super) fn encode_sse_events(
         MonitorEvent::AcquiredSnapshot(_) | MonitorEvent::AcquisitionGap { .. } => {
             unreachable!("acquisition snapshots must be processed before HTTP output")
         }
+        MonitorEvent::ProcessScene(data) => (vec![("process_scene", data.to_string())], None),
         MonitorEvent::Observation(data) => (vec![("observation", data.to_string())], None),
         MonitorEvent::Activity(data) => (vec![("activity", data.to_string())], None),
         MonitorEvent::Snapshot(data) => {
@@ -64,6 +65,7 @@ pub(super) fn encode_sse_events(
 pub(super) fn build_sse_response(
     state: Arc<AppState>,
     mut session: ObservationSession,
+    idle_delay: Duration,
 ) -> Response {
     use crate::http_server::{client::poll_observation_session, state::stopped_app_state};
 
@@ -75,13 +77,13 @@ pub(super) fn build_sse_response(
             let idle = event.is_none();
             if let Some(event) = event.take() {
                 for (name, data) in encode_sse_events(event, &mut delivery).0 {
-                    let path = if name == "observation" { "/api/processes/events" } else { "/api/system/events" };
+                    let path = if matches!(name, "observation" | "process_scene") { "/api/processes/events" } else { "/api/system/events" };
                     log::debug!("SSE {path} event={name} payload_bytes={}", data.len());
                     yield Ok::<_, Infallible>(Event::default().event(name).data(data));
                 }
             }
             if closed || stopped_app_state(&state) { break; }
-            if idle { tokio::time::sleep(Duration::from_millis(100)).await; }
+            if idle { tokio::time::sleep(idle_delay).await; }
             match poll_observation_session(&session).await {
                 Ok(next) => { (event, closed) = next; }
                 Err(error) => { log::debug!("observation IPC ended: {error:#}"); break; }

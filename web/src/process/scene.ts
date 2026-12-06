@@ -6,7 +6,11 @@ import {
   CSS3DRenderer,
   CSS3DSprite,
 } from "three/addons/renderers/CSS3DRenderer.js";
-import type { Target } from "../shared/api-types.js";
+import type {
+  PageFaultBatch,
+  ProcessSceneSample,
+  Target,
+} from "../shared/api-types.js";
 import {
   faultPulse,
   floorPosition,
@@ -79,7 +83,10 @@ export function createProcessScene(host: HTMLElement) {
   const floorLabels = new THREE.Group();
   annotations.add(floorLabels);
   const cards = new Map<string, ThreadCard>();
-  const pulses = new Map<string, { box: Box; end: number }>();
+  const pulses = new Map<
+    string,
+    { box: Box; end: number; observedAt: number }
+  >();
   const pulseMaterial = new THREE.MeshBasicMaterial();
   const pulseMesh = new THREE.InstancedMesh(geometry, pulseMaterial, 2048);
   pulseMesh.count = 0;
@@ -94,7 +101,8 @@ export function createProcessScene(host: HTMLElement) {
   let initialized = false,
     dirty = true,
     layoutDirty = true,
-    lastBatch = -1;
+    lastObservation = -1,
+    lastScene = -1;
 
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
@@ -193,6 +201,11 @@ export function createProcessScene(host: HTMLElement) {
         top,
       });
     }
+    layoutDirty = false;
+    paintConnectors();
+  }
+
+  function paintConnectors() {
     clear(actors);
     const lines: number[] = [];
     for (const card of cards.values()) {
@@ -217,7 +230,7 @@ export function createProcessScene(host: HTMLElement) {
         }),
       ),
     );
-    layoutDirty = false;
+    dirty = true;
   }
   function expandCardBounds(bounds: THREE.Box3, card: ThreadCard) {
     const { halfWidth, height } = cardSize(card);
@@ -497,24 +510,11 @@ export function createProcessScene(host: HTMLElement) {
     }
     for (const [key, card] of cards)
       if (!liveCards.has(key)) dropCard(key, card);
-    const faults = target.page_faults,
-      stamp = target.observation?.timestamp;
-    if (stamp != null && stamp > lastBatch) {
-      lastBatch = stamp;
-      for (const f of faults?.pages ?? []) {
-        const pulse = faultPulse(f, bands, lanes, stamp);
-        if (!pulse) continue;
-        pulses.set(`${f.tid}/${f.page}/${f.major}`, {
-          end: performance.now() + pulse.remaining,
-          box: {
-            tid: f.tid,
-            center: vec(pulse.x, 0.12, pulse.lane * laneSpacing),
-            size: vec(0.28, 0.22, 3),
-            color: pulse.color,
-            title: pulse.title,
-          },
-        });
-      }
+    const faults = target.page_faults;
+    const stamp = target.observation?.timestamp;
+    if (stamp != null && stamp > lastObservation) {
+      lastObservation = stamp;
+      paintFaults(faults, Math.max(stamp, lastScene));
     }
     status.textContent = [
       target.error,
@@ -535,6 +535,44 @@ export function createProcessScene(host: HTMLElement) {
       fit();
       initialized = true;
     }
+  }
+
+  function paintFaults(faults: PageFaultBatch | undefined, timestamp: number) {
+    const now = performance.now();
+    for (const f of faults?.pages ?? []) {
+      const key = `${f.tid}/${f.page}/${f.major}`;
+      const prior = pulses.get(key);
+      if (prior && prior.observedAt >= f.observed_at) continue;
+      const pulse = faultPulse(f, bands, lanes, timestamp);
+      if (!pulse) continue;
+      pulses.set(key, {
+        observedAt: f.observed_at,
+        end: now + pulse.remaining,
+        box: {
+          tid: f.tid,
+          center: vec(pulse.x, 0.12, pulse.lane * laneSpacing),
+          size: vec(0.28, 0.22, 3),
+          color: pulse.color,
+          title: pulse.title,
+        },
+      });
+    }
+  }
+
+  function updateActivity(sample: ProcessSceneSample) {
+    if (sample.captured_at <= lastScene) return;
+    lastScene = sample.captured_at;
+    paintFaults(sample.page_faults, Math.max(lastObservation, lastScene));
+    if (lastScene < lastObservation) return;
+    let moved = false;
+    for (const { tid, pc } of sample.pcs) {
+      const card = cards.get(String(tid));
+      const position = floorPosition(bands, pc);
+      if (!card || card.pc === position) continue;
+      card.pc = position;
+      moved = true;
+    }
+    if (moved && !layoutDirty) paintConnectors();
   }
 
   const ray = new THREE.Raycaster();
@@ -617,7 +655,7 @@ export function createProcessScene(host: HTMLElement) {
   function reset() {
     lanes.clear();
     pulses.clear();
-    lastBatch = -1;
+    lastObservation = lastScene = -1;
     initialized = false;
     floorEpoch = undefined;
     floorLanes = [];
@@ -630,6 +668,7 @@ export function createProcessScene(host: HTMLElement) {
   }
   return {
     update,
+    updateActivity,
     reset,
     dispose() {
       reset();

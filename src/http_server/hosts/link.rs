@@ -66,9 +66,18 @@ pub(in crate::http_server) async fn request_agent_link(
         }
         pending.insert(id, reply);
     }
+    // Older agents ignore the optional flag and continue serving full observations.
+    let (request, process_scene) = match request {
+        MonitorRequest::ObserveProcessScene { id } => (MonitorRequest::ObserveProcess { id }, true),
+        request => (request, false),
+    };
     if state
         .outgoing
-        .try_send(Message::Request { id, request })
+        .try_send(Message::Request {
+            id,
+            request,
+            process_scene,
+        })
         .is_err()
     {
         forget_agent_link(state, id);
@@ -90,6 +99,7 @@ pub(in crate::http_server) fn close_session_agent_link(state: &AgentLink, sessio
     let _ = state.outgoing.try_send(Message::Request {
         id,
         request: MonitorRequest::Close { session },
+        process_scene: false,
     });
 }
 
@@ -140,6 +150,7 @@ mod tests {
         let Some(Message::Request {
             id,
             request: MonitorRequest::Processes,
+            process_scene: false,
         }) = outgoing.recv().await
         else {
             panic!("request expected");

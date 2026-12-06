@@ -169,7 +169,7 @@ mod tests {
             stopped: false,
             signal: 0,
         };
-        let mut sampler = create_sampler(target.id);
+        let mut sampler = create_sampler(target.id, false);
         bootstrap_sampler(&mut sampler, &maps).unwrap();
         let samples = latest_sampler(&sampler);
         assert!(

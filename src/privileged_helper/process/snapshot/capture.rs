@@ -5,11 +5,12 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`Sampler`] | `pub(in crate::privileged_helper::process)` | `struct Sampler` |
-//! | [`create_sampler`] | `pub(in crate::privileged_helper::process)` | `fn create_sampler(id: `[`ProcessId`]`) -> `[`Sampler`] |
+//! | [`create_sampler`] | `pub(in crate::privileged_helper::process)` | `fn create_sampler(id: `[`ProcessId`]`, scene: bool) -> `[`Sampler`] |
 //! | [`bootstrap_sampler`] | `pub(in crate::privileged_helper::process)` | `fn bootstrap_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`poll_sampler`] | `pub(in crate::privileged_helper::process)` | `fn poll_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`mapping_snapshots_sampler`] | `pub(in crate::privileged_helper::process)` | `fn mapping_snapshots_sampler( state: &`[`Sampler`]`, ) -> `[`Vec`]`<`[`MappingSnapshot`]`>` |
 //! | [`take_page_faults`] | `pub(in crate::privileged_helper::process)` | `fn take_page_faults(state: &mut `[`Sampler`]`) -> `[`PageFaultBatch`] |
+//! | [`take_scene_sample`] | `pub(in crate::privileged_helper::process)` | `fn take_scene_sample(state: &mut `[`Sampler`]`) -> `[`Option`]`<`[`ProcessSceneSample`]`>` |
 //! | [`latest_sampler`] | `pub(in crate::privileged_helper::process)` | `fn latest_sampler(state: &`[`Sampler`]`) -> `[`Vec`]`<`[`LiveSample`]`>` |
 //!
 
@@ -43,7 +44,7 @@ fn executable_header(id: ProcessId) -> Option<[u8; 20]> {
 
 const PTRACE_INTERVAL: Duration = Duration::from_secs(10);
 
-use crate::ipc::acquisition::{LiveSample, PageFaultBatch, PageFaultSample};
+use crate::ipc::acquisition::{LiveSample, PageFaultBatch, PageFaultSample, ProcessSceneSample};
 fn create_waiting_live_sample(tid: i32, executable_header: Option<[u8; 20]>) -> LiveSample {
     LiveSample {
         tid,
@@ -77,23 +78,50 @@ struct Thread {
     sampled_ns: Option<u64>,
     code_pac_mask: Option<u64>,
 }
+#[derive(Default)]
+struct FaultAccumulator {
+    pages: BTreeMap<(i32, u64, bool), PageFaultSample>,
+    lost: u64,
+}
+
+fn record_fault(state: &mut FaultAccumulator, tid: i32, page: u64, major: bool, observed_at: u64) {
+    let key = (tid, page, major);
+    if let Some(entry) = state.pages.get_mut(&key) {
+        entry.count += 1;
+        entry.observed_at = observed_at;
+    } else if state.pages.len() < 1024 {
+        state.pages.insert(
+            key,
+            PageFaultSample {
+                tid,
+                page,
+                major,
+                count: 1,
+                observed_at,
+            },
+        );
+    } else {
+        state.lost += 1;
+    }
+}
+
 pub(in crate::privileged_helper::process) struct Sampler {
     id: ProcessId,
     executable_header: Option<[u8; 20]>,
     threads: BTreeMap<i32, Thread>,
-    faults: BTreeMap<(i32, u64, bool), PageFaultSample>,
-    fault_loss: u64,
+    faults: FaultAccumulator,
+    scene_faults: Option<FaultAccumulator>,
     page_size: u64,
     next_ptrace: Option<Instant>,
     context: Arc<MappingSnapshot>,
 }
-pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId) -> Sampler {
+pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId, scene: bool) -> Sampler {
     Sampler {
         id,
         executable_header: executable_header(id),
         threads: BTreeMap::new(),
-        faults: BTreeMap::new(),
-        fault_loss: 0,
+        faults: FaultAccumulator::default(),
+        scene_faults: scene.then(FaultAccumulator::default),
         page_size: unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64,
         next_ptrace: None,
         context: Arc::new(MappingSnapshot {
@@ -213,27 +241,17 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
             let previous_loss = event.lost;
             let _ = super::perf::drain_fault_reader(event, |time, addr| {
                 let page = addr - addr % state.page_size;
-                let key = (tid, page, major);
                 let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
-                if let Some(entry) = state.faults.get_mut(&key) {
-                    entry.count += 1;
-                    entry.observed_at = observed_at;
-                } else if state.faults.len() < 1024 {
-                    state.faults.insert(
-                        key,
-                        PageFaultSample {
-                            tid,
-                            page,
-                            major,
-                            count: 1,
-                            observed_at,
-                        },
-                    );
-                } else {
-                    state.fault_loss += 1;
+                record_fault(&mut state.faults, tid, page, major, observed_at);
+                if let Some(faults) = &mut state.scene_faults {
+                    record_fault(faults, tid, page, major, observed_at);
                 }
             });
-            state.fault_loss += event.lost.saturating_sub(previous_loss);
+            let lost = event.lost.saturating_sub(previous_loss);
+            state.faults.lost += lost;
+            if let Some(faults) = &mut state.scene_faults {
+                faults.lost += lost;
+            }
         }
         let mut newest = None;
         let mut lost = 0u64;
@@ -280,15 +298,39 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
 pub(in crate::privileged_helper::process) fn take_page_faults(
     state: &mut Sampler,
 ) -> PageFaultBatch {
+    finish_fault_batch(std::mem::take(&mut state.faults), &state.threads)
+}
+
+fn finish_fault_batch(faults: FaultAccumulator, threads: &BTreeMap<i32, Thread>) -> PageFaultBatch {
     PageFaultBatch {
-        pages: std::mem::take(&mut state.faults).into_values().collect(),
-        lost: std::mem::take(&mut state.fault_loss),
-        unavailable_threads: state
-            .threads
+        pages: faults.pages.into_values().collect(),
+        lost: faults.lost,
+        unavailable_threads: threads
             .values()
             .filter(|thread| thread.faults.iter().any(Option::is_none))
             .count() as u32,
     }
+}
+
+pub(in crate::privileged_helper::process) fn take_scene_sample(
+    state: &mut Sampler,
+) -> Option<ProcessSceneSample> {
+    use crate::ipc::registers::pc_register_set;
+
+    let faults = std::mem::take(state.scene_faults.as_mut()?);
+    Some(ProcessSceneSample {
+        process_id: state.id,
+        captured_at: crate::privileged_helper::timestamp_ms(),
+        executable_header: state.executable_header,
+        pcs: state
+            .threads
+            .iter()
+            .filter_map(|(&tid, thread)| {
+                Some((tid, pc_register_set(thread.latest.raw_registers.as_ref()?)))
+            })
+            .collect(),
+        page_faults: finish_fault_batch(faults, &state.threads),
+    })
 }
 
 /// Returns each mapping context referenced by retained thread samples once.
@@ -456,7 +498,7 @@ mod live_tests {
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         super::bootstrap_sampler(&mut sampler, &maps).unwrap();
         let first = super::latest_sampler(&sampler)[0].clone();
         assert_eq!(first.sample_source, Some(SampleSource::Ptrace), "{first:?}");
@@ -498,7 +540,7 @@ mod live_tests {
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         super::bootstrap_sampler(&mut sampler, &maps).unwrap();
         let deadline = sampler.next_ptrace.unwrap();
         assert!(deadline.duration_since(Instant::now()) > Duration::from_secs(9));
@@ -532,7 +574,7 @@ mod live_tests {
 
         let target = create_target("threads");
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         super::bootstrap_sampler(&mut sampler, &maps).unwrap();
         // This fixture also churns short-lived threads; only its main and four
         // permanent workers are guaranteed to survive the entire capture sweep.
@@ -578,7 +620,7 @@ mod live_tests {
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         super::bootstrap_sampler(&mut sampler, &maps).unwrap();
         let thread = sampler.threads.get_mut(&target.id.pid).unwrap();
         thread.event = None;
@@ -638,7 +680,7 @@ mod live_tests {
 
         let target = create_target("sleeping");
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         super::bootstrap_sampler(&mut sampler, &maps).unwrap();
         let thread = sampler.threads.get_mut(&target.id.pid).unwrap();
         let time = thread.sampled_ns.unwrap();
@@ -692,7 +734,7 @@ mod live_tests {
             .expect("perf access is required in the Docker test container");
         context_switch_perf_event_reader(target.id.pid).unwrap();
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         let mut complete = false;
         let mut truncated = false;
         let mut previous = None;
@@ -754,7 +796,7 @@ mod live_tests {
             open_perf_event_reader(target.id.pid)
                 .expect("perf access is required in the Docker test container");
             let maps = process::maps::read_maps(target.id).unwrap();
-            let mut sampler = super::create_sampler(target.id);
+            let mut sampler = super::create_sampler(target.id, false);
             poll_until(&mut sampler, &maps, |s| {
                 super::latest_sampler(s)
                     .iter()
@@ -791,7 +833,7 @@ mod live_tests {
             .expect("perf access is required in the Docker test container");
         context_switch_perf_event_reader(target.id.pid).unwrap();
         let maps = process::maps::read_maps(target.id).unwrap();
-        let mut sampler = super::create_sampler(target.id);
+        let mut sampler = super::create_sampler(target.id, false);
         poll_until(&mut sampler, &maps, |s| {
             super::latest_sampler(s).iter().any(|sample| {
                 let Some(registers) = &sample.raw_registers else {
@@ -818,7 +860,7 @@ mod live_tests {
         let mut controller = create_thread_controller();
         let id = controller.target.id;
         let maps = process::maps::read_maps(id).unwrap();
-        let mut sampler = super::create_sampler(id);
+        let mut sampler = super::create_sampler(id, false);
         super::poll_sampler(&mut sampler, &maps).unwrap();
         for _ in 0..3 {
             let tid = command_thread_controller(&mut controller, "start");
@@ -855,7 +897,7 @@ mod live_tests {
             start_time_ticks: id.start_time_ticks + 1,
             ..id
         };
-        let mut sampler = super::create_sampler(stale);
+        let mut sampler = super::create_sampler(stale, false);
         assert!(super::poll_sampler(&mut sampler, &maps).is_err());
         assert!(sampler.threads.is_empty());
         assert_detached_target(&controller.target);
@@ -868,7 +910,7 @@ mod live_tests {
         let mut controller = create_thread_controller();
         let id = controller.target.id;
         let maps = process::maps::read_maps(id).unwrap();
-        let mut sampler = super::create_sampler(id);
+        let mut sampler = super::create_sampler(id, false);
         super::poll_sampler(&mut sampler, &maps).unwrap();
         assert_detached_target(&controller.target);
         controller.target.child.kill().unwrap();

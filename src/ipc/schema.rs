@@ -61,6 +61,9 @@ pub(crate) enum MonitorRequest {
     ObserveProcess {
         id: ProcessId,
     },
+    ObserveProcessScene {
+        id: ProcessId,
+    },
     ObserveSystem,
     Poll {
         session: u64,
@@ -78,6 +81,7 @@ pub(crate) enum MonitorEvent {
         snapshot: std::sync::Arc<crate::ipc::model::system::SystemSnapshot>,
     },
     Activity(std::sync::Arc<crate::ipc::acquisition::SystemActivity>),
+    ProcessScene(crate::ipc::acquisition::ProcessSceneSample),
 }
 
 pub(crate) enum MonitorResponse {
@@ -118,8 +122,8 @@ crate::ipc::codec::wire_struct!(ProcessId {
 });
 crate::ipc::codec::wire_struct!(HelperIdentity { pid, capabilities });
 crate::ipc::codec::wire_enum!(ProcessResource {0=>Observation,1=>Threads,2=>Maps,3=>Environment,4=>Auxv,5=>Fds});
-crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session}});
-crate::ipc::codec::wire_enum!(MonitorEvent {0=>Observation(value),1=>AcquiredSnapshot(value),2=>AcquisitionGap{dropped,snapshot},3=>Activity(value)});
+crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session},7=>ObserveProcessScene{id}});
+crate::ipc::codec::wire_enum!(MonitorEvent {0=>Observation(value),1=>AcquiredSnapshot(value),2=>AcquisitionGap{dropped,snapshot},3=>Activity(value),4=>ProcessScene(value)});
 crate::ipc::codec::wire_enum!(MonitorResponse {0=>Data(value),1=>MappedFile(value),3=>Started{session,initial},4=>Event{event,closed},5=>Closed});
 pub(crate) enum AcquiredData {
     Processes(Vec<crate::ipc::acquisition::ProcessSummary>),

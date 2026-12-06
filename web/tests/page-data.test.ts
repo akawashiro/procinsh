@@ -22,6 +22,7 @@ test("process identity and observation lifecycle", async () => {
       identity: (id) => events.push(["identity", id]),
       reset: () => events.push(["reset"]),
       snapshot: () => events.push(["snapshot"]),
+      scene: (sample) => events.push(["scene", sample]),
       loading: (show) => events.push(["loading", show]),
       error: (e) => events.push(["error", e]),
     },
@@ -42,7 +43,7 @@ test("process identity and observation lifecycle", async () => {
   await data.start("/process/10", "");
   assert.match(
     sources[0].url,
-    /^\/api\/processes\/events\?pid=10&start_time_ticks=100$/,
+    /^\/api\/processes\/events\?pid=10&start_time_ticks=100&scene=true$/,
   );
   const sample = threadSample({ tid: 10, sample_age_ms: 5 });
   const target = targetInfo({
@@ -63,10 +64,34 @@ test("process identity and observation lifecycle", async () => {
   assert.equal(data.target, null, "SSE cannot switch process identity");
   sources[0].emit("observation", target);
   assert.equal(data.target!.summary.name, "main");
+  const scene = {
+    process_id: id,
+    captured_at: 100,
+    pcs: [{ tid: 10, pc: "0x1234" }],
+    page_faults: { pages: [], unavailable_threads: 0, lost: 0 },
+  };
+  const accepted = events.length;
+  sources[0].emit("process_scene", {
+    ...scene,
+    process_id: { ...id, start_time_ticks: 101 },
+  });
+  assert.equal(
+    events.length,
+    accepted,
+    "scene events cannot switch process identity",
+  );
+  sources[0].emit("process_scene", scene);
+  assert.deepEqual(events.slice(accepted), [["scene", scene]]);
+  assert.deepEqual(
+    data.target,
+    target,
+    "scene events leave the latest observation intact",
+  );
   data.stop();
   assert.equal(sources[0].readyState, 2);
   const stoppedEvents = events.length;
   sources[0].emit("observation", target);
+  sources[0].emit("process_scene", scene);
   sources[0].error();
   assert.equal(events.length, stoppedEvents);
   const lookups = reads.filter((path) => path === "/api/processes").length;

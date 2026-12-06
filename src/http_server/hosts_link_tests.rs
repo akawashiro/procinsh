@@ -44,6 +44,7 @@ fn scripted_helper(
     let (application, mut helper) = UnixStream::pair().unwrap();
     std::thread::spawn(move || {
         let mut sessions = 0;
+        let mut scene_sessions = std::collections::HashMap::new();
         while let Ok(request) = transport::read::<MonitorRequest>(&mut helper, MAX_REQUEST) {
             let response: WireResponse = match request {
                 MonitorRequest::Processes => {
@@ -87,8 +88,12 @@ fn scripted_helper(
                         )),
                     })
                 }
-                MonitorRequest::ObserveProcess { id } => {
+                MonitorRequest::ObserveProcess { id }
+                | MonitorRequest::ObserveProcessScene { id } => {
                     sessions += 1;
+                    if matches!(request, MonitorRequest::ObserveProcessScene { .. }) {
+                        scene_sessions.insert(sessions, id);
+                    }
                     Ok(MonitorResponse::Started {
                         session: sessions,
                         initial: MonitorEvent::Observation(Arc::new(process_detail_fixture(
@@ -97,11 +102,20 @@ fn scripted_helper(
                     })
                 }
                 MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::MappedFile(None)),
-                MonitorRequest::Poll { .. } => Ok(MonitorResponse::Event {
-                    event: None,
+                MonitorRequest::Poll { session } => Ok(MonitorResponse::Event {
+                    event: scene_sessions.remove(&session).map(|process_id| {
+                        MonitorEvent::ProcessScene(crate::ipc::acquisition::ProcessSceneSample {
+                            process_id,
+                            captured_at: 101,
+                            executable_header: None,
+                            pcs: vec![],
+                            page_faults: Default::default(),
+                        })
+                    }),
                     closed: false,
                 }),
                 MonitorRequest::Close { session } => {
+                    scene_sessions.remove(&session);
                     closed.lock().unwrap().push(session);
                     Ok(MonitorResponse::Closed)
                 }
@@ -301,13 +315,17 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     // Process events stream from the agent; leaving closes the agent's session.
     let mut body = decode_sse_events(
         &app,
-        "/api/processes/events?host=agent-a&pid=7&start_time_ticks=1",
+        "/api/processes/events?host=agent-a&pid=7&start_time_ticks=1&scene=true",
     )
     .await;
     let (name, observation) = receive_next_sse_event(&mut body).await;
     assert_eq!(name, "observation");
     assert_eq!(observation["summary"]["name"], "agent");
     assert_eq!(observation["summary"]["identity"]["pid"], 7);
+    let (name, scene) = receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "process_scene");
+    assert_eq!(scene["process_id"], observation["summary"]["identity"]);
+    assert_eq!(scene["captured_at"], 101);
     drop(body);
     wait_until("agent session closed", || {
         agent_closed.lock().unwrap().contains(&1)
