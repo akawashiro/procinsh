@@ -10,6 +10,7 @@ use serde_json::Value;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MonitorEvent {
     Observation(Value),
+    ProcessScene(Value),
     Snapshot(Value),
     Activity(Value),
     Gap {
@@ -43,6 +44,32 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
     Ok(match raw {
         schema::MonitorEvent::Observation(value) => {
             MonitorEvent::Observation(serde_json::to_value(&*value)?)
+        }
+        schema::MonitorEvent::ProcessScene(sample) => {
+            use crate::http_server::analysis::snapshot::architecture::{
+                Architecture, architecture_from_elf_header,
+            };
+
+            let architecture = sample
+                .executable_header
+                .as_ref()
+                .and_then(architecture_from_elf_header);
+            #[cfg(target_arch = "x86_64")]
+            let native = Architecture::X86_64;
+            #[cfg(target_arch = "aarch64")]
+            let native = Architecture::Aarch64;
+            let pcs: Vec<_> = sample
+                .pcs
+                .into_iter()
+                .filter(|_| architecture == Some(native))
+                .map(|(tid, pc)| serde_json::json!({"tid": tid, "pc": format!("{pc:#x}")}))
+                .collect();
+            MonitorEvent::ProcessScene(serde_json::json!({
+                "process_id": sample.process_id,
+                "captured_at": sample.captured_at,
+                "pcs": pcs,
+                "page_faults": sample.page_faults,
+            }))
         }
         schema::MonitorEvent::Activity(value) => {
             MonitorEvent::Activity(serde_json::to_value(&*value)?)

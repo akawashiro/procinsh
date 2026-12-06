@@ -2,12 +2,18 @@
 import { api } from "../shared/api.js";
 import { same, query } from "../shared/navigation.js";
 import { readHostParam, withHost } from "../shared/hosts.js";
-import type { ProcessId, ProcessSummary, Target } from "../shared/api-types.js";
+import type {
+  ProcessId,
+  ProcessSceneSample,
+  ProcessSummary,
+  Target,
+} from "../shared/api-types.js";
 
 export interface ProcessDataEvents {
   identity(id: ProcessId): void;
   reset(): void;
   snapshot(): void;
+  scene?(sample: ProcessSceneSample): void;
   loading(show: boolean): void;
   error(error: unknown | null): void;
 }
@@ -71,7 +77,7 @@ export class ProcessDataStore {
     this.events.error(null);
     const generation = this.sourceGeneration;
     const events = this.openEvents(
-      `/api/processes/events?${query(id, this.host)}`,
+      `/api/processes/events?${query(id, this.host)}&scene=true`,
     );
     this.source = events;
     let disconnected = false;
@@ -90,6 +96,20 @@ export class ProcessDataStore {
           events.close();
           this.source = null;
         }
+      } catch (e) {
+        this.events.error(e);
+      }
+    });
+    events.addEventListener("process_scene", (event) => {
+      if (
+        this.source !== events ||
+        generation !== this.sourceGeneration ||
+        !this.target
+      )
+        return;
+      try {
+        const sample = JSON.parse(event.data) as ProcessSceneSample;
+        if (same(id, sample.process_id)) this.events.scene?.(sample);
       } catch (e) {
         this.events.error(e);
       }

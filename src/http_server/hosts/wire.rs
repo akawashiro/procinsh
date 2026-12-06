@@ -58,6 +58,8 @@ pub(super) enum Message {
     Request {
         id: u64,
         request: MonitorRequest,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        process_scene: bool,
     },
     Response {
         id: u64,
@@ -157,6 +159,7 @@ mod tests {
             Message::Request {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
+                process_scene: false,
             },
         )
         .await
@@ -165,7 +168,8 @@ mod tests {
             read_host_message(&mut request.as_slice()).await.unwrap(),
             Message::Request {
                 id: 3,
-                request: MonitorRequest::Poll { session: 42 }
+                request: MonitorRequest::Poll { session: 42 },
+                process_scene: false,
             }
         ));
         let large = json!({"processes": vec!["x".repeat(100); 100]});

@@ -178,12 +178,19 @@ export interface PageFault {
   count: number;
   observed_at: number;
 }
+export interface PageFaultBatch {
+  pages: PageFault[];
+  unavailable_threads: number;
+  lost: number;
+}
+export interface ProcessSceneSample {
+  process_id: ProcessId;
+  captured_at: number;
+  pcs: { tid: number; pc: string }[];
+  page_faults: PageFaultBatch;
+}
 export interface Target {
-  page_faults?: {
-    pages: PageFault[];
-    unavailable_threads: number;
-    lost: number;
-  };
+  page_faults?: PageFaultBatch;
   summary: ProcessSummary;
   observation: ProcessObservation | null;
   exited: boolean;

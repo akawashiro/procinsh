@@ -2,6 +2,7 @@
 export const processEventRecording = `(() => {
   window.targetSources = [];
   window.processObservations = [];
+  window.processSceneSamples = [];
   window.pageRequests = [];
   const nativeFetch = window.fetch;
   window.fetch = (...args) => {
@@ -20,6 +21,9 @@ export const processEventRecording = `(() => {
           window.processObservations.push(data);
           window.lastObservation = data;
         } catch {}
+      });
+      this.addEventListener('process_scene', event => {
+        window.processSceneSamples.push(JSON.parse(event.data));
       });
       queueMicrotask(() => this.dispatchEvent(new Event('error')));
     }

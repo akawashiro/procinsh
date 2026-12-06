@@ -205,7 +205,7 @@ The detail page resolves the PID and start time once and subscribes to `/api/pro
 
 The Three.js floor orders mappings by virtual address, compresses unmapped gaps and gives small mappings visible width. Each live TID has a fixed depth lane. Its register card faces +Z as the camera orbits. Cards share a height above the floor and use lateral offsets to avoid overlap in the overview. Orbiting, focusing a card, and switching views preserve those offsets. A line connects the sampled PC on the floor to the center of the card's bottom edge, bending when the card is offset. Click the card to face the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. The stack lists every sampled frame address and available symbol from the innermost frame outward, and the card grows to fit. Use Top view to compare the floor ends of the connectors, or hover over a floor band to inspect its address.
 
-The helper opens per-thread minor and major software perf events during the observation session. Each SSE `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene shows dropped samples and setup failures, and fades observed pages on the faulting thread's lane.
+The helper opens per-thread minor and major software perf events during the observation session. Each `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. Rings follow each TID across CPUs. The scene uses the lightweight `process_scene` event to update the connectors and fade observed pages on the faulting thread's lane. Full observations update the thread cards, charts, floor and sampling diagnostics.
 
 ##### Process detail verification entry points
 
@@ -341,6 +341,8 @@ SSE keeps a connection open with `Content-Type: text/event-stream`, using `event
 
 This endpoint sends SSE `observation` events. Supply an identity query such as `?pid=123&start_time_ticks=456`. The connection starts with an initial observation, then sends the entire target state below on each periodic observation (one second by default). Events include history and retained maps every time, rather than deltas. The entire event is never null.
 
+With `scene=true`, the endpoint also sends `process_scene` about every 100 ms. Each event contains `process_id`, `captured_at` (source-host Unix milliseconds), `pcs` (latest sampled `{tid, pc}` for each sampled native thread), and `page_faults` aggregated since the previous scene event. Slow clients may miss scene events. Full observations include the complete page-fault batch for their own interval. An older agent provides full observations alone.
+
 Each connection collects independently and retains the latest 60 seconds of history starting at connection time. Multiple tabs for the same process do not share observations or history. Reconnecting starts a new history. Detail SSE allows at most 32 connections; excess connections return 429 and new connections during shutdown return 503.
 
 | Field | Contents |
@@ -349,6 +351,7 @@ Each connection collects independently and retains the latest 60 seconds of hist
 | `observation` | Latest `timestamp`, `process_id`, `cpu_percent`, `rss_bytes`, `vms_bytes`, cumulative minor/major faults and context switches, cumulative read/write bytes in `io`, per-second increments in `rates`, `threads`, CPU number, nice, priority; null if unavailable |
 | `observation.threads` | TID, name, state, CPU number/usage, priority, nice, scheduler, affinity, cumulative context switches |
 | `live_samples`, `sampling_error` | Latest registers, stack, instructions, sample age, loss counts per TID, and sampler errors |
+| `page_faults` | Per-page minor and major fault counts, latest observation times, losses, and count of threads with unavailable sensors |
 | `history` | Array of `timestamp`, `cpu_percent`, `rss_bytes`, `vms_bytes` for the last 60 seconds |
 | `maps` | Virtual memory region start/end, permissions, file offset, device/inode, path, RSS/PSS |
 | `maps_captured_at`, `maps_error` | Map capture time and error; time is null before capture, error is null when there is no error |

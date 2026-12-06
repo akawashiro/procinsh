@@ -30,5 +30,9 @@ pub(super) async fn stream_system_events(
         MonitorRequest::ObserveSystem,
     )
     .await?;
-    Ok(super::stream::build_sse_response(s, session))
+    Ok(super::stream::build_sse_response(
+        s,
+        session,
+        std::time::Duration::from_millis(100),
+    ))
 }

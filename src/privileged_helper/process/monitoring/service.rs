@@ -10,7 +10,7 @@
 //! | [`ObservationSession`] | `pub(in crate::privileged_helper)` | `struct ObservationSession` |
 //! | [`create_process_monitor`] | `pub(in crate::privileged_helper)` | `fn create_process_monitor(interval: `[`Duration`]`) -> `[`ProcessMonitor`] |
 //! | [`reserve_process_monitor`] | `pub(in crate::privileged_helper)` | `fn reserve_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, ) -> `[`Result`]`<`[`ObservationPermit`]`, `[`SubscribeError`]`>` |
-//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
+//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, scene: bool, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
 //! | [`stop_process_monitor`] | `pub(in crate::privileged_helper)` | `fn stop_process_monitor(state: &`[`ProcessMonitor`]`)` |
 //! | [`process_monitor_is_stopped`] | `pub(in crate::privileged_helper)` | `fn process_monitor_is_stopped(state: &`[`ProcessMonitor`]`) -> bool` |
 //! | [`join_process_collectors`] | `pub(in crate::privileged_helper)` | `fn join_process_collectors(state: &`[`ProcessMonitor`]`) -> `[`Result`]`<()>` |
@@ -33,9 +33,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
-use crate::ipc::acquisition::ProcessDetailSnapshot;
+use crate::ipc::acquisition::{ProcessDetailSnapshot, ProcessSceneSample};
+
+const SCENE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Failure to reserve a process observation subscription.
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +65,7 @@ impl Drop for ObservationPermit {
 }
 pub(in crate::privileged_helper) struct ObservationSession {
     pub(in crate::privileged_helper) receiver: watch::Receiver<ProcessDetailSnapshot>,
+    pub(in crate::privileged_helper) scene: Option<broadcast::Receiver<ProcessSceneSample>>,
     _permit: ObservationPermit,
 }
 pub(in crate::privileged_helper) fn create_process_monitor(interval: Duration) -> ProcessMonitor {
@@ -102,17 +105,18 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     monitor: &Arc<ProcessMonitor>,
     id: ProcessId,
     permit: ObservationPermit,
+    scene: bool,
 ) -> Result<ObservationSession> {
     use crate::privileged_helper::process::snapshot::{
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
-        take_page_faults,
+        take_page_faults, take_scene_sample,
     };
 
     let mut target = capture_target(id)?;
     // Cache structural mappings for the sampler, updating them at each map refresh.
     let mut structural_maps: Vec<MemoryMap> =
         target.maps.iter().map(|m| m.mapping.clone()).collect();
-    let mut sampler = create_sampler(id);
+    let mut sampler = create_sampler(id, scene);
     if let Err(error) = bootstrap_sampler(&mut sampler, &structural_maps) {
         target.sampling_error = Some(format!("{error:#}"));
     }
@@ -120,6 +124,13 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     target.live_samples = latest_sampler(&sampler);
     target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
     let (tx, receiver) = watch::channel(target.clone());
+    let (scene_tx, scene) = if scene {
+        // Bound queued activity while a client is behind.
+        let (sender, receiver) = broadcast::channel(4);
+        (Some(sender), Some(receiver))
+    } else {
+        (None, None)
+    };
     let state = monitor.clone();
     let cancelled = permit.cancelled.clone();
     let mut workers = monitor.workers.lock().unwrap();
@@ -145,6 +156,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                 id.start_time_ticks
             );
             let mut maps_at = Instant::now();
+            let mut scene_at = maps_at + SCENE_INTERVAL;
             loop {
                 let start = Instant::now();
                 while start.elapsed() < state.interval
@@ -152,13 +164,29 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                     && !cancelled.load(Ordering::Relaxed)
                 {
                     match poll_sampler(&mut sampler, &structural_maps) {
-                        Ok(()) => target.sampling_error = None,
-                        Err(e) => target.sampling_error = Some(e.to_string()),
+                        Ok(()) => {
+                            target.sampling_error = None;
+                            if let Some(sender) = &scene_tx
+                                && Instant::now() >= scene_at
+                                && let Some(sample) = take_scene_sample(&mut sampler)
+                            {
+                                let _ = sender.send(sample);
+                                scene_at = Instant::now() + SCENE_INTERVAL;
+                            }
+                        }
+                        Err(e) => {
+                            target.sampling_error = Some(e.to_string());
+                            scene_at = Instant::now() + SCENE_INTERVAL;
+                        }
                     }
-                    std::thread::sleep(
-                        Duration::from_millis(50)
-                            .min(state.interval.saturating_sub(start.elapsed())),
-                    );
+                    let delay = Duration::from_millis(50)
+                        .min(state.interval.saturating_sub(start.elapsed()));
+                    let delay = if scene_tx.is_some() {
+                        delay.min(scene_at.saturating_duration_since(Instant::now()))
+                    } else {
+                        delay
+                    };
+                    std::thread::sleep(delay);
                 }
                 if process_monitor_is_stopped(&state)
                     || cancelled.load(Ordering::Relaxed)
@@ -204,6 +232,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     workers.push(worker);
     Ok(ObservationSession {
         receiver,
+        scene,
         _permit: permit,
     })
 }

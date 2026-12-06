@@ -64,6 +64,10 @@ enum MonitorRequestJson {
     ObserveProcess {
         id: crate::ipc::schema::ProcessId,
     },
+    #[serde(skip)]
+    ObserveProcessScene {
+        id: crate::ipc::schema::ProcessId,
+    },
     ObserveSystem,
     Poll {
         session: u64,

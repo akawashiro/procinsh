@@ -39,6 +39,9 @@ const data = new ProcessDataStore({
       el("scene-status").textContent = errorMessage(error);
     }
   },
+  scene(sample) {
+    scene?.updateActivity(sample);
+  },
   loading(show) {
     el("loading").hidden = !show;
   },

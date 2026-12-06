@@ -52,7 +52,7 @@ test("a remote process page resolves and observes the target on its host", async
   assert.equal(store.host, "node-b");
   assert.equal(
     sources[0].url,
-    "/api/processes/events?pid=10&start_time_ticks=100&host=node-b",
+    "/api/processes/events?pid=10&start_time_ticks=100&host=node-b&scene=true",
   );
   sources[0].emit(
     "observation",

@@ -153,7 +153,8 @@ pub(super) fn dispatch_helper_ipc_service(
             process::validate_process_id(id)?;
             Ok(MonitorResponse::Data(data))
         }
-        MonitorRequest::ObserveProcess { id } => {
+        MonitorRequest::ObserveProcess { id } | MonitorRequest::ObserveProcessScene { id } => {
+            let scene = matches!(request, MonitorRequest::ObserveProcessScene { .. });
             process::validate_process_id(id)?;
             let permit = reserve_process_monitor(&state.collectors.monitoring).map_err(|e| {
                 anyhow::anyhow!(
@@ -165,7 +166,7 @@ pub(super) fn dispatch_helper_ipc_service(
                 )
             })?;
             let mut subscription =
-                observe_process_monitor(&state.collectors.monitoring, id, permit)?;
+                observe_process_monitor(&state.collectors.monitoring, id, permit, scene)?;
             let initial = Arc::new(subscription.receiver.borrow_and_update().clone());
             start_helper_ipc_service(
                 state,
@@ -202,7 +203,16 @@ pub(super) fn dispatch_helper_ipc_service(
                             closed = data.exited;
                             Some(MonitorEvent::Observation(Arc::new(data)))
                         }
-                        Ok(false) => None,
+                        Ok(false) => subscription.scene.as_mut().and_then(|receiver| {
+                            use tokio::sync::broadcast::error::TryRecvError;
+                            loop {
+                                match receiver.try_recv() {
+                                    Ok(sample) => break Some(MonitorEvent::ProcessScene(sample)),
+                                    Err(TryRecvError::Lagged(_)) => continue,
+                                    Err(TryRecvError::Empty | TryRecvError::Closed) => break None,
+                                }
+                            }
+                        }),
                         Err(_) => {
                             // watch::has_changed reports closure even if the
                             // final value has not been consumed. Forward it

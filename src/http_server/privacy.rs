@@ -237,6 +237,7 @@ pub(super) fn scrub_response(response: &mut MonitorResponse) {
     };
     match event {
         MonitorEvent::Observation(value)
+        | MonitorEvent::ProcessScene(value)
         | MonitorEvent::Snapshot(value)
         | MonitorEvent::Activity(value)
         | MonitorEvent::Gap {
