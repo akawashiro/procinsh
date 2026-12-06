@@ -4,6 +4,7 @@ import {
   layoutMemory,
   addressHeight,
   mappingDescription,
+  towerHeight,
 } from "../src/process/address-space.js";
 import { layoutMaps } from "../src/shared/memory-layout.js";
 import { memoryMap } from "./support/fixtures.js";
@@ -44,8 +45,8 @@ test("SPACE and detail share a scale, with mapping details and co-located thread
   ];
   const bands = layoutMemory(maps);
   const space = layoutMaps(maps);
-  expect(bands[1].y).toBeCloseTo(space[1].z * 6);
-  expect(bands[0].height).toBeCloseTo(space[0].h * 6);
+  expect(bands[1].y).toBeCloseTo((space[1].z / 8) * towerHeight);
+  expect(bands[0].height).toBeCloseTo((space[0].h / 8) * towerHeight);
   expect(mappingDescription(bands[0])).toContain("0x1000–0x3000");
   expect(mappingDescription(bands[0])).toMatch(/RSS 4 KiB/i);
   expect(mappingDescription(bands[0])).not.toContain("PSS");

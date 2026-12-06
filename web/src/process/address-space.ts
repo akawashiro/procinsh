@@ -10,7 +10,7 @@ export interface MemoryBand {
   height: number;
 }
 
-export const towerHeight = 48;
+export const towerHeight = 72;
 
 export function layoutMemory(maps: readonly SmapsEntry[]): MemoryBand[] {
   return layoutMaps(maps).map(({ z, h, ...map }) => ({

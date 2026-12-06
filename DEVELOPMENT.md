@@ -203,11 +203,11 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. Front view shows the tower along its vertical address axis.
+The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
 
 Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
 
-The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update charts, thread cards, the memory tower and sampling diagnostics.
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower and sampling diagnostics.
 
 ##### Process detail verification entry points
 

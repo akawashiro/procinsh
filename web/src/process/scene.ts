@@ -94,6 +94,8 @@ export function createProcessScene(host: HTMLElement) {
     layoutDirty = true,
     lastObservation = -1,
     lastScene = -1;
+  let frontView = false,
+    followMemoryView = true;
 
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
@@ -141,7 +143,7 @@ export function createProcessScene(host: HTMLElement) {
     const height =
       measured.reduce((sum, card) => sum + card.height, 0) +
       Math.max(0, measured.length - 1) * cardGap;
-    let top = (towerHeight + height) / 2;
+    let top = (towerHeight + Math.min(height, towerHeight)) / 2;
     for (const { card, height, halfWidth } of measured) {
       top -= height;
       card.object.position.set(towerEdge + 8 + halfWidth, top, towerEdge + 0.3);
@@ -208,7 +210,7 @@ export function createProcessScene(host: HTMLElement) {
     controls.update();
     dirty = true;
   }
-  function fit(front = false) {
+  function fit(front = false, includeAllCards = false) {
     if (layoutDirty) layoutCards();
     controls.target.set(0, towerHeight / 2, 0);
     camera.position
@@ -223,13 +225,30 @@ export function createProcessScene(host: HTMLElement) {
       for (const y of [-1, towerHeight + 1])
         for (const z of [-towerEdge, towerEdge])
           bounds.expandByPoint(camera.worldToLocal(vec(x, y, z)));
-    for (const card of cards.values()) expandCardBounds(bounds, card);
+    if (includeAllCards) {
+      for (const card of cards.values()) expandCardBounds(bounds, card);
+    } else if (cards.size) {
+      // Keep the tower large even when the thread column extends below it.
+      let right = towerEdge;
+      for (const card of cards.values()) {
+        right = Math.max(
+          right,
+          card.object.position.x + cardSize(card).halfWidth,
+        );
+      }
+      bounds.expandByPoint(
+        camera.worldToLocal(
+          vec(Math.min(right, towerEdge + 25), towerHeight / 2, towerEdge),
+        ),
+      );
+    }
     frameBounds(bounds);
   }
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
     if (layoutDirty) layoutCards();
+    followMemoryView = false;
     const direction = vec(0, 0, 150);
     controls.target.copy(card.object.position);
     camera.position.copy(controls.target).add(direction);
@@ -250,17 +269,27 @@ export function createProcessScene(host: HTMLElement) {
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
     labels.setSize(width, height);
-    if (!initialized) fit();
+    if (!initialized || followMemoryView) fit(frontView);
     dirty = true;
   }
   sizeViewport();
   const resize = new ResizeObserver(sizeViewport);
   resize.observe(host);
+  controls.addEventListener("start", () => {
+    followMemoryView = false;
+  });
   controls.addEventListener("change", () => {
     dirty = true;
   });
-  fitButton.onclick = () => fit();
-  frontButton.onclick = () => fit(true);
+  fitButton.onclick = () => {
+    followMemoryView = false;
+    fit(false, true);
+  };
+  frontButton.onclick = () => {
+    followMemoryView = true;
+    frontView = true;
+    fit(true);
+  };
 
   function paintTower(target: Target) {
     if (mapsEpoch === target.maps_captured_at) return;
@@ -591,6 +620,8 @@ export function createProcessScene(host: HTMLElement) {
     pulses.clear();
     lastObservation = lastScene = -1;
     initialized = false;
+    frontView = false;
+    followMemoryView = true;
     mapsEpoch = undefined;
     pinned = undefined;
     showPick(undefined);

@@ -119,19 +119,7 @@ try {
     return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
-  await waitFor(
-    `(() => {
-      const observation = window.lastObservation?.observation;
-      if (observation?.cpu_percent == null || observation?.rates.minor_faults == null)
-        return false;
-      const metrics = [...document.querySelectorAll('.activity-metric')];
-      return metrics.length === 5 &&
-        metrics[0].querySelector('strong').textContent === observation.cpu_percent.toFixed(1) + '%' &&
-        metrics[3].querySelector('strong').textContent.endsWith('/s') &&
-        document.querySelector('#activity-time').textContent.startsWith('Updated ');
-    })()`,
-    "process activity displays sampled CPU and fault rates",
-  );
+  assert.equal(await evaluate("document.querySelector('#activity')"), null);
   const processName = await evaluate(
     "document.getElementById('target-name').textContent",
   );
@@ -483,6 +471,30 @@ try {
         frames.scrollWidth === frames.clientWidth;
     })()`,
     "the full stack fits below the registers on mobile",
+  );
+  await evaluate(`(() => {
+    const observation = structuredClone(window.lastObservation);
+    const template = observation.observation.threads[0];
+    const sample = observation.live_samples[0];
+    for (let tid = 987655; tid < 987686; tid++) {
+      observation.observation.threads.push({...template, tid});
+      observation.live_samples.push({...sample, tid});
+    }
+    window.targetSources.at(-1).dispatchEvent(new MessageEvent('observation', {
+      data: JSON.stringify(observation),
+    }));
+    document.querySelector('#front').click();
+  })()`);
+  await waitFor(
+    `(() => {
+      const scene = document.querySelector('#scene').getBoundingClientRect();
+      const labels = Array.from(document.querySelectorAll('.address-bound'), label => label.getBoundingClientRect());
+      return document.querySelectorAll('.thread-card').length >= 33 &&
+        scene.height >= innerHeight * 0.72 &&
+        labels.length === 2 &&
+        Math.abs(labels[0].top - labels[1].top) >= scene.height * 0.50;
+    })()`,
+    "mobile memory view keeps the tower tall with 33 thread cards",
   );
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");
