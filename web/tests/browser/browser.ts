@@ -119,6 +119,19 @@ try {
     return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
+  await waitFor(
+    `(() => {
+      const observation = window.lastObservation?.observation;
+      if (observation?.cpu_percent == null || observation?.rates.minor_faults == null)
+        return false;
+      const metrics = [...document.querySelectorAll('.activity-metric')];
+      return metrics.length === 5 &&
+        metrics[0].querySelector('strong').textContent === observation.cpu_percent.toFixed(1) + '%' &&
+        metrics[3].querySelector('strong').textContent.endsWith('/s') &&
+        document.querySelector('#activity-time').textContent.startsWith('Updated ');
+    })()`,
+    "process activity displays sampled CPU and fault rates",
+  );
   const processName = await evaluate(
     "document.getElementById('target-name').textContent",
   );
@@ -287,6 +300,19 @@ try {
     "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
     "3D scene with live registers",
   );
+  assert.equal(
+    await evaluate(
+      "getComputedStyle(document.querySelector('#target-name')).fontSize",
+    ),
+    "20px",
+  );
+  assert.equal(
+    await evaluate(
+      "getComputedStyle(document.querySelector('.thread-card-anchor')).backfaceVisibility",
+    ),
+    "visible",
+    "thread cards are visible from behind",
+  );
   // Use the captured address layout with a deterministic deep stack and ARM registers.
   const deepStack = await evaluate<string>(`(() => {
     const observation = structuredClone(window.lastObservation);
@@ -339,6 +365,31 @@ try {
       if (worldPositions() !== before)
         throw Error('Changing the view must preserve both thread cards’ world positions');
     }
+    document.querySelector('#top').click();
+    await paint();
+    const canvas = document.querySelector('#scene canvas');
+    const pick = document.querySelector('#pick');
+    const viewport = canvas.getBoundingClientRect();
+    const hasSeparatedLanes = [0.25, 0.375, 0.5, 0.625, 0.75].some(fraction => {
+      const runs = [];
+      let start = null;
+      for (let y = 0; y < viewport.height; y += 2) {
+        canvas.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true,
+          clientX: viewport.left + viewport.width * fraction,
+          clientY: viewport.top + y,
+        }));
+        if (!pick.hidden && start === null) start = y;
+        if (pick.hidden && start !== null) {
+          runs.push([start, y]);
+          start = null;
+        }
+      }
+      return runs.length === 2 && runs[1][0] - runs[0][1] >= 4;
+    });
+    if (!hasSeparatedLanes) throw Error('Thread floors must have an empty gap between them');
+    document.querySelector('#fit').click();
+    await paint();
     const next=structuredClone(window.lastObservation);
     const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
     pc.value=next.maps.at(-1).start;
