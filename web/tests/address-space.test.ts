@@ -1,30 +1,55 @@
 import { test, expect } from "vitest";
 import {
   faultPulse,
-  layoutFloor,
-  floorPosition,
+  layoutMemory,
+  addressHeight,
+  mappingDescription,
+  towerHeight,
 } from "../src/process/address-space.js";
+import { layoutMaps } from "../src/shared/memory-layout.js";
 import { memoryMap } from "./support/fixtures.js";
 
 test("PCs, callers and faults share ordered half-open bands above the safe integer range", () => {
-  const bands = layoutFloor([
-    memoryMap({ start: "0xffffffffff001000", end: "0xffffffffff002000" }),
-    memoryMap({ start: "0x1000", end: "0x2000" }),
+  const bands = layoutMemory([
+    {
+      ...memoryMap({ start: "0xffffffffff001000", end: "0xffffffffff002000" }),
+      rss_bytes: null,
+      pss_bytes: null,
+    },
+    {
+      ...memoryMap({ start: "0x1000", end: "0x2000" }),
+      rss_bytes: null,
+      pss_bytes: null,
+    },
   ]);
-  expect(bands[0].left + bands[0].width).toBeLessThan(bands[1].left);
-  const first = floorPosition(bands, "0xffffffffff001000")!;
-  expect(first).toBe(bands[1].left);
-  expect(floorPosition(bands, "0xffffffffff001001")).toBeGreaterThan(first);
+  expect(bands[0].y + bands[0].height).toBeLessThan(bands[1].y);
+  const first = addressHeight(bands, "0xffffffffff001000")!;
+  expect(first).toBe(bands[1].y);
+  expect(addressHeight(bands, "0xffffffffff001001")).toBeGreaterThan(first);
   for (const addr of ["0xffffffffff002000", "0x2000", "masked", undefined])
-    expect(floorPosition(bands, addr)).toBeNull();
+    expect(addressHeight(bands, addr)).toBeNull();
 });
 
-test("faults use the source lane, page position and kernel classification", () => {
-  const bands = layoutFloor([memoryMap({ start: "0x1000", end: "0x3000" })]);
-  const lanes = new Map([
-    [7, 0],
-    [9, 1],
-  ]);
+test("SPACE and detail share a scale, with mapping details and co-located thread faults", () => {
+  const maps = [
+    {
+      ...memoryMap({ start: "0x1000", end: "0x3000", pathname: "/app" }),
+      rss_bytes: 4096,
+      pss_bytes: null,
+    },
+    {
+      ...memoryMap({ start: "0x8000", end: "0x9000" }),
+      rss_bytes: null,
+      pss_bytes: null,
+    },
+  ];
+  const bands = layoutMemory(maps);
+  const space = layoutMaps(maps);
+  expect(bands[1].y).toBeCloseTo((space[1].z / 8) * towerHeight);
+  expect(bands[0].height).toBeCloseTo((space[0].h / 8) * towerHeight);
+  expect(mappingDescription(bands[0])).toContain("0x1000–0x3000");
+  expect(mappingDescription(bands[0])).toMatch(/RSS 4 KiB/i);
+  expect(mappingDescription(bands[0])).not.toContain("PSS");
   const sample = {
     tid: 9,
     page: "0x2000",
@@ -32,16 +57,17 @@ test("faults use the source lane, page position and kernel classification", () =
     count: 3,
     observed_at: 1000,
   };
-  const pulse = faultPulse(sample, bands, lanes, 1050);
-  expect(pulse).toMatchObject({
-    x: floorPosition(bands, sample.page),
-    lane: 1,
+  expect(faultPulse(sample, bands, 1050)).toEqual({
+    y: addressHeight(bands, sample.page),
     color: 0xffb352,
     remaining: 1650,
   });
   expect(
-    faultPulse({ ...sample, major: false, tid: 7 }, bands, lanes, 1050),
-  ).toMatchObject({ lane: 0, color: 0x5cf4ee });
-  expect(faultPulse(sample, bands, lanes, 3000)).toBeNull();
-  expect(faultPulse({ ...sample, tid: 8 }, bands, lanes, 1000)).toBeNull();
+    faultPulse({ ...sample, major: false, tid: 7 }, bands, 1050),
+  ).toMatchObject({
+    y: addressHeight(bands, sample.page),
+    color: 0x5cf4ee,
+  });
+  expect(faultPulse(sample, bands, 3000)).toBeNull();
+  expect(faultPulse({ ...sample, page: "0x3000" }, bands, 1050)).toBeNull();
 });

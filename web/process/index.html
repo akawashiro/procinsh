@@ -13,16 +13,9 @@
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
       <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span></div></div>
-      <section id="activity" aria-labelledby="activity-heading">
-        <div class="activity-heading">
-          <h2 id="activity-heading">Process activity <span>Last 60 seconds</span></h2>
-          <p id="activity-time">Waiting for measurements</p>
-        </div>
-        <div class="activity-metrics"></div>
-      </section>
       <div class="legend"><i></i> Minor fault <i></i> Major fault</div>
       <div id="scene" aria-label="Process address space">
-        <div class="scene-tools"><button id="fit">Fit scene</button><button id="top">Top view</button></div>
+        <div class="scene-tools"><button id="fit">Fit scene</button><button id="front">Front view</button></div>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
     </section>

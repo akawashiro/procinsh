@@ -119,19 +119,7 @@ try {
     return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
-  await waitFor(
-    `(() => {
-      const observation = window.lastObservation?.observation;
-      if (observation?.cpu_percent == null || observation?.rates.minor_faults == null)
-        return false;
-      const metrics = [...document.querySelectorAll('.activity-metric')];
-      return metrics.length === 5 &&
-        metrics[0].querySelector('strong').textContent === observation.cpu_percent.toFixed(1) + '%' &&
-        metrics[3].querySelector('strong').textContent.endsWith('/s') &&
-        document.querySelector('#activity-time').textContent.startsWith('Updated ');
-    })()`,
-    "process activity displays sampled CPU and fault rates",
-  );
+  assert.equal(await evaluate("document.querySelector('#activity')"), null);
   const processName = await evaluate(
     "document.getElementById('target-name').textContent",
   );
@@ -357,81 +345,82 @@ try {
     })()`,
     "all frames fit beside the registers without scrolling",
   );
-  const alignment = await evaluate<number[][]>(`(async()=>{
+  await evaluate(`(async()=> {
     const card=tid=>document.querySelector('.thread-card[data-tid="'+tid+'"]');
     const position=tid=>{const m=new DOMMatrix(card(tid).closest('.thread-card-anchor').style.transform.match(/matrix3d[(].*?[)]/)[0]);return [m.m41,m.m42,m.m43]};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     await paint();
-    const first=position(${deepStack}), second=position(987654);
-    const a = card(${deepStack}).parentElement.getBoundingClientRect();
-    const b = card(987654).parentElement.getBoundingClientRect();
-    if (a.left < b.right && b.left < a.right)
-      throw Error('Thread cards at the same PC must be separated horizontally');
-    const worldPositions = () => JSON.stringify([position(${deepStack}), position(987654)]);
-    const before = worldPositions();
-    for (const control of [document.querySelector('#top'), card(987654), document.querySelector('#fit')]) {
+    document.querySelector('#front').click();
+    await paint();
+    const bounds = [card(${deepStack}), card(987654)].map(c => c.parentElement.getBoundingClientRect());
+    if (bounds[0].top < bounds[1].bottom && bounds[1].top < bounds[0].bottom)
+      throw Error('All thread cards must have space beside the tower');
+    const worldPositions=()=>JSON.stringify([position(${deepStack}), position(987654)]);
+    const before=worldPositions();
+    const next=structuredClone(window.lastObservation);
+    const template = next.maps[0];
+    next.maps = [
+      {...template, pathname:'/demo/high', start:'0x8000', end:'0xc000', readable:true, writable:false, executable:true, private:true, rss_bytes:4096},
+      {...template, pathname:'/demo/low', start:'0x1000', end:'0x5000', readable:true, writable:true, executable:false, private:true, rss_bytes:8192, pss_bytes:4096},
+    ];
+    next.maps_captured_at += 1;
+    const source=window.targetSources.at(-1);
+    source.dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(next)}));
+    await paint();
+    document.querySelector('#front').click();
+    await paint();
+    const canvas=document.querySelector('#scene canvas');
+    const pick=document.querySelector('#pick');
+    const viewport=canvas.getBoundingClientRect();
+    const hover=(x,y) => canvas.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles:true, clientX:x, clientY:y,
+    }));
+    const findBand=(name) => {
+      const rows=[];
+      for (let y=12; y<viewport.height-12; y+=4) {
+        const hits=[];
+        let inBand=false;
+        for (let x=4; x<viewport.width-4; x+=4) {
+          hover(viewport.left+x,viewport.top+y);
+          const over=!pick.hidden && pick.textContent.includes(name);
+          if (over && !inBand) hits.push([x,y]);
+          inBand=over;
+        }
+        if (hits.length > 1) throw Error('A memory mapping appears in multiple columns');
+        if (hits.length) rows.push(hits[0]);
+      }
+      if (!rows.length) throw Error('Mapping is missing: '+name);
+      return rows[Math.floor(rows.length/2)];
+    };
+    const low=findBand('/demo/low'), high=findBand('/demo/high');
+    if (high[1] >= low[1]) throw Error('Higher addresses must render above lower addresses');
+    const x=viewport.left+low[0]+2, y=viewport.top+low[1];
+    hover(x,y);
+    if (pick.hidden || !['/demo/low','0x1000–0x5000','rw-p','RSS','PSS'].every(text=>pick.textContent.includes(text)))
+      throw Error('Hover must show mapping details');
+    const stamp=Math.max(next.observation.timestamp,...window.processSceneSamples.map(sample=>sample.captured_at))+1;
+    source.dispatchEvent(new MessageEvent('process_scene',{data:JSON.stringify({
+      process_id:next.summary.identity, captured_at:stamp, pcs:[{tid:987654,pc:'0x8000'}],
+      page_faults:{pages:[
+        {tid:${deepStack},page:'0x3000',major:false,count:2,observed_at:stamp},
+        {tid:987654,page:'0x3000',major:false,count:3,observed_at:stamp},
+      ]},
+    })}));
+    await paint();
+    const midpointY=viewport.top+low[1];
+    const faultSeen=[0,-1,1,-2,2,-3,3].some(dy=>
+      Array.from({length:50},(_,dx)=> {
+        hover(x+dx,midpointY+dy);
+        return pick.textContent.includes('Minor fault') && pick.textContent.includes('TID ${deepStack} ×2') && pick.textContent.includes('TID 987654 ×3');
+      }).some(Boolean));
+    if (!faultSeen) throw Error('The shared page pulse must list both faulting TIDs and their counts');
+    for (const control of [card(987654), document.querySelector('#fit'), document.querySelector('#front')]) {
       control.click();
       await paint();
       if (worldPositions() !== before)
-        throw Error('Changing the view must preserve both thread cards’ world positions');
+        throw Error('PC, mappings and camera updates must preserve card positions');
     }
-    document.querySelector('#top').click();
-    await paint();
-    const canvas = document.querySelector('#scene canvas');
-    const pick = document.querySelector('#pick');
-    const viewport = canvas.getBoundingClientRect();
-    const hasSeparatedLanes = [0.25, 0.375, 0.5, 0.625, 0.75].some(fraction => {
-      const runs = [];
-      let start = null;
-      for (let y = 0; y < viewport.height; y += 2) {
-        canvas.dispatchEvent(new PointerEvent('pointermove', {
-          bubbles: true,
-          clientX: viewport.left + viewport.width * fraction,
-          clientY: viewport.top + y,
-        }));
-        if (!pick.hidden && start === null) start = y;
-        if (pick.hidden && start !== null) {
-          runs.push([start, y]);
-          start = null;
-        }
-      }
-      return runs.length === 2 && runs[1][0] - runs[0][1] >= 4;
-    });
-    if (!hasSeparatedLanes) throw Error('Thread floors must have an empty gap between them');
-    document.querySelector('#fit').click();
-    await paint();
-    const next=structuredClone(window.lastObservation);
-    const pc=next.live_samples.find(s=>s.tid===987654).registers.find(r=>r.role==='pc');
-    pc.value=next.maps.at(-1).start;
-    window.targetSources.at(-1).dispatchEvent(new MessageEvent('observation',{data:JSON.stringify(next)}));
-    await paint();
-    return [first,second,position(${deepStack}),position(987654)];
   })()`);
-  assert.notEqual(
-    alignment[0][0],
-    alignment[1][0],
-    "cards at the same PC occupy different horizontal positions",
-  );
-  assert.notEqual(
-    alignment[0][2],
-    alignment[1][2],
-    "different TIDs occupy separate lanes",
-  );
-  assert.equal(
-    alignment[0][1],
-    alignment[1][1],
-    "cards share a height above the floor",
-  );
-  assert.deepEqual(
-    [alignment[0][0], alignment[0][2]],
-    [alignment[2][0], alignment[2][2]],
-    "stationary card retains its position and lane",
-  );
-  assert.notEqual(
-    alignment[1][0],
-    alignment[3][0],
-    "changed PC moves its thread",
-  );
   const [beforeOrbit, afterOrbit] = await evaluate<string[][]>(`(async () => {
     const panel = document.querySelector('.thread-card[data-tid="${deepStack}"]').parentElement;
     const card = panel.parentElement;
@@ -449,7 +438,7 @@ try {
     document.querySelector('#fit').click();
     await paint();
     const before = transforms();
-    document.querySelector('#top').click();
+    document.querySelector('#front').click();
     await paint();
     const after = transforms();
     document.querySelector('#fit').click();
@@ -483,6 +472,30 @@ try {
     })()`,
     "the full stack fits below the registers on mobile",
   );
+  await evaluate(`(() => {
+    const observation = structuredClone(window.lastObservation);
+    const template = observation.observation.threads[0];
+    const sample = observation.live_samples[0];
+    for (let tid = 987655; tid < 987686; tid++) {
+      observation.observation.threads.push({...template, tid});
+      observation.live_samples.push({...sample, tid});
+    }
+    window.targetSources.at(-1).dispatchEvent(new MessageEvent('observation', {
+      data: JSON.stringify(observation),
+    }));
+    document.querySelector('#front').click();
+  })()`);
+  await waitFor(
+    `(() => {
+      const scene = document.querySelector('#scene').getBoundingClientRect();
+      const labels = Array.from(document.querySelectorAll('.address-bound'), label => label.getBoundingClientRect());
+      return document.querySelectorAll('.thread-card').length >= 33 &&
+        scene.height >= innerHeight * 0.72 &&
+        labels.length === 2 &&
+        Math.abs(labels[0].top - labels[1].top) >= scene.height * 0.50;
+    })()`,
+    "mobile memory view keeps the tower tall with 33 thread cards",
+  );
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");
   await waitFor("document.querySelector('#world') !== null", "return to Space");
@@ -490,12 +503,12 @@ try {
   await choose(threads.pid!);
   await waitFor(
     "document.querySelectorAll('.thread-card').length >= 6",
-    "simultaneous thread lanes",
+    "simultaneous thread cards",
   );
 
   await waitFor(
     "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
-    "register faces on every lane",
+    "register faces for every thread",
   );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1440,
