@@ -300,6 +300,19 @@ try {
     "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
     "3D scene with live registers",
   );
+  assert.equal(
+    await evaluate(
+      "getComputedStyle(document.querySelector('#target-name')).fontSize",
+    ),
+    "20px",
+  );
+  assert.equal(
+    await evaluate(
+      "getComputedStyle(document.querySelector('.thread-card-anchor')).backfaceVisibility",
+    ),
+    "visible",
+    "thread cards are visible from behind",
+  );
   // Use the captured address layout with a deterministic deep stack and ARM registers.
   const deepStack = await evaluate<string>(`(() => {
     const observation = structuredClone(window.lastObservation);
