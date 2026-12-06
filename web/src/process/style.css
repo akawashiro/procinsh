@@ -18,7 +18,7 @@ body{height:100dvh;display:flex;flex-direction:column}body>header{flex-shrink:0}
 @media(max-width:580px){#activity{padding-inline:12px}.activity-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .eyebrow,.legend,.scene-tools button,#scene-status,#pick{font:11px/1.4 ui-monospace,monospace}
 .eyebrow{color:#7eeacb;letter-spacing:.07em;margin:0}
-h1{font-size:27px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0;font-size:12px}.target-heading{min-width:0}
+h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0;font-size:12px}.target-heading{min-width:0}
 #scene{position:relative;flex:1;min-height:320px;overflow:hidden;isolation:isolate}
 #scene canvas,#scene .labels{position:absolute;inset:0}
 .scene-tools,#scene-status,#pick{position:absolute;z-index:2}

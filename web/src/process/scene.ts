@@ -14,7 +14,9 @@ import {
   type FloorBand,
 } from "./address-space.js";
 
-const laneSpacing = 12;
+const laneWidth = 6;
+const laneGap = 4;
+const laneSpacing = laneWidth + laneGap;
 const threadCardHeight = 4.5;
 const cardGap = 0.8;
 const overviewDirection = new THREE.Vector3(-0.35, 0.8, 1);
@@ -85,7 +87,10 @@ export function createProcessScene(host: HTMLElement) {
   world.add(pulseMesh);
   let bands: FloorBand[] = [],
     floorEpoch: number | null | undefined,
-    floorDepth = 0;
+    floorLanes: number[] = [];
+
+  const floorEdge = () =>
+    (floorLanes.at(-1) ?? 0) * laneSpacing + laneWidth / 2;
   let initialized = false,
     dirty = true,
     layoutDirty = true,
@@ -244,9 +249,9 @@ export function createProcessScene(host: HTMLElement) {
   }
   function fit(top = false) {
     if (layoutDirty) layoutCards();
-    const depth = Math.max(12, floorDepth);
-    controls.target.set(0, 0, (depth - laneSpacing) / 2);
-    const distance = Math.max(150, depth);
+    const near = floorEdge();
+    controls.target.set(0, 0, (near - laneWidth / 2) / 2);
+    const distance = Math.max(150, near + laneWidth / 2);
     camera.position
       .copy(controls.target)
       .add(
@@ -258,7 +263,7 @@ export function createProcessScene(host: HTMLElement) {
     camera.updateMatrixWorld();
     const bounds = new THREE.Box3();
     for (const x of [-53, 53])
-      for (const z of [-laneSpacing / 2, depth - laneSpacing / 2 + 7])
+      for (const z of [-laneWidth / 2, near + 7])
         bounds.expandByPoint(camera.worldToLocal(vec(x, 0, z)));
     for (const card of cards.values()) expandCardBounds(bounds, card);
     frameBounds(bounds);
@@ -298,14 +303,23 @@ export function createProcessScene(host: HTMLElement) {
   fitButton.onclick = () => fit();
   topButton.onclick = () => fit(true);
 
-  function paintFloor(target: Target, depth: number) {
-    if (floorEpoch === target.maps_captured_at && floorDepth === depth) return;
-    floorEpoch = target.maps_captured_at;
-    floorDepth = depth;
-    bands = layoutFloor(target.maps);
-    pulses.clear();
+  function paintFloor(target: Target, used: ReadonlySet<number>) {
+    const occupied = used.size ? [...used].sort((a, b) => a - b) : [0];
+    const mapsChanged = floorEpoch !== target.maps_captured_at;
+    if (
+      !mapsChanged &&
+      floorLanes.length === occupied.length &&
+      floorLanes.every((lane, i) => lane === occupied[i])
+    )
+      return;
+    if (mapsChanged || !floorLanes.length) {
+      floorEpoch = target.maps_captured_at;
+      bands = layoutFloor(target.maps);
+      pulses.clear();
+    }
+    floorLanes = occupied;
     for (const obj of [...floorLabels.children]) floorLabels.remove(obj);
-    const near = depth - laneSpacing / 2;
+    const near = floorEdge();
     let previous = -Infinity;
     let lastObject = "";
     const ticks: number[] = [];
@@ -341,10 +355,8 @@ export function createProcessScene(host: HTMLElement) {
     );
     batch(
       floor,
-      bands.map((b) => ({
-        center: vec(b.left + b.width / 2, -0.25, (depth - laneSpacing) / 2),
-        size: vec(b.width * 0.985, 0.5, depth),
-        color: b.map.executable
+      bands.flatMap((b) => {
+        const color = b.map.executable
           ? palette.code
           : b.map.pathname === "[heap]"
             ? palette.heap
@@ -352,9 +364,16 @@ export function createProcessScene(host: HTMLElement) {
               ? palette.stack
               : b.map.writable
                 ? palette.data
-                : palette.read,
-        title: `${b.map.pathname || "[anonymous]"} · ${b.map.start}–${b.map.end}`,
-      })),
+                : palette.read;
+        const title = `${b.map.pathname || "[anonymous]"} · ${b.map.start}–${b.map.end}`;
+        const size = vec(b.width * 0.985, 0.5, laneWidth);
+        return floorLanes.map((lane) => ({
+          center: vec(b.left + b.width / 2, -0.25, lane * laneSpacing),
+          size,
+          color,
+          title,
+        }));
+      }),
     );
   }
   function placeCard(
@@ -397,9 +416,7 @@ export function createProcessScene(host: HTMLElement) {
         lanes.set(t.tid, next);
         used.add(next++);
       }
-    let depth = laneSpacing;
-    for (const idx of used) depth = Math.max(depth, (idx + 1) * laneSpacing);
-    paintFloor(target, depth);
+    paintFloor(target, used);
     const liveCards = new Set<string>();
     const samples = new Map(target.live_samples.map((s) => [s.tid, s]));
     for (const t of threads) {
@@ -603,6 +620,8 @@ export function createProcessScene(host: HTMLElement) {
     lastBatch = -1;
     initialized = false;
     floorEpoch = undefined;
+    floorLanes = [];
+    bands = [];
     floorLabels.clear();
     clear(floor);
     clear(actors);
