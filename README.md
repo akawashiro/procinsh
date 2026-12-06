@@ -5,15 +5,11 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 [Interactive demo](https://akawashiro.github.io/procinsh/main/demo/replay/space/?recording=chromium-ubuntu26&tour=1), [Blog post](https://akawashiro.com/articles/procinsh-en), [Discord](https://discord.gg/aQuNSczpw)
 
-## Screenshot
+## Screenshots
 
-<img src="./images/procinsh_movie.gif" alt="Demo of procinsh" width="800">
+<img src="./images/procinsh_space.png" alt="Space view of Linux processes and their connections in the Chromium replay" width="800">
 
-<img src="./images/procinsh_space.png" alt="Screenshot of space view" width="800">
-
-<img src="./images/procinsh_space_chromium.png" alt="Screenshot of a process in 3D" width="800">
-
-<img src="./images/procinsh_process_chromium.png" alt="Screenshot of process details" width="800">
+<img src="./images/procinsh_process.png" alt="Process details showing live activity charts, the 3D address space, and a thread card" width="800">
 
 ## Usage
 
@@ -52,8 +48,9 @@ sudo setcap \
 
 ### Multiple hosts
 
-Run procinsh as an agent on each host and connect it to a hub with `--connect`
-to view multiple hosts together in one screen.
+Run procinsh as an agent on each host and connect it to a hub with `--connect`.
+In the hub's Space view, choose **All hosts (layers)** in the host picker to
+see each host on its own layer.
 
 ```sh
 # hub (its own web UI on 127.0.0.1:9090)
@@ -66,8 +63,6 @@ procinsh --listen 127.0.0.1:9090 \
 procinsh --connect 100.64.0.1:9190 --host-name gpu-node-1 \
   --agent-token-file ~/procinsh-token
 ```
-
-<img src="./images/procinsh_multi_host.png" alt="Three KVM virtual machines in the All hosts (layers) view" width="800">
 
 ### Config file
 
