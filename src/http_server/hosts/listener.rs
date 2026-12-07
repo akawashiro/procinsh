@@ -58,8 +58,12 @@ async fn accept_agent_handshake(
     stream: &mut TcpStream,
     registry: &HostRegistry,
     token: Option<&str>,
-    link: Arc<AgentLink>,
-) -> Result<(String, u64)> {
+) -> Result<(
+    String,
+    u64,
+    Arc<AgentLink>,
+    tokio::sync::mpsc::Receiver<Message>,
+)> {
     use crate::http_server::hosts::{
         identity::protect_remote_host_info, registry::admit_host_registry,
     };
@@ -75,10 +79,13 @@ async fn accept_agent_handshake(
         kernel,
         arch,
         token: offered,
+        process_memory,
     } = hello
     else {
         bail!("agent did not start with hello");
     };
+    let (link, outgoing) = super::link::create_agent_link(process_memory);
+    let link = Arc::new(link);
     let mut info = HostInfo {
         name: host.clone(),
         machine_id,
@@ -99,7 +106,7 @@ async fn accept_agent_handshake(
         Err("invalid agent host name".into())
     } else {
         protect_remote_host_info(&mut info);
-        admit_host_registry(registry, info.clone(), link)
+        admit_host_registry(registry, info.clone(), link.clone())
     };
     match admitted {
         Ok(id) => {
@@ -111,7 +118,7 @@ async fn accept_agent_handshake(
                 },
             )
             .await?;
-            Ok((info.name, id))
+            Ok((info.name, id, link, outgoing))
         }
         Err(reason) => {
             wire::write_host_message(
@@ -134,15 +141,13 @@ async fn serve_agent(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
     use crate::http_server::hosts::{
-        link::{close_agent_link, create_agent_link},
+        link::close_agent_link,
         registry::{disconnected_host_registry, host_registry_is_current},
     };
 
     stream.set_nodelay(true)?;
-    let (link, outgoing) = create_agent_link();
-    let link = Arc::new(link);
-    let (name, id) =
-        accept_agent_handshake(&mut stream, registry, token.as_deref(), link.clone()).await?;
+    let (name, id, link, outgoing) =
+        accept_agent_handshake(&mut stream, registry, token.as_deref()).await?;
     log::info!("agent {name} connected from {peer}");
     let result = relay_agent_messages(stream, &link, outgoing, &mut shutdown, || {
         host_registry_is_current(registry, &name, id)

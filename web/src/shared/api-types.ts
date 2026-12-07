@@ -127,6 +127,17 @@ export interface MemoryMap {
   inode: string;
   pathname: string | null;
 }
+export interface ProcessMemoryWindow {
+  process_id: ProcessId;
+  address: string;
+  bytes: number[];
+  requested_length: number;
+  executable: boolean;
+  architecture: "x86_64" | "aarch64" | null;
+  instructions: { address: string; bytes: number[]; text: string }[];
+  read_error: string | null;
+  decode_error: string | null;
+}
 export interface SmapsEntry extends MemoryMap {
   rss_bytes: number | null;
   pss_bytes: number | null;

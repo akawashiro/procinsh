@@ -11,6 +11,8 @@
 //! | [`list_processes`] | `pub(super)` | `async fn list_processes( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`HostQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_observation`] | `pub(super)` | `async fn get_process_observation( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_threads`] | `pub(super)` | `async fn get_process_threads( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
+//! | [`get_process_memory`] | `pub(super)` | `async fn get_process_memory(`[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`MemoryQuery`]`>) -> `[`ApiResult`]` |
+//! | [`MemoryQuery`] | `pub(super)` | `struct MemoryQuery` |
 //! | [`get_process_maps`] | `pub(super)` | `async fn get_process_maps( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_environment`] | `pub(super)` | `async fn get_process_environment( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_file_descriptors`] | `pub(super)` | `async fn get_process_file_descriptors( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
@@ -54,6 +56,12 @@ impl From<anyhow::Error> for ApiError {
             StatusCode::SERVICE_UNAVAILABLE
         } else if message.contains("Too many viewers") {
             StatusCode::TOO_MANY_REQUESTS
+        } else if message == "Process memory is unavailable in privacy mode." {
+            StatusCode::FORBIDDEN
+        } else if message == "This agent does not support process memory inspection." {
+            StatusCode::NOT_IMPLEMENTED
+        } else if message == "Memory mapping changed." {
+            StatusCode::CONFLICT
         } else if message.contains("Process exited") {
             StatusCode::GONE
         } else {
@@ -118,6 +126,61 @@ pub(super) async fn get_process_threads(
     Query(query): Query<ProcessQuery>,
 ) -> ApiResult {
     request_process_resource(&s, query, ProcessResource::Threads).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MemoryQuery {
+    host: Option<String>,
+    pid: i32,
+    start_time_ticks: u64,
+    mapping_start: String,
+    mapping_end: String,
+    address: String,
+}
+
+fn parse_memory_address(value: &str) -> Result<u64, ApiError> {
+    value
+        .strip_prefix("0x")
+        .filter(|digits| {
+            (1..=16).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .ok_or_else(|| {
+            create_api_error(
+                StatusCode::BAD_REQUEST,
+                "Expected a 0x-prefixed 64-bit hexadecimal address.".into(),
+            )
+        })
+}
+
+pub(super) async fn get_process_memory(
+    State(s): State<Arc<AppState>>,
+    Query(query): Query<MemoryQuery>,
+) -> ApiResult {
+    let mapping_start = parse_memory_address(&query.mapping_start)?;
+    let mapping_end = parse_memory_address(&query.mapping_end)?;
+    let address = parse_memory_address(&query.address)?;
+    if query.pid <= 0 || !(mapping_start..mapping_end).contains(&address) {
+        return Err(create_api_error(
+            StatusCode::BAD_REQUEST,
+            "Expected a positive PID and an address inside the mapping.".into(),
+        ));
+    }
+    let request = MonitorRequest::ProcessMemory {
+        id: ProcessId {
+            pid: query.pid,
+            start_time_ticks: query.start_time_ticks,
+        },
+        mapping_start,
+        mapping_end,
+        address,
+    };
+    let client = resolve_host_client(&s, query.host.as_deref())?;
+    match crate::http_server::client::request_monitor_client(&client, request).await? {
+        MonitorResponse::MemoryWindow(value) => Ok(Json(value)),
+        _ => Err(anyhow::anyhow!("unexpected monitor IPC response").into()),
+    }
 }
 
 pub(super) async fn get_process_maps(

@@ -398,6 +398,74 @@ try {
     hover(x,y);
     if (pick.hidden || !['/demo/low','0x1000–0x5000','rw-p','RSS','PSS'].every(text=>pick.textContent.includes(text)))
       throw Error('Hover must show mapping details');
+    const memory = document.querySelector('#memory-window');
+    const contents = document.querySelector('#memory-contents');
+    const nativeFetch = window.fetch;
+    const memoryRequests = [];
+    let resolveDelayed;
+    let holdRead = false;
+    const waitForMemory = async (condition) => {
+      const end = performance.now() + 5000;
+      while (!condition() && performance.now() < end)
+        await new Promise(resolve => setTimeout(resolve, 25));
+      if (!condition()) throw Error('Memory panel did not settle ' + JSON.stringify({
+        hidden: memory.hidden, status: document.querySelector('#memory-status').textContent,
+        requests: memoryRequests.map(request => String(request.query)),
+      }));
+    };
+    const zoomAt = ([left, row]) => {
+      const clientX = viewport.left + left + 2;
+      const clientY = viewport.top + row;
+      hover(clientX, clientY);
+      if (pick.hidden) throw Error('Zoom anchor missed the mapping before zoom: ' + [clientX, clientY]);
+      canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:-4000, clientX, clientY, cancelable:true}));
+    };
+    const front = async () => {
+      document.querySelector('#front').click();
+      await paint();
+    };
+    window.fetch = async (url, options) => {
+      if (!String(url).startsWith('/api/processes/memory?')) return nativeFetch(url, options);
+      const query = new URL(url, location.href).searchParams;
+      memoryRequests.push({query, signal:options.signal});
+      const address = query.get('address');
+      const executable = query.get('mapping_start') === '0x8000';
+      const fixture = {
+        process_id:next.summary.identity, address, bytes:[65, 66, 67], requested_length:3,
+        executable, architecture:executable ? 'x86_64' : null, read_error:null, decode_error:null,
+        instructions:executable ? [{address, bytes:[65], text:'fixture instruction'}] : [],
+      };
+      if (holdRead) await new Promise(resolve => { resolveDelayed = resolve; });
+      return Response.json(fixture);
+    };
+    try {
+      if (!memory.hidden || window.pageRequests.some(path => path.startsWith('/api/processes/memory?')))
+        throw Error('The overview must leave memory unread');
+      zoomAt(high);
+      await waitForMemory(() => !memory.hidden && contents.textContent.includes('fixture instruction'));
+      if (memoryRequests[0].query.get('pid') !== String(next.summary.identity.pid) ||
+          memoryRequests[0].query.get('start_time_ticks') !== String(next.summary.identity.start_time_ticks))
+        throw Error('The memory request must pin the current PID and start time');
+      document.querySelector('#memory-hex').click();
+      if (!contents.textContent.includes('|ABC|')) throw Error('Hex must display printable ASCII');
+      await front();
+      zoomAt(low);
+      await waitForMemory(() => !memory.hidden && contents.textContent.includes('|ABC|'));
+      if (memoryRequests.at(-1).query.get('mapping_start') !== '0x1000')
+        throw Error('The zoom point must select the data mapping');
+      holdRead = true;
+      document.querySelector('#memory-next').click();
+      await waitForMemory(() => Boolean(resolveDelayed));
+      await front();
+      if (!memory.hidden || !memoryRequests.at(-1).signal.aborted)
+        throw Error('Leaving close-up must cancel the memory request');
+      resolveDelayed();
+      await paint();
+      if (!memory.hidden || contents.textContent)
+        throw Error('A late memory response rendered after zooming out');
+    } finally {
+      window.fetch = nativeFetch;
+    }
     const stamp=Math.max(next.observation.timestamp,...window.processSceneSamples.map(sample=>sample.captured_at))+1;
     source.dispatchEvent(new MessageEvent('process_scene',{data:JSON.stringify({
       process_id:next.summary.identity, captured_at:stamp, pcs:[{tid:987654,pc:'0x8000'}],

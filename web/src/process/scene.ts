@@ -19,6 +19,7 @@ import {
   towerHeight,
   type MemoryBand,
 } from "./address-space.js";
+import { createMemoryWindow, type ReadMemoryWindow } from "./memory-window.js";
 
 const towerSide = 5;
 const towerEdge = towerSide / 2;
@@ -50,7 +51,13 @@ interface FaultPulse {
   threads: Map<number, { end: number; count: number; observedAt: number }>;
 }
 
-export function createProcessScene(host: HTMLElement) {
+export function createProcessScene(
+  host: HTMLElement,
+  readMemory: ReadMemoryWindow,
+) {
+  const memory = createMemoryWindow(host, readMemory);
+  let memoryAnchor: THREE.Vector2 | undefined;
+  let memoryFocusDirty = false;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const world = new THREE.Scene();
@@ -60,6 +67,7 @@ export function createProcessScene(host: HTMLElement) {
   controls.maxPolarAngle = Math.PI * 0.485;
   controls.minZoom = 0.05;
   controls.maxZoom = 180;
+  controls.zoomToCursor = true;
   const labels = new CSS3DRenderer();
   labels.domElement.className = "labels";
   host.prepend(renderer.domElement, labels.domElement);
@@ -210,7 +218,12 @@ export function createProcessScene(host: HTMLElement) {
     controls.update();
     dirty = true;
   }
+  function clearMemoryFocus() {
+    memoryAnchor = undefined;
+    memory.reset();
+  }
   function fit(front = false, includeAllCards = false) {
+    clearMemoryFocus();
     if (layoutDirty) layoutCards();
     controls.target.set(0, towerHeight / 2, 0);
     camera.position
@@ -247,6 +260,7 @@ export function createProcessScene(host: HTMLElement) {
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
+    clearMemoryFocus();
     if (layoutDirty) layoutCards();
     followMemoryView = false;
     const direction = vec(0, 0, 150);
@@ -270,6 +284,7 @@ export function createProcessScene(host: HTMLElement) {
     renderer.setSize(width, height);
     labels.setSize(width, height);
     if (!initialized || followMemoryView) fit(frontView);
+    memoryFocusDirty = true;
     dirty = true;
   }
   sizeViewport();
@@ -279,6 +294,7 @@ export function createProcessScene(host: HTMLElement) {
     followMemoryView = false;
   });
   controls.addEventListener("change", () => {
+    memoryFocusDirty = true;
     dirty = true;
   });
   fitButton.onclick = () => {
@@ -295,6 +311,7 @@ export function createProcessScene(host: HTMLElement) {
     if (mapsEpoch === target.maps_captured_at) return;
     mapsEpoch = target.maps_captured_at;
     bands = layoutMemory(target.maps);
+    memoryFocusDirty = true;
     clear(tower);
     batch(
       tower,
@@ -367,6 +384,7 @@ export function createProcessScene(host: HTMLElement) {
   function update(target: Target) {
     const threads = target.observation?.threads ?? [];
     paintTower(target);
+    memory.updateTarget(target.summary.identity, target.exited);
     const liveCards = new Set<string>();
     const samples = new Map(target.live_samples.map((s) => [s.tid, s]));
     for (const t of threads) {
@@ -523,15 +541,85 @@ export function createProcessScene(host: HTMLElement) {
   }
 
   const ray = new THREE.Raycaster();
-  function hit(event: PointerEvent): ScenePick | undefined {
-    const r = host.getBoundingClientRect();
+  function pointRay(clientX: number, clientY: number) {
+    const r = renderer.domElement.getBoundingClientRect();
     ray.setFromCamera(
       new THREE.Vector2(
-        (2 * (event.clientX - r.left)) / r.width - 1,
-        1 - (2 * (event.clientY - r.top)) / r.height,
+        (2 * (clientX - r.left)) / r.width - 1,
+        1 - (2 * (clientY - r.top)) / r.height,
       ),
       camera,
     );
+  }
+
+  function updateMemoryFocus() {
+    if (!memoryAnchor || camera.zoom < 4) {
+      memory.updateFocus(undefined);
+      return;
+    }
+    pointRay(memoryAnchor.x, memoryAnchor.y);
+    const hit = ray.intersectObjects(tower.children, false)[0];
+    const band = hit?.instanceId == null ? undefined : bands[hit.instanceId];
+    if (!band) {
+      memory.updateFocus(undefined);
+      return;
+    }
+    const bottom = hit.point.clone().setY(band.y).project(camera).y;
+    const top = hit.point
+      .clone()
+      .setY(band.y + band.height)
+      .project(camera).y;
+    const screenHeight = (Math.abs(top - bottom) * host.clientHeight) / 2;
+    if (screenHeight < 120 && camera.zoom < controls.maxZoom) {
+      memory.updateFocus(undefined);
+      return;
+    }
+    const fraction = Math.max(
+      0,
+      Math.min(1, (hit.point.y - band.y) / band.height),
+    );
+    const scale = 2 ** 53;
+    const offset =
+      (BigInt(Math.floor(fraction * scale)) * (band.end - band.start)) /
+      BigInt(scale);
+    const address = band.start + offset;
+    memory.updateFocus(band, address < band.end ? address : band.end - 1n);
+  }
+
+  function anchorMemory(event: WheelEvent) {
+    memoryAnchor = new THREE.Vector2(event.clientX, event.clientY);
+    memoryFocusDirty = true;
+    dirty = true;
+  }
+  const touches = new Map<number, THREE.Vector2>();
+  function trackTouch(event: PointerEvent) {
+    if (event.pointerType !== "touch") return;
+    touches.set(
+      event.pointerId,
+      new THREE.Vector2(event.clientX, event.clientY),
+    );
+    if (touches.size !== 2) return;
+    const [first, second] = touches.values();
+    memoryAnchor = first.clone().lerp(second, 0.5);
+    memoryFocusDirty = true;
+    dirty = true;
+  }
+  function forgetTouch(event: PointerEvent) {
+    touches.delete(event.pointerId);
+  }
+  const canvas = renderer.domElement;
+  canvas.addEventListener("wheel", anchorMemory, {
+    capture: true,
+    passive: true,
+  });
+  canvas.addEventListener("pointerdown", trackTouch, true);
+  canvas.addEventListener("pointermove", trackTouch, true);
+  canvas.addEventListener("pointerup", forgetTouch, true);
+  canvas.addEventListener("pointercancel", forgetTouch, true);
+  canvas.addEventListener("lostpointercapture", forgetTouch, true);
+
+  function hit(event: PointerEvent): ScenePick | undefined {
+    pointRay(event.clientX, event.clientY);
     const first = ray
       .intersectObjects([...tower.children, pulseMesh], false)
       .find((h) => h.instanceId !== undefined);
@@ -614,9 +702,15 @@ export function createProcessScene(host: HTMLElement) {
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
     labels.render(annotations, camera);
+    if (memoryFocusDirty) {
+      updateMemoryFocus();
+      memoryFocusDirty = false;
+    }
     dirty = false;
   });
   function reset() {
+    clearMemoryFocus();
+    touches.clear();
     pulses.clear();
     lastObservation = lastScene = -1;
     initialized = false;
@@ -639,6 +733,13 @@ export function createProcessScene(host: HTMLElement) {
     reset,
     dispose() {
       reset();
+      memory.dispose();
+      canvas.removeEventListener("wheel", anchorMemory, true);
+      canvas.removeEventListener("pointerdown", trackTouch, true);
+      canvas.removeEventListener("pointermove", trackTouch, true);
+      canvas.removeEventListener("pointerup", forgetTouch, true);
+      canvas.removeEventListener("pointercancel", forgetTouch, true);
+      canvas.removeEventListener("lostpointercapture", forgetTouch, true);
       renderer.setAnimationLoop(null);
       resize.disconnect();
       controls.dispose();

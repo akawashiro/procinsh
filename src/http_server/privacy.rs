@@ -228,6 +228,10 @@ pub(super) fn scrub_response(response: &mut MonitorResponse) {
         return;
     };
     let event = match response {
+        MonitorResponse::MemoryWindow(value) => {
+            *value = Value::Null;
+            return;
+        }
         MonitorResponse::Data(value) => return scrub_privacy(privacy, value, None),
         MonitorResponse::Started { initial, .. } => initial,
         MonitorResponse::Event {

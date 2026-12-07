@@ -5,6 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`acquire_process_elf_ranges`] | `pub(super)` | `fn acquire_process_elf_ranges( id: `[`ProcessId`]`, mapping_start: u64, ranges: `[`Vec`]`<`[`crate::ipc::elf::FileRange`]`>, ) -> `[`anyhow::Result`]`<`[`crate::ipc::schema::MonitorResponse`]`>` |
+//! | [`acquire_memory_window`] | `pub(super)` | `fn acquire_memory_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`anyhow::Result`]`<`[`MemoryWindow`](crate::ipc::schema::MemoryWindow)`> |
 //! | [`ObservationSession`] | `pub(super)` | `struct ObservationSession` |
 //! | [`ProcessMonitor`] | `pub(super)` | `struct ProcessMonitor` |
 //! | [`collect_processes`] | `pub(super)` | `fn collect_processes() -> `[`Result`](anyhow::Result)`<`[`Vec`]`<`[`ProcessSummary`](crate::ipc::acquisition::ProcessSummary)`>>` |
@@ -58,7 +59,7 @@ mod validate_process_id;
 use crate::ipc::schema::ProcessId;
 use collect_process::collect_process_summary;
 pub(super) use collect_process::collect_processes;
-pub(super) use memory::{enable_privacy, privacy_enabled};
+pub(super) use memory::{acquire_memory_window, enable_privacy, privacy_enabled};
 #[cfg(test)]
 pub(super) use validate_process_id::read_process_id;
 pub(super) use validate_process_id::validate_process_id;

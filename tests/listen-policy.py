@@ -22,11 +22,13 @@ def environment():
 
 
 @contextmanager
-def running_server(address, opt_in=False, shutdown_signal=signal.SIGTERM):
+def running_server(address, opt_in=False, shutdown_signal=signal.SIGTERM, privacy=False):
     with tempfile.TemporaryFile() as stderr:
         args = [*COMMAND, "--listen", address]
         if opt_in:
             args.append("--allow-non-loopback")
+        if privacy:
+            args.append("--privacy")
         process = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                                    stderr=stderr, env=environment())
         try:
@@ -49,11 +51,11 @@ def running_server(address, opt_in=False, shutdown_signal=signal.SIGTERM):
                 process.wait()
 
 
-def request(address, host):
+def request(address, host, path="/api/config"):
     parsed = urlsplit(f"http://{address}")
     connection = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
     try:
-        connection.request("GET", "/api/config", headers={"Host": host})
+        connection.request("GET", path, headers={"Host": host})
         response = connection.getresponse()
         response.read()
         return response.status
@@ -116,6 +118,12 @@ def check_listen_policy():
             assert request(address, address) == 200
             assert request(address, f"localhost:{port}") == 200
             assert request(address, f"evil.test:{port}") == 403
+
+    memory = ("/api/processes/memory?pid=1&start_time_ticks=1"
+              "&mapping_start=0x1000&mapping_end=0x2000&address=0x1000")
+    with running_server("127.0.0.1:0", privacy=True) as address:
+        assert request(address, address, memory) == 403
+
 
 check_listen_policy()
 print("Listen policy checks passed.")

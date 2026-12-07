@@ -4,14 +4,22 @@
 //!
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
+//! | [`acquire_memory_window`] | `pub(in crate::privileged_helper)` | `fn acquire_memory_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`Result`]`<`[`MemoryWindow`]`> |
 //! | [`enable_privacy`] | `pub(in crate::privileged_helper)` | `fn enable_privacy()` |
 //! | [`privacy_enabled`] | `pub(in crate::privileged_helper)` | `fn privacy_enabled() -> bool` |
 //! | [`read_process_memory`] | `pub(super)` | `fn read_process_memory(pid: i32, address: u64, length: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
 
-use super::permission_help;
+use super::{
+    maps::read_maps, permission_help, procfs::read_executable_header, validate_process_id,
+};
+use crate::ipc::{
+    model::memory::memory_map_contains,
+    schema::{MemoryWindow, ProcessId},
+};
 use anyhow::{Result, bail, ensure};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+const WINDOW_SIZE: u64 = 256;
 const MAX_READ: usize = 65536;
 
 /// Set once at startup by `--privacy`: no process memory or environment is read.
@@ -59,6 +67,51 @@ pub(super) fn read_process_memory(pid: i32, address: u64, length: usize) -> Resu
     }
     bytes.truncate(count as usize);
     Ok(bytes)
+}
+
+/// Read a window within the expected live mapping without stopping the target.
+/// Compare the mapping on both sides of acquisition before releasing bytes.
+pub(in crate::privileged_helper) fn acquire_memory_window(
+    id: ProcessId,
+    mapping_start: u64,
+    mapping_end: u64,
+    address: u64,
+) -> Result<MemoryWindow> {
+    ensure!(
+        !privacy_enabled(),
+        "Process memory is unavailable in privacy mode."
+    );
+    ensure!(
+        (mapping_start..mapping_end).contains(&address),
+        "Address is outside the requested mapping."
+    );
+    validate_process_id(id)?;
+    let map = read_maps(id)?
+        .into_iter()
+        .find(|map| map.start == mapping_start && map.end == mapping_end)
+        .ok_or_else(|| anyhow::anyhow!("Memory mapping changed."))?;
+    ensure!(map.readable, "Memory mapping is not readable.");
+    let requested_length = (map.end - address).min(WINDOW_SIZE) as u16;
+    let executable_header = map.executable.then(|| read_executable_header(id)).flatten();
+    let bytes = read_process_memory(id.pid, address, usize::from(requested_length));
+    let current_maps = read_maps(id);
+    validate_process_id(id)?;
+    ensure!(
+        current_maps?
+            .iter()
+            .any(|current| memory_map_contains(current, address) && *current == map),
+        "Memory mapping changed."
+    );
+    let bytes = bytes?;
+    ensure!(!bytes.is_empty(), "No process memory could be read.");
+    Ok(MemoryWindow {
+        process_id: id,
+        address,
+        requested_length,
+        executable: map.executable,
+        executable_header,
+        bytes,
+    })
 }
 
 #[cfg(test)]

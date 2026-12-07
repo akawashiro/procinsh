@@ -4,6 +4,7 @@ import { same, query } from "../shared/navigation.js";
 import { readHostParam, withHost } from "../shared/hosts.js";
 import type {
   ProcessId,
+  ProcessMemoryWindow,
   ProcessSceneSample,
   ProcessSummary,
   Target,
@@ -131,6 +132,23 @@ export class ProcessDataStore {
     this.target = next;
     this.events.loading(false);
     this.events.snapshot();
+  }
+  readMemory(
+    id: ProcessId,
+    start: bigint,
+    end: bigint,
+    address: bigint,
+    signal: AbortSignal,
+  ) {
+    const range = new URLSearchParams({
+      mapping_start: `0x${start.toString(16)}`,
+      mapping_end: `0x${end.toString(16)}`,
+      address: `0x${address.toString(16)}`,
+    });
+    return this.read<ProcessMemoryWindow>(
+      `/api/processes/memory?${query(id, this.host)}&${range}`,
+      { signal },
+    );
   }
   stop() {
     this.active = false;

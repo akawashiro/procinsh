@@ -16,6 +16,23 @@
       <div class="legend"><i></i> Minor fault <i></i> Major fault</div>
       <div id="scene" aria-label="Process address space">
         <div class="scene-tools"><button id="fit">Fit scene</button><button id="front">Front view</button></div>
+        <section id="memory-window" aria-label="Memory contents" hidden>
+          <h2 id="memory-mapping"></h2>
+          <form id="memory-address-form">
+            <label for="memory-address">Address</label>
+            <input id="memory-address" autocomplete="off" spellcheck="false" required>
+            <button type="submit">Go</button>
+            <button type="button" id="memory-previous" aria-label="Previous 256 bytes">Previous</button>
+            <button type="button" id="memory-next" aria-label="Next 256 bytes">Next</button>
+            <button type="button" id="memory-refresh">Refresh</button>
+          </form>
+          <div id="memory-modes" role="group" aria-label="Memory display" hidden>
+            <button type="button" id="memory-assembly" aria-pressed="true">Disassembly</button>
+            <button type="button" id="memory-hex" aria-pressed="false">Hex</button>
+          </div>
+          <p id="memory-status" role="status"></p>
+          <pre id="memory-contents" aria-label="Memory data" tabindex="0" hidden></pre>
+        </section>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
     </section>

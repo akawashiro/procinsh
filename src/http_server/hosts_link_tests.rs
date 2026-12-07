@@ -101,6 +101,16 @@ fn scripted_helper(
                         ))),
                     })
                 }
+                MonitorRequest::ProcessMemory { id, address, .. } => {
+                    Ok(MonitorResponse::MemoryWindow(MemoryWindow {
+                        process_id: id,
+                        address,
+                        requested_length: host.len() as u16,
+                        executable: false,
+                        executable_header: None,
+                        bytes: host.as_bytes().to_vec(),
+                    }))
+                }
                 MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::MappedFile(None)),
                 MonitorRequest::Poll { session } => Ok(MonitorResponse::Event {
                     event: scene_sessions.remove(&session).map(|process_id| {
@@ -311,6 +321,16 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
         decode_sse_json(&app, "/api/processes?host=all").await.0,
         StatusCode::BAD_REQUEST
     );
+
+    for (host, expected) in [("hub", b"hub".as_slice()), ("agent-a", b"agent".as_slice())] {
+        let (status, memory) = decode_sse_json(
+            &app,
+            &format!("/api/processes/memory?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"),
+        ).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(memory["bytes"], json!(expected));
+        assert_eq!(memory["address"], "0x0000000000001234");
+    }
 
     // Process events stream from the agent; leaving closes the agent's session.
     let mut body = decode_sse_events(

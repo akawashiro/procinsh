@@ -5,11 +5,15 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`decode_response`] | `pub(super)` | `fn decode_response(response: &mut `[`MonitorResponse`]`) -> `[`Result`]`<()>` |
+//! | [`decode_memory_window`] | `pub(super)` | `fn decode_memory_window(window: `[`MemoryWindow`]`) -> `[`Result`]`<`[`Value`]`> |
 //!
 //! The response envelope is [`MonitorResponse`].
 
-use crate::http_server::analysis::snapshot::architecture::Architecture;
+use crate::http_server::analysis::snapshot::architecture::{
+    Architecture, architecture_from_elf_header,
+};
 use crate::http_server::protocol::{MonitorEvent, MonitorResponse};
+use crate::ipc::schema::MemoryWindow;
 use anyhow::Result;
 use capstone::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -45,6 +49,15 @@ fn append_error_disassembly(state: &mut Disassembly, detail: String) {
 /// Decode from the sampled PC, a known instruction boundary. Invalid bytes
 /// stop the decode; skip-data mode is deliberately disabled.
 fn decode_disassembly(state: &mut Disassembly, architecture: Option<Architecture>) -> Result<()> {
+    decode_instructions(state, architecture, MAX_INSTRUCTIONS, true)
+}
+
+fn decode_instructions(
+    state: &mut Disassembly,
+    architecture: Option<Architecture>,
+    max_instructions: usize,
+    mark_current: bool,
+) -> Result<()> {
     let address = u64::from_str_radix(state.address.trim_start_matches("0x"), 16)?;
     state.instructions.clear();
     let Some(architecture) = architecture else {
@@ -70,7 +83,7 @@ fn decode_disassembly(state: &mut Disassembly, architecture: Option<Architecture
             .build()?,
     };
     let bytes = &state.bytes[..state.bytes.len().min(MAX_BYTES)];
-    let decoded = decoder.disasm_count(bytes, address, MAX_INSTRUCTIONS)?;
+    let decoded = decoder.disasm_count(bytes, address, max_instructions)?;
     let mut used = 0;
     for instruction in decoded.iter() {
         used += instruction.bytes().len();
@@ -85,10 +98,10 @@ fn decode_disassembly(state: &mut Disassembly, architecture: Option<Architecture
             address: format!("0x{:016x}", instruction.address()),
             bytes: instruction.bytes().to_vec(),
             text,
-            current: state.instructions.is_empty(),
+            current: mark_current && state.instructions.is_empty(),
         });
     }
-    if state.instructions.len() < MAX_INSTRUCTIONS && used < bytes.len() {
+    if state.instructions.len() < max_instructions && used < bytes.len() {
         // Capstone does not distinguish invalid x86 encodings from an
         // incomplete instruction. For fixed-width A64 the tail is exact.
         let reason = if architecture == Architecture::Aarch64 && bytes.len() - used < 4 {
@@ -102,6 +115,41 @@ fn decode_disassembly(state: &mut Disassembly, architecture: Option<Architecture
         );
     }
     Ok(())
+}
+
+/// Decode linearly from the requested address inside an executable mapping.
+pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
+    let architecture = window
+        .executable_header
+        .as_ref()
+        .and_then(architecture_from_elf_header);
+    let read_error = (window.bytes.len() < usize::from(window.requested_length)).then(|| {
+        format!(
+            "Only {} of {} bytes could be read.",
+            window.bytes.len(),
+            window.requested_length
+        )
+    });
+    let mut code = Disassembly {
+        address: format!("0x{:016x}", window.address),
+        bytes: window.bytes,
+        instructions: Vec::new(),
+        error: None,
+    };
+    if window.executable {
+        decode_instructions(&mut code, architecture, MAX_BYTES, false)?;
+    }
+    Ok(serde_json::json!({
+        "process_id": window.process_id,
+        "address": code.address,
+        "bytes": code.bytes,
+        "requested_length": window.requested_length,
+        "executable": window.executable,
+        "architecture": architecture,
+        "instructions": code.instructions,
+        "read_error": read_error,
+        "decode_error": code.error,
+    }))
 }
 
 /// IPC observations carry captured bytes and acquisition errors. Decode only
@@ -140,6 +188,36 @@ pub(super) fn decode_response(response: &mut MonitorResponse) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_windows_decode_both_architectures_and_preserve_partial_reads() {
+        let id = crate::ipc::schema::ProcessId {
+            pid: 1,
+            start_time_ticks: 1,
+        };
+        for (machine, bytes, text) in [
+            (62u16, vec![0x90], "nop"),
+            (183u16, vec![0x1f, 0x20, 0x03, 0xd5], "nop"),
+        ] {
+            let mut header = [0; 20];
+            header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+            header[18..].copy_from_slice(&machine.to_le_bytes());
+            let result = super::decode_memory_window(crate::ipc::schema::MemoryWindow {
+                process_id: id,
+                address: 0x1000,
+                requested_length: 256,
+                executable: true,
+                executable_header: Some(header),
+                bytes: bytes.clone(),
+            })
+            .unwrap();
+            assert_eq!(result["bytes"], serde_json::json!(bytes));
+            assert_eq!(result["instructions"][0]["text"], text);
+            assert_eq!(result["instructions"][0]["current"], false);
+            assert!(result["read_error"].is_string());
+            assert!(result["decode_error"].is_null());
+        }
+    }
 
     fn empty_disassembly(address: u64) -> Disassembly {
         Disassembly {

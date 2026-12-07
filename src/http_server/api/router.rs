@@ -15,6 +15,7 @@ pub(in crate::http_server) fn router() -> Router<Arc<AppState>> {
         )
         .route("/api/processes/threads", get(process::get_process_threads))
         .route("/api/processes/maps", get(process::get_process_maps))
+        .route("/api/processes/memory", get(process::get_process_memory))
         .route(
             "/api/processes/environment",
             get(process::get_process_environment),
