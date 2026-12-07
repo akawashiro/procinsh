@@ -360,8 +360,12 @@ try {
     const next=structuredClone(window.lastObservation);
     const template = next.maps[0];
     next.maps = [
-      {...template, pathname:'/demo/high', start:'0x8000', end:'0xc000', readable:true, writable:false, executable:true, private:true, rss_bytes:4096},
+      {...template, pathname:'/demo/libc.so.6', start:'0x8000', end:'0xc000', readable:true, writable:false, executable:true, private:true, rss_bytes:4096},
       {...template, pathname:'/demo/low', start:'0x1000', end:'0x5000', readable:true, writable:true, executable:false, private:true, rss_bytes:8192, pss_bytes:4096},
+      {...template, pathname:'/demo/libc.so.6', start:'0xc000', end:'0xd000'},
+      {...template, pathname:'/demo/thin.so (deleted)', start:'0x5000', end:'0x5200'},
+      {...template, pathname:'[stack]', start:'0xd000', end:'0xe000'},
+      {...template, pathname:null, start:'0xe000', end:'0xf000'},
     ];
     next.maps_captured_at += 1;
     const source=window.targetSources.at(-1);
@@ -375,6 +379,32 @@ try {
     const hover=(x,y) => canvas.dispatchEvent(new PointerEvent('pointermove', {
       bubbles:true, clientX:x, clientY:y,
     }));
+    const captions = () => [...document.querySelectorAll('.mapping-label')]
+      .filter(label => label.getBoundingClientRect().height > 0);
+    const names = captions().map(label => label.textContent);
+    if (names.filter(name => name === 'libc.so.6').length !== 2 ||
+        !names.includes('[stack]') || !names.includes('[anonymous]') ||
+        names.includes('thin.so (deleted)'))
+      throw Error('Readable mapping faces must show their own file or region name');
+    const lowLabel = captions().find(label => label.textContent === 'low').getBoundingClientRect();
+    const centerX = lowLabel.left + lowLabel.width / 2;
+    const thinRow = Array.from({length:Math.floor(viewport.height)}, (_, y) => viewport.top + y)
+      .find(y => {
+        hover(centerX, y);
+        return pick.textContent.includes('/demo/thin.so (deleted)');
+      });
+    if (thinRow === undefined) throw Error('The thin mapping must be pickable before zooming');
+    canvas.dispatchEvent(new WheelEvent('wheel', {
+      deltaY:-4000, clientX:centerX, clientY:thinRow, cancelable:true,
+    }));
+    await paint();
+    const thinCaption = captions().find(label => label.textContent === 'thin.so (deleted)');
+    if (!thinCaption) throw Error('Zooming must reveal the thin mapping label');
+    const thinLabel = thinCaption.getBoundingClientRect();
+    if (document.elementFromPoint(thinLabel.left + thinLabel.width / 2, thinLabel.top + thinLabel.height / 2) !== canvas)
+      throw Error('Zooming toward a mapping must keep its label in view and allow picking through it');
+    document.querySelector('#front').click();
+    await paint();
     const findBand=(name) => {
       const rows=[];
       for (let y=12; y<viewport.height-12; y+=4) {
@@ -392,7 +422,7 @@ try {
       if (!rows.length) throw Error('Mapping is missing: '+name);
       return rows[Math.floor(rows.length/2)];
     };
-    const low=findBand('/demo/low'), high=findBand('/demo/high');
+    const low=findBand('/demo/low'), high=findBand('/demo/libc.so.6');
     if (high[1] >= low[1]) throw Error('Higher addresses must render above lower addresses');
     const x=viewport.left+low[0]+2, y=viewport.top+low[1];
     hover(x,y);
@@ -514,6 +544,41 @@ try {
   })()`);
   assert.notEqual(beforeOrbit[1], afterOrbit[1], "camera changes angle");
   assert.equal(beforeOrbit[0], afterOrbit[0], "card orientation stays fixed");
+  const orbit = await evaluate<{
+    x: number;
+    from: number;
+    to: number;
+  }>(`(() => {
+    document.querySelector('#front').click();
+    const canvas = document.querySelector('#scene canvas').getBoundingClientRect();
+    return {x: canvas.left + 16, from: canvas.top + canvas.height * 0.65, to: canvas.top + canvas.height * 0.45};
+  })()`);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: orbit.x,
+    y: orbit.from,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: orbit.x,
+    y: orbit.to,
+    buttons: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: orbit.x,
+    y: orbit.to,
+    button: "left",
+    clickCount: 1,
+  });
+  await waitFor(
+    `new DOMMatrix(getComputedStyle(document.querySelector('.address-bound').parentElement).transform).m32 < -1`,
+    "orbit below the memory tower",
+  );
+  await evaluate("document.querySelector('#fit').click()");
   assert.equal(
     await evaluate("document.querySelector('#inspector table')"),
     null,
@@ -540,7 +605,7 @@ try {
     })()`,
     "the full stack fits below the registers on mobile",
   );
-  await evaluate(`(() => {
+  await evaluate(`(async () => {
     const observation = structuredClone(window.lastObservation);
     const template = observation.observation.threads[0];
     const sample = observation.live_samples[0];
@@ -552,6 +617,7 @@ try {
       data: JSON.stringify(observation),
     }));
     document.querySelector('#front').click();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`);
   await waitFor(
     `(() => {
@@ -563,6 +629,26 @@ try {
         Math.abs(labels[0].top - labels[1].top) >= scene.height * 0.50;
     })()`,
     "mobile memory view keeps the tower tall with 33 thread cards",
+  );
+  const tap = await evaluate<{ x: number; y: number }>(`(() => {
+    const label = [...document.querySelectorAll('.mapping-label')]
+      .find(label => label.textContent === 'low');
+    const rect = label.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const canvas = document.querySelector('#scene canvas');
+    const hit = document.elementFromPoint(x, y);
+    if (rect.height < 12 || hit !== canvas)
+      throw Error('Expected a readable mapping label over the canvas on mobile, got ' + JSON.stringify({x, y, height: rect.height, hit: hit?.tagName, className: hit?.className}));
+    return {x, y};
+  })()`);
+  await cdp("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [tap],
+  });
+  await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await waitFor(
+    "!document.querySelector('#pick').hidden && document.querySelector('#pick').textContent.includes('/demo/low')",
+    "tapping a labeled mapping shows its full path",
   );
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");

@@ -53,6 +53,10 @@ export async function checkProcessSessions({
       "new tab retains the observed process identity",
     );
     await evaluate("document.getElementById('space-link').click()");
+    await until(
+      () => evaluate("document.querySelector('#world') !== null"),
+      "main tab returns to Space before selecting another process",
+    );
     await choose(otherPid);
     await delay(300);
     assert.ok(

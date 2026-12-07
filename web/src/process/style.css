@@ -50,3 +50,4 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 @media (max-width: 650px) {
   #memory-window { width: calc(100% - 24px); max-height: 42%; }
 }
+.mapping-label{font:12px/14px ui-monospace,monospace;color:#f4fbff;text-shadow:0 1px 2px #071016,0 0 3px #071016;white-space:pre;overflow:hidden;text-overflow:ellipsis;pointer-events:none!important;user-select:none}
