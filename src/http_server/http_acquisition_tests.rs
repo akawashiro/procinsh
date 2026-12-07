@@ -333,7 +333,7 @@ async fn api_explicit_identity_validation_and_removed_snapshot() {
     }
     let process_query = process_query_string(target.id);
     for query in [
-        format!("{process_query}&address=0x1000&length=8"),
+        format!("{process_query}&address={:#x}&length=8", target.address),
         format!("{process_query}&mapping_start=0x1000&mapping_end=0x2000&address=0x1000&length=8"),
     ] {
         let uri = format!("/api/processes/memory?{query}");
