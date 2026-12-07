@@ -44,6 +44,12 @@ export function addressHeight(
   return null;
 }
 
+export function mappingName(pathname: string | null) {
+  if (!pathname) return "[anonymous]";
+  if (pathname.startsWith("[")) return pathname;
+  return pathname.slice(pathname.lastIndexOf("/") + 1);
+}
+
 export function mappingDescription({ map, start, end }: MemoryBand) {
   return [
     map.pathname || "[anonymous]",
