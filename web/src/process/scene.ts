@@ -58,7 +58,6 @@ export function createProcessScene(host: HTMLElement) {
   world.background = new THREE.Color(0x0b131b);
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.maxPolarAngle = Math.PI * 0.485;
   controls.minZoom = 0.05;
   controls.maxZoom = 180;
   controls.zoomToCursor = true;

@@ -476,6 +476,41 @@ try {
   })()`);
   assert.notEqual(beforeOrbit[1], afterOrbit[1], "camera changes angle");
   assert.equal(beforeOrbit[0], afterOrbit[0], "card orientation stays fixed");
+  const orbit = await evaluate<{
+    x: number;
+    from: number;
+    to: number;
+  }>(`(() => {
+    document.querySelector('#front').click();
+    const canvas = document.querySelector('#scene canvas').getBoundingClientRect();
+    return {x: canvas.left + 16, from: canvas.top + canvas.height * 0.65, to: canvas.top + canvas.height * 0.45};
+  })()`);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: orbit.x,
+    y: orbit.from,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: orbit.x,
+    y: orbit.to,
+    buttons: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: orbit.x,
+    y: orbit.to,
+    button: "left",
+    clickCount: 1,
+  });
+  await waitFor(
+    `new DOMMatrix(getComputedStyle(document.querySelector('.address-bound').parentElement).transform).m32 < -1`,
+    "orbit below the memory tower",
+  );
+  await evaluate("document.querySelector('#fit').click()");
   assert.equal(
     await evaluate("document.querySelector('#inspector table')"),
     null,
