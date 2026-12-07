@@ -502,7 +502,7 @@ try {
     })()`,
     "the full stack fits below the registers on mobile",
   );
-  await evaluate(`(() => {
+  await evaluate(`(async () => {
     const observation = structuredClone(window.lastObservation);
     const template = observation.observation.threads[0];
     const sample = observation.live_samples[0];
@@ -514,6 +514,7 @@ try {
       data: JSON.stringify(observation),
     }));
     document.querySelector('#front').click();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`);
   await waitFor(
     `(() => {
@@ -532,8 +533,9 @@ try {
     const rect = label.getBoundingClientRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
     const canvas = document.querySelector('#scene canvas');
-    if (rect.height < 12 || document.elementFromPoint(x, y) !== canvas)
-      throw Error('Mapping labels must stay readable and pass through touches on mobile');
+    const hit = document.elementFromPoint(x, y);
+    if (rect.height < 12 || hit !== canvas)
+      throw Error('Expected a readable mapping label over the canvas on mobile, got ' + JSON.stringify({x, y, height: rect.height, hit: hit?.tagName, className: hit?.className}));
     return {x, y};
   })()`);
   await cdp("Input.dispatchTouchEvent", {
