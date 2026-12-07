@@ -24,19 +24,15 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 .address-bound{font:12px/1.2 ui-monospace,monospace;color:#a7b8c5;white-space:nowrap;pointer-events:none!important}
 
 #memory-window {
-  position: absolute;
-  z-index: 3;
-  right: 12px;
-  bottom: 12px;
-  width: min(590px, 50%, calc(100% - 24px));
-  max-height: 58%;
+  backface-visibility: hidden;
   overflow: auto;
-  padding: 12px;
-  border: 1px solid #45706e;
-  border-radius: 6px;
-  background: #101d27;
-  box-shadow: 0 8px 24px #0006;
-  font-size: 12px;
+  overscroll-behavior: contain;
+  padding: 9px;
+  border: 1px solid #65b9ae;
+  border-radius: 2px;
+  background: #101d27eb;
+  font: 12px/1.35 ui-monospace, monospace;
+  scrollbar-width: thin;
 }
 #memory-mapping { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
 #memory-address-form, #memory-modes { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
@@ -46,8 +42,5 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 #memory-modes [aria-pressed="true"] { color: #9bffe1; border-color: #65b9ae; }
 #memory-status { margin: 8px 0; color: #ebc38c; }
 #memory-status:empty { display: none; }
-#memory-contents { padding: 6px 0 0; max-height: none; min-height: 0; }
-@media (max-width: 650px) {
-  #memory-window { width: calc(100% - 24px); max-height: 42%; }
-}
+#memory-contents { padding: 6px 0 0; max-height: none; min-height: 0; user-select: text; }
 .mapping-label{font:12px/14px ui-monospace,monospace;color:#f4fbff;text-shadow:0 1px 2px #071016,0 0 3px #071016;white-space:pre;overflow:hidden;text-overflow:ellipsis;pointer-events:none!important;user-select:none}

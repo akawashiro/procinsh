@@ -66,7 +66,7 @@ export function createProcessScene(
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.minZoom = 0.05;
-  controls.maxZoom = 180;
+  controls.maxZoom = 720;
   controls.zoomToCursor = true;
   const labels = new CSS3DRenderer();
   labels.domElement.className = "labels";
@@ -86,7 +86,10 @@ export function createProcessScene(
   world.add(tower, actors);
   const addressLabels = new THREE.Group();
   const mappingLabels = new THREE.Group();
-  annotations.add(addressLabels, mappingLabels);
+  const memorySurface = new CSS3DObject(memory.element);
+  memorySurface.visible = false;
+  annotations.add(addressLabels, mappingLabels, memorySurface);
+  let memoryBand: number | undefined;
   const cards = new Map<string, ThreadCard>();
   const pulses = new Map<string, FaultPulse>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
@@ -323,8 +326,8 @@ export function createProcessScene(
     mappingLabels.visible = towerSide * facePixels >= 36;
     if (!mappingLabels.visible) return;
     const maxWidth = `${Math.floor(towerSide * pixelsPerUnit - 8)}px`;
-    for (const { object, height } of mappingCaptions) {
-      object.visible = height * facePixels >= 18;
+    for (const [index, { object, height }] of mappingCaptions.entries()) {
+      object.visible = index !== memoryBand && height * facePixels >= 18;
       if (!object.visible) continue;
       object.scale.setScalar(1 / pixelsPerUnit);
       object.element.style.maxWidth = maxWidth;
@@ -588,27 +591,75 @@ export function createProcessScene(
   }
 
   function updateMemoryFocus() {
+    memorySurface.visible = false;
     if (!memoryAnchor || camera.zoom < 4) {
       memory.updateFocus(undefined);
       return;
     }
     pointRay(memoryAnchor.x, memoryAnchor.y);
     const hit = ray.intersectObjects(tower.children, false)[0];
-    const band = hit?.instanceId == null ? undefined : bands[hit.instanceId];
-    if (!band) {
+    const index = hit?.instanceId;
+    const band = index === undefined ? undefined : bands[index];
+    const normal = hit?.face?.normal;
+    if (!band || !normal || normal.y !== 0) {
       memory.updateFocus(undefined);
       return;
     }
-    const bottom = hit.point.clone().setY(band.y).project(camera).y;
-    const top = hit.point
-      .clone()
-      .setY(band.y + band.height)
-      .project(camera).y;
-    const screenHeight = (Math.abs(top - bottom) * host.clientHeight) / 2;
-    if (screenHeight < 120 && camera.zoom < controls.maxZoom) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const pixelsPerUnit =
+      (rect.height * camera.zoom) / (camera.top - camera.bottom);
+    const facePixels =
+      pixelsPerUnit * Math.abs(normal.dot(camera.getWorldDirection(view)));
+    if (towerSide * facePixels < 160 || band.height * facePixels < 120) {
       memory.updateFocus(undefined);
       return;
     }
+    const width = Math.floor(
+      Math.min(towerSide * pixelsPerUnit - 12, rect.width - 24, 620),
+    );
+    const height = Math.floor(
+      Math.min(band.height * pixelsPerUnit - 12, rect.height - 24, 340),
+    );
+    const size = memorySurface.element.style;
+    size.width = `${width}px`;
+    size.height = `${height}px`;
+
+    // Keep the center near the zoom point while keeping the rectangle on its mapping.
+    const screenX = THREE.MathUtils.clamp(
+      memoryAnchor.x,
+      rect.left + width / 2 + 8,
+      rect.right - width / 2 - 8,
+    );
+    const screenY = THREE.MathUtils.clamp(
+      memoryAnchor.y,
+      rect.top + height / 2 + 8,
+      rect.bottom - height / 2 - 8,
+    );
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      normal,
+      hit.point,
+    );
+    pointRay(screenX, screenY);
+    const center =
+      ray.ray.intersectPlane(plane, new THREE.Vector3()) ?? hit.point.clone();
+    const across = normal.x ? "z" : "x";
+    const halfWidth = width / (2 * pixelsPerUnit);
+    const halfHeight = height / (2 * pixelsPerUnit);
+    center[across] = THREE.MathUtils.clamp(
+      center[across],
+      -towerEdge + halfWidth,
+      towerEdge - halfWidth,
+    );
+    center.y = THREE.MathUtils.clamp(
+      center.y,
+      band.y + halfHeight,
+      band.y + band.height - halfHeight,
+    );
+    memorySurface.position.copy(center);
+    memorySurface.lookAt(memorySurface.position.clone().add(normal));
+    memorySurface.scale.setScalar(1 / pixelsPerUnit);
+    memorySurface.visible = true;
+
     const fraction = Math.max(
       0,
       Math.min(1, (hit.point.y - band.y) / band.height),
@@ -619,6 +670,7 @@ export function createProcessScene(
       BigInt(scale);
     const address = band.start + offset;
     memory.updateFocus(band, address < band.end ? address : band.end - 1n);
+    return index;
   }
 
   function anchorMemory(event: WheelEvent) {
@@ -736,12 +788,12 @@ export function createProcessScene(
     if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
-    if (dirty) positionMappingLabels();
-    labels.render(annotations, camera);
     if (memoryFocusDirty) {
-      updateMemoryFocus();
+      memoryBand = updateMemoryFocus();
       memoryFocusDirty = false;
     }
+    if (dirty) positionMappingLabels();
+    labels.render(annotations, camera);
     dirty = false;
   });
   function reset() {
@@ -772,6 +824,8 @@ export function createProcessScene(
     dispose() {
       reset();
       memory.dispose();
+      annotations.remove(memorySurface);
+      host.append(memory.element);
       canvas.removeEventListener("wheel", anchorMemory, true);
       canvas.removeEventListener("pointerdown", trackTouch, true);
       canvas.removeEventListener("pointermove", trackTouch, true);

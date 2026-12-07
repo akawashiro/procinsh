@@ -422,7 +422,7 @@ try {
       if (!rows.length) throw Error('Mapping is missing: '+name);
       return rows[Math.floor(rows.length/2)];
     };
-    const low=findBand('/demo/low'), high=findBand('/demo/libc.so.6');
+    const low=findBand('/demo/low'), high=findBand('0x8000–0xc000');
     if (high[1] >= low[1]) throw Error('Higher addresses must render above lower addresses');
     const x=viewport.left+low[0]+2, y=viewport.top+low[1];
     hover(x,y);
@@ -476,7 +476,20 @@ try {
       if (memoryRequests[0].query.get('pid') !== String(next.summary.identity.pid) ||
           memoryRequests[0].query.get('start_time_ticks') !== String(next.summary.identity.start_time_ticks))
         throw Error('The memory request must pin the current PID and start time');
-      document.querySelector('#memory-hex').click();
+      const surface = memory.getBoundingClientRect();
+      if (!memory.closest('.labels') || !memory.style.transform.includes('matrix3d') ||
+          surface.width < 160 || surface.height < 120)
+        throw Error('Memory content must render as a readable surface in the 3D scene');
+      for (const dx of [0.1, 0.9]) for (const dy of [0.1, 0.9]) {
+        hover(surface.left + surface.width * dx, surface.top + surface.height * dy);
+        if (!pick.textContent.includes('0x8000–0xc000'))
+          throw Error('The memory surface must fit on the selected mapping');
+      }
+      const hexButton = document.querySelector('#memory-hex');
+      const button = hexButton.getBoundingClientRect();
+      if (document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2) !== hexButton)
+        throw Error('Controls must be clickable on the mapping face');
+      hexButton.click();
       if (!contents.textContent.includes('|ABC|')) throw Error('Hex must display printable ASCII');
       await front();
       zoomAt(low);
@@ -732,6 +745,17 @@ try {
     ),
     "process exit closes the stream",
   );
+  assert.equal(
+    await evaluate(`(() => {
+      const memory = document.querySelector('#memory-window');
+      window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+      return document.querySelector('#memory-window') === memory &&
+        document.querySelector('#scene canvas') !== null;
+    })()`),
+    true,
+    "the memory surface can be remounted when restoring an exited process page",
+  );
   await evaluate("document.getElementById('space-link').click()");
   await choose(recursive.pid!);
   // An open SSE connection must not hang graceful shutdown.
@@ -752,7 +776,7 @@ try {
   );
   assert.deepEqual(targetGets, [], "UI never requests removed /api/target");
   console.log(
-    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, removed memory UI, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
+    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, on-mapping memory display, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
   );
 } finally {
   socket?.close();

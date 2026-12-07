@@ -203,7 +203,7 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-When the camera zooms into a mapping, the detail page reads the memory window at the zoom focus. Data mappings show hexadecimal bytes and printable ASCII. Executable mappings also show instructions decoded from the selected address. The window updates when the focus changes and can be refreshed from the panel.
+When the camera zooms into a mapping, the detail page reads the memory window at the zoom focus and displays it on the selected face of the tower. Data mappings show hexadecimal bytes and printable ASCII. Executable mappings also show instructions decoded from the selected address. The window updates when the focus changes and can be refreshed from the panel.
 
 The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
 

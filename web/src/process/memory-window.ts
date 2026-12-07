@@ -199,6 +199,7 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
   };
 
   return {
+    element: panel,
     updateTarget(id: ProcessId, isExited: boolean) {
       if (!same(target, id)) reset();
       target = id;
