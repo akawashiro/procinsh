@@ -16,6 +16,7 @@ import {
   faultPulse,
   layoutMemory,
   mappingDescription,
+  mappingName,
   towerHeight,
   type MemoryBand,
 } from "./address-space.js";
@@ -60,6 +61,7 @@ export function createProcessScene(host: HTMLElement) {
   controls.maxPolarAngle = Math.PI * 0.485;
   controls.minZoom = 0.05;
   controls.maxZoom = 180;
+  controls.zoomToCursor = true;
   const labels = new CSS3DRenderer();
   labels.domElement.className = "labels";
   host.prepend(renderer.domElement, labels.domElement);
@@ -77,7 +79,8 @@ export function createProcessScene(host: HTMLElement) {
     annotations = new THREE.Scene();
   world.add(tower, actors);
   const addressLabels = new THREE.Group();
-  annotations.add(addressLabels);
+  const mappingLabels = new THREE.Group();
+  annotations.add(addressLabels, mappingLabels);
   const cards = new Map<string, ThreadCard>();
   const pulses = new Map<string, FaultPulse>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
@@ -86,6 +89,7 @@ export function createProcessScene(host: HTMLElement) {
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
   let bands: MemoryBand[] = [];
+  let mappingCaptions: { object: CSS3DObject; height: number }[] = [];
   let mapsEpoch: number | null | undefined;
   let pinned: ScenePick | undefined;
 
@@ -291,6 +295,28 @@ export function createProcessScene(host: HTMLElement) {
     fit(true);
   };
 
+  const view = new THREE.Vector3();
+  function positionMappingLabels() {
+    camera.getWorldDirection(view);
+    const quarterTurn = Math.PI / 2;
+    mappingLabels.rotation.y =
+      Math.round(Math.atan2(-view.x, -view.z) / quarterTurn) * quarterTurn;
+    const pixelsPerUnit =
+      (host.clientHeight * camera.zoom) / (camera.top - camera.bottom);
+    // The face normal's projection bounds how much its text can be foreshortened.
+    const facePixels =
+      pixelsPerUnit * Math.max(Math.abs(view.x), Math.abs(view.z));
+    mappingLabels.visible = towerSide * facePixels >= 36;
+    if (!mappingLabels.visible) return;
+    const maxWidth = `${Math.floor(towerSide * pixelsPerUnit - 8)}px`;
+    for (const { object, height } of mappingCaptions) {
+      object.visible = height * facePixels >= 18;
+      if (!object.visible) continue;
+      object.scale.setScalar(1 / pixelsPerUnit);
+      object.element.style.maxWidth = maxWidth;
+    }
+  }
+
   function paintTower(target: Target) {
     if (mapsEpoch === target.maps_captured_at) return;
     mapsEpoch = target.maps_captured_at;
@@ -308,6 +334,17 @@ export function createProcessScene(host: HTMLElement) {
     );
     for (const object of [...addressLabels.children])
       addressLabels.remove(object);
+    mappingLabels.clear();
+    mappingCaptions = bands.map(({ map, y, height }) => {
+      const caption = document.createElement("span");
+      caption.className = "mapping-label";
+      caption.textContent = mappingName(map.pathname);
+      const object = new CSS3DObject(caption);
+      object.visible = false;
+      object.position.set(0, y + height / 2, towerEdge + 0.01);
+      mappingLabels.add(object);
+      return { object, height };
+    });
     const low = bands[0],
       high = bands.at(-1);
     if (low && high) {
@@ -613,6 +650,7 @@ export function createProcessScene(host: HTMLElement) {
     if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
+    if (dirty) positionMappingLabels();
     labels.render(annotations, camera);
     dirty = false;
   });
@@ -628,6 +666,8 @@ export function createProcessScene(host: HTMLElement) {
     bands = [];
     for (const object of [...addressLabels.children])
       addressLabels.remove(object);
+    mappingLabels.clear();
+    mappingCaptions = [];
     clear(tower);
     clear(actors);
     for (const [key, s] of cards) dropCard(key, s);

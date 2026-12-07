@@ -22,3 +22,4 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 @media(max-width:650px){.legend{padding-inline:12px}.inspector-heading{padding:8px 12px}.thread-panel{display:block}.thread-card{width:100%}.thread-stack{width:48ch;border-left:0;border-top:1px solid #45706e}}
 
 .address-bound{font:12px/1.2 ui-monospace,monospace;color:#a7b8c5;white-space:nowrap;pointer-events:none!important}
+.mapping-label{font:12px/14px ui-monospace,monospace;color:#f4fbff;text-shadow:0 1px 2px #071016,0 0 3px #071016;white-space:pre;overflow:hidden;text-overflow:ellipsis;pointer-events:none!important;user-select:none}
