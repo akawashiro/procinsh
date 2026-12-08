@@ -7,6 +7,8 @@ import { ProcessDataStore } from "./data.js";
 import { createProcessScene } from "./scene.js";
 const el = (id: string) => document.getElementById(id)!;
 let scene: ReturnType<typeof createProcessScene> | undefined;
+const mountScene = () =>
+  createProcessScene(el("scene"), data.readMemory.bind(data));
 const data = new ProcessDataStore({
   identity(id) {
     history.replaceState(null, "", processUrl(id, data.host));
@@ -29,7 +31,7 @@ const data = new ProcessDataStore({
     el("target-status").hidden = !target.exited;
     el("target-status").textContent = target.exited ? "Process exited" : "";
     try {
-      scene ??= createProcessScene(el("scene"));
+      scene ??= mountScene();
       scene.update(target);
     } catch (error) {
       el("scene-status").textContent = errorMessage(error);
@@ -63,7 +65,7 @@ addEventListener("pagehide", () => {
 addEventListener("pageshow", (event) => {
   if (event.persisted) {
     if (data.target?.exited) {
-      scene = createProcessScene(el("scene"));
+      scene = mountScene();
       scene.update(data.target);
     } else data.resume(location.pathname, location.search);
   }

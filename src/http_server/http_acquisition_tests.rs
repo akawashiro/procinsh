@@ -331,28 +331,14 @@ async fn api_explicit_identity_validation_and_removed_snapshot() {
             assert_eq!(response.headers()["cache-control"], "no-store");
         }
     }
-    for (start, length, expected) in [
-        (target.id.start_time_ticks, 8, 404),
-        (target.id.start_time_ticks + 1, 8, 404),
-        (target.id.start_time_ticks, 0, 404),
-        (target.id.start_time_ticks, 65537, 404),
+    let process_query = process_query_string(target.id);
+    for query in [
+        format!("{process_query}&address={:#x}&length=8", target.address),
+        format!("{process_query}&mapping_start=0x1000&mapping_end=0x2000&address=0x1000&length=8"),
     ] {
-        let uri = format!(
-            "/api/processes/memory?pid={}&start_time_ticks={start}&address=0x{:x}&length={length}",
-            target.id.pid, target.address
-        );
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .header("host", "127.0.0.1:8080")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status().as_u16(), expected);
+        let uri = format!("/api/processes/memory?{query}");
+        let response = app.clone().oneshot(build_http_request(&uri)).await.unwrap();
+        assert_eq!(response.status(), 400);
     }
     let response = app
         .oneshot(
@@ -606,4 +592,131 @@ async fn gzip_sse_flushes_before_stream_ends() {
     })
     .await
     .expect("gzip must flush an open SSE stream");
+}
+
+#[tokio::test]
+async fn memory_windows_read_live_bytes_and_validate_identity_and_mapping() {
+    use crate::ipc::schema::ProcessId;
+    use axum::http::{StatusCode, header};
+
+    let fixture = create_http_fixture();
+    let pid = std::process::id() as i32;
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let id = ProcessId {
+        pid,
+        start_time_ticks: stat
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .parse()
+            .unwrap(),
+    };
+    struct Mapping(*mut libc::c_void, usize);
+    impl Drop for Mapping {
+        fn drop(&mut self) {
+            // SAFETY: this guard owns the entire mapping.
+            unsafe { libc::munmap(self.0, self.1) };
+        }
+    }
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    // SAFETY: the new anonymous mapping has no alias and spans three pages.
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            page * 3,
+            libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(base, libc::MAP_FAILED);
+    let _mapping = Mapping(base, page * 3);
+    // SAFETY: reserve the middle page for the fixture and leave the adjacent pages inaccessible.
+    let data_page = unsafe { base.cast::<u8>().add(page) };
+    assert_eq!(
+        unsafe { libc::mprotect(data_page.cast(), page, libc::PROT_READ | libc::PROT_WRITE) },
+        0
+    );
+    let value = b"procinsh memory window";
+    // SAFETY: the destination is the middle writable page and these bytes fit inside it.
+    unsafe { std::ptr::copy_nonoverlapping(value.as_ptr(), data_page, value.len()) };
+    let address = data_page as u64;
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let maps: Vec<_> = maps
+        .lines()
+        .map(|line| crate::ipc::model::memory::parse_map(line).unwrap())
+        .collect();
+    let data = maps
+        .iter()
+        .find(|map| (map.start..map.end).contains(&address))
+        .unwrap();
+    let path = |id, start, end, at| {
+        format!(
+            "/api/processes/memory?{}&mapping_start={start:#x}&mapping_end={end:#x}&address={at:#x}",
+            process_query_string(id)
+        )
+    };
+    let request = |path: String| fixture.app.clone().oneshot(build_http_request(&path));
+    let response = request(path(id, data.start, data.end, address))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let body = to_bytes(response.into_body(), 8192).await.unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        &reply["bytes"].as_array().unwrap()[..value.len()],
+        serde_json::json!(value).as_array().unwrap()
+    );
+    assert_eq!(reply["requested_length"], 256);
+    let last = request(path(id, data.start, data.end, data.end - 1))
+        .await
+        .unwrap();
+    assert_eq!(last.status(), StatusCode::OK);
+    let final_bytes: serde_json::Value =
+        serde_json::from_slice(&to_bytes(last.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(final_bytes["requested_length"], 1);
+    assert_eq!(final_bytes["bytes"].as_array().unwrap().len(), 1);
+    let reused = ProcessId {
+        start_time_ticks: id.start_time_ticks + 1,
+        ..id
+    };
+    assert_eq!(
+        request(path(reused, data.start, data.end, address))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::GONE
+    );
+    assert_eq!(
+        request(path(id, data.start, data.end, data.end))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        request(path(id, data.start, data.end + 1, address))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+
+    let unreadable = maps
+        .iter()
+        .find(|map| !map.readable && (map.start..map.end).contains(&(base as u64)))
+        .expect("fixture has a guard mapping");
+    assert_eq!(
+        request(path(id, unreadable.start, unreadable.end, unreadable.start))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    stop_app_state(&fixture.state);
 }

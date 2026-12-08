@@ -141,6 +141,7 @@ async fn run_agent_session(
             kernel: info.kernel.clone(),
             arch: info.arch.clone(),
             token: token.map(str::to_owned),
+            process_memory: true,
         },
     )
     .await?;

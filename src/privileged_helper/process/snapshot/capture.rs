@@ -32,16 +32,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn executable_header(id: ProcessId) -> Option<[u8; 20]> {
-    let pid = id.pid;
-    use std::io::Read;
-    let mut header = [0; 20];
-    std::fs::File::open(format!("/proc/{pid}/exe"))
-        .and_then(|mut file| file.read_exact(&mut header))
-        .ok()?;
-    Some(header)
-}
-
 const PTRACE_INTERVAL: Duration = Duration::from_secs(10);
 
 use crate::ipc::acquisition::{LiveSample, PageFaultBatch, PageFaultSample, ProcessSceneSample};
@@ -118,7 +108,7 @@ pub(in crate::privileged_helper::process) struct Sampler {
 pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId, scene: bool) -> Sampler {
     Sampler {
         id,
-        executable_header: executable_header(id),
+        executable_header: procfs::read_executable_header(id),
         threads: BTreeMap::new(),
         faults: FaultAccumulator::default(),
         scene_faults: scene.then(FaultAccumulator::default),

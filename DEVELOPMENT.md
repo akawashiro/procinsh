@@ -203,6 +203,8 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
+When the camera zooms into a mapping, the detail page reads the memory window at the zoom focus and displays it on the selected face of the tower. Data mappings show hexadecimal bytes and printable ASCII. Executable mappings also show instructions decoded from the selected address. The window updates when the focus changes and can be refreshed from the panel.
+
 The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
 
 Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
@@ -328,6 +330,7 @@ Every process and system API also takes an optional `host` parameter naming a re
 | `GET /api/processes` | None | List of process identities, names, users, CPU/RSS, and other information |
 | `GET /api/processes/observation` | Identity query | On-demand process observation; CPU usage and per-second rates are null |
 | `GET /api/processes/threads` | Identity query | Array of on-demand thread observations; CPU usage is null |
+| `GET /api/processes/memory` | Identity query, `mapping_start`, `mapping_end`, `address` | Up to 256 live bytes from one readable mapping, with disassembly for supported executable mappings |
 | `GET /api/processes/maps` | Identity query | `process_id`, maps/smaps, rollup, capture time, capture error |
 | `GET /api/processes/fds` | Identity query | FDs, candidate peers, shared owners, scan warnings |
 | `GET /api/processes/environment` | Identity query | Environment variable names/values and retrieval information |
@@ -336,6 +339,10 @@ Every process and system API also takes an optional `host` parameter naming a re
 | `GET /api/system/events` | Optional `host` | SSE `snapshot`, `activity`, `gap`: structure, CPU/IPC/file I/O/signal activity, delivery gaps. `host=all` merges every host |
 
 Missing or malformed identity queries return 400. PID must be a positive integer. Single GET requests, including observation/threads/maps, return 410 when they detect target exit or PID reuse. Other observation failures generally return 422; blocking task failures return 500.
+
+The memory window endpoint is available on a normal server and through agents that advertise memory window support. The range parameters are `0x`-prefixed virtual addresses. The mapping bounds must match the live mapping, and the returned bytes never extend past its end. Reads are best effort while the process is running. The response reports `read_error` for a partial read and `decode_error` for an unsupported architecture or a decode that stops early. The executable header determines the decoder (x86-64 or AArch64). Linear decoding starts at the supplied address.
+
+Access follows the same HTTP policy as the rest of the inspector. Memory window bytes can contain secrets and are returned only in the on-demand response with `Cache-Control: no-store`. A privacy-mode hub or agent rejects memory requests before acquisition. Older agents continue serving observations without memory window support.
 
 SSE keeps a connection open with `Content-Type: text/event-stream`, using `event:` for the event name and `data:` for JSON. Immediately after connecting, `GET /api/processes/events` sends `observation` and `GET /api/system/events` sends `snapshot`. Keep-alive messages are not data updates.
 

@@ -45,6 +45,8 @@ pub(super) enum Message {
         kernel: Option<String>,
         arch: String,
         token: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        process_memory: bool,
     },
     Welcome {
         protocol: u32,
