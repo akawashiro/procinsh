@@ -10,17 +10,24 @@ import type {
   ProcessSceneSample,
   Target,
 } from "../shared/api-types.js";
-import { regionColor } from "../shared/memory-layout.js";
+import { parseAddress, regionColor } from "../shared/memory-layout.js";
 import {
+  addressAtHeight,
   addressHeight,
+  expandMemory,
   faultPulse,
   layoutMemory,
   mappingDescription,
   mappingName,
+  sameMapping,
   towerHeight,
   type MemoryBand,
 } from "./address-space.js";
-import { createMemoryWindow, type ReadMemoryWindow } from "./memory-window.js";
+import {
+  createMemoryWindow,
+  type InstructionView,
+  type ReadMemoryWindow,
+} from "./memory-window.js";
 
 const towerSide = 5;
 const towerEdge = towerSide / 2;
@@ -41,7 +48,7 @@ interface ScenePick {
 interface ThreadCard {
   object: CSS3DObject;
   panel: HTMLElement;
-  pc: number | null;
+  pc: string | undefined;
 }
 
 interface FaultPulse {
@@ -56,7 +63,34 @@ export function createProcessScene(
   host: HTMLElement,
   readMemory: ReadMemoryWindow,
 ) {
-  const memory = createMemoryWindow(host, readMemory);
+  let pendingInstructionView: InstructionView | null | undefined;
+  let expanded: InstructionView | null = null;
+  let docked = false;
+  let prefetchArmed = false;
+  let instructionHeight = 0;
+  let scrollEdge: "before" | "after" = "after";
+  const memory = createMemoryWindow(
+    host,
+    readMemory,
+    (view) => {
+      pendingInstructionView = view;
+      dirty = true;
+    },
+    () => {
+      if (!expanded) return undefined;
+      const band = bands.find((item) => item.parts);
+      if (!band) return undefined;
+      const at = addressAtHeight(band, camera.position.y);
+      const first = expanded.rows[0];
+      const last = expanded.rows.at(-1)!;
+      if (at < first.start) return first.start;
+      if (at >= last.end) return last.start;
+      return (
+        expanded.rows.find((row) => row.start <= at && at < row.end)?.start ??
+        at
+      );
+    },
+  );
   let memoryAnchor: THREE.Vector2 | undefined;
   let memoryFocusDirty = false;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -89,6 +123,19 @@ export function createProcessScene(
   const memorySurface = new CSS3DObject(memory.element);
   memorySurface.visible = false;
   annotations.add(addressLabels, mappingLabels, memorySurface);
+  const instructionLayer = new THREE.Group();
+  annotations.add(instructionLayer);
+  const visibleRows = new Map<number, CSS3DObject>();
+  const threadColumn = document.createElement("aside");
+  threadColumn.className = "instruction-threads";
+  threadColumn.setAttribute("aria-label", "Threads");
+  const connectors = document.createElement("div");
+  connectors.className = "instruction-connectors";
+  connectors.setAttribute("aria-hidden", "true");
+  host.append(connectors, threadColumn);
+  threadColumn.addEventListener("scroll", () => {
+    dirty = true;
+  });
   let memoryBand: number | undefined;
   const cards = new Map<string, ThreadCard>();
   const pulses = new Map<string, FaultPulse>();
@@ -97,6 +144,7 @@ export function createProcessScene(
   pulseMesh.count = 0;
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
+  let baseBands: MemoryBand[] = [];
   let bands: MemoryBand[] = [];
   let mappingCaptions: { object: CSS3DObject; height: number }[] = [];
   let mapsEpoch: number | null | undefined;
@@ -149,6 +197,10 @@ export function createProcessScene(
   }
   const cardResize = new ResizeObserver(requestLayout);
   function layoutCards() {
+    if (docked) {
+      layoutDirty = false;
+      return;
+    }
     const measured = Array.from(cards.values(), (card) => ({
       card,
       ...cardSize(card),
@@ -169,9 +221,19 @@ export function createProcessScene(
   function paintConnectors() {
     clear(actors);
     const lines: number[] = [];
+    if (docked) {
+      dirty = true;
+      return;
+    }
     for (const { object, pc } of cards.values()) {
-      if (pc === null) continue;
-      lines.push(towerEdge, pc, towerEdge + 0.03, ...object.position.toArray());
+      const height = addressHeight(bands, pc);
+      if (height === null) continue;
+      lines.push(
+        towerEdge,
+        height,
+        towerEdge + 0.03,
+        ...object.position.toArray(),
+      );
     }
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute(
@@ -226,6 +288,7 @@ export function createProcessScene(
   function clearMemoryFocus() {
     memoryAnchor = undefined;
     memory.reset();
+    if (docked) applyInstructionView();
   }
   function fit(front = false, includeAllCards = false) {
     clearMemoryFocus();
@@ -265,6 +328,15 @@ export function createProcessScene(
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
+    if (docked) {
+      const pc = parseAddress(card.pc);
+      if (pc === null) return;
+      if (expanded?.rows.some(({ start }) => start === pc)) {
+        const height = addressHeight(bands, pc, true);
+        if (height !== null) moveInstructionCamera(height);
+      } else if (expanded) memory.seekInstruction(pc);
+      return;
+    }
     clearMemoryFocus();
     if (layoutDirty) layoutCards();
     followMemoryView = false;
@@ -288,7 +360,10 @@ export function createProcessScene(
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
     labels.setSize(width, height);
-    if (!initialized || followMemoryView) fit(frontView);
+    if (docked) {
+      positionInstructionCamera();
+      paintBands();
+    } else if (!initialized || followMemoryView) fit(frontView);
     memoryFocusDirty = true;
     dirty = true;
   }
@@ -314,6 +389,10 @@ export function createProcessScene(
 
   const view = new THREE.Vector3();
   function positionMappingLabels() {
+    if (expanded) {
+      mappingLabels.visible = false;
+      return;
+    }
     camera.getWorldDirection(view);
     const quarterTurn = Math.PI / 2;
     mappingLabels.rotation.y =
@@ -337,14 +416,32 @@ export function createProcessScene(
   function paintTower(target: Target) {
     if (mapsEpoch === target.maps_captured_at) return;
     mapsEpoch = target.maps_captured_at;
-    bands = layoutMemory(target.maps);
+    baseBands = layoutMemory(target.maps);
+    if (docked && !memory.hasMapping(baseBands)) clearMemoryFocus();
     memoryFocusDirty = true;
+    if (expanded) {
+      const index = baseBands.findIndex((band) =>
+        sameMapping(band, expanded!.band),
+      );
+      if (index !== -1) {
+        if (pendingInstructionView === undefined)
+          pendingInstructionView = expanded;
+        applyInstructionView();
+        return;
+      }
+      clearMemoryFocus();
+    }
+    bands = baseBands;
+    paintBands();
+  }
+  function paintBands() {
     clear(tower);
+    const width = expanded ? instructionWidth() / pixelsPerUnit() : towerSide;
     batch(
       tower,
       bands.map((band) => ({
         center: vec(0, band.y + band.height / 2, 0),
-        size: vec(towerSide, band.height, towerSide),
+        size: vec(width, band.height, towerSide),
         color: regionColor(band.map),
         title: mappingDescription(band),
         mapStart: band.map.start,
@@ -367,8 +464,8 @@ export function createProcessScene(
       high = bands.at(-1);
     if (low && high) {
       for (const [address, height] of [
-        [low.map.start, 0],
-        [high.map.end, high.y + high.height],
+        [low.map.start, low.y + low.height],
+        [high.map.end, high.y],
       ] as const) {
         const caption = document.createElement("span");
         caption.className = "address-bound";
@@ -394,7 +491,7 @@ export function createProcessScene(
   function placeCard(
     key: string,
     element: () => HTMLElement,
-    pc: number | null,
+    pc: string | undefined,
   ) {
     let card = cards.get(key);
     if (!card) {
@@ -407,6 +504,7 @@ export function createProcessScene(
       annotations.add(object);
       card = { object, panel, pc };
       cards.set(key, card);
+      if (docked) threadColumn.append(panel);
       cardResize.observe(panel);
       requestLayout();
     }
@@ -416,6 +514,7 @@ export function createProcessScene(
   function dropCard(key: string, card: ThreadCard) {
     cardResize.unobserve(card.panel);
     annotations.remove(card.object);
+    card.panel.remove();
     cards.delete(key);
     requestLayout();
   }
@@ -429,7 +528,6 @@ export function createProcessScene(
       const s = samples.get(t.tid);
       const frames = s?.call_stack ?? [];
       const pc = s?.registers.find((r) => r.role === "pc")?.value;
-      const height = addressHeight(bands, pc);
       const key = String(t.tid);
       liveCards.add(key);
       const card = placeCard(
@@ -455,7 +553,7 @@ export function createProcessScene(
           panel.append(button, stack);
           return panel;
         },
-        height,
+        pc,
       );
       const [button, stack] = card.children;
       button.setAttribute(
@@ -570,9 +668,8 @@ export function createProcessScene(
     let moved = false;
     for (const { tid, pc } of sample.pcs) {
       const card = cards.get(String(tid));
-      const position = addressHeight(bands, pc);
-      if (!card || card.pc === position) continue;
-      card.pc = position;
+      if (!card || card.pc === pc) continue;
+      card.pc = pc;
       moved = true;
     }
     if (moved && !layoutDirty) paintConnectors();
@@ -660,27 +757,34 @@ export function createProcessScene(
     memorySurface.scale.setScalar(1 / pixelsPerUnit);
     memorySurface.visible = true;
 
-    const fraction = Math.max(
-      0,
-      Math.min(1, (hit.point.y - band.y) / band.height),
-    );
-    const scale = 2 ** 53;
-    const offset =
-      (BigInt(Math.floor(fraction * scale)) * (band.end - band.start)) /
-      BigInt(scale);
-    const address = band.start + offset;
-    memory.updateFocus(band, address < band.end ? address : band.end - 1n);
+    const address = addressAtHeight(band, hit.point.y);
+    let pc: bigint | undefined;
+    if (band.map.executable) {
+      for (const card of cards.values()) {
+        const current = parseAddress(card.pc);
+        if (
+          current !== null &&
+          current >= band.start &&
+          current <= address &&
+          address - current < 256n &&
+          (pc === undefined || current > pc)
+        )
+          pc = current;
+      }
+    }
+    memory.updateFocus(band, address, pc);
     return index;
   }
 
   function anchorMemory(event: WheelEvent) {
+    if (expanded) return;
     memoryAnchor = new THREE.Vector2(event.clientX, event.clientY);
     memoryFocusDirty = true;
     dirty = true;
   }
   const touches = new Map<number, THREE.Vector2>();
   function trackTouch(event: PointerEvent) {
-    if (event.pointerType !== "touch") return;
+    if (expanded || event.pointerType !== "touch") return;
     touches.set(
       event.pointerId,
       new THREE.Vector2(event.clientX, event.clientY),
@@ -704,6 +808,256 @@ export function createProcessScene(
   canvas.addEventListener("pointerup", forgetTouch, true);
   canvas.addEventListener("pointercancel", forgetTouch, true);
   canvas.addEventListener("lostpointercapture", forgetTouch, true);
+
+  function pixelsPerUnit() {
+    return (host.clientHeight * camera.zoom) / (camera.top - camera.bottom);
+  }
+  function instructionWidth() {
+    return Math.max(1, host.clientWidth * 0.57 - 20);
+  }
+  function positionInstructionCamera() {
+    const y = camera.position.y;
+    const x =
+      (host.clientWidth - instructionWidth() - 20) / (2 * pixelsPerUnit());
+    camera.position.set(x, y, 150);
+    controls.target.set(x, y, 0);
+    camera.lookAt(controls.target);
+    camera.updateMatrixWorld();
+  }
+  function moveInstructionCamera(y: number) {
+    const band = bands.find((item) => item.parts);
+    if (!band || !expanded) return;
+    const first = addressHeight(bands, expanded.rows[0].start, true)!;
+    const last = addressHeight(bands, expanded.rows.at(-1)!.start, true)!;
+    scrollEdge = y < camera.position.y ? "after" : "before";
+    prefetchArmed = true;
+    camera.position.y = THREE.MathUtils.clamp(
+      y,
+      last - instructionHeight * 4,
+      first + instructionHeight * 4,
+    );
+    positionInstructionCamera();
+    dirty = true;
+  }
+
+  function applyInstructionView() {
+    const next = pendingInstructionView;
+    pendingInstructionView = undefined;
+    if (!next && !docked) return;
+    const oldBand = bands.find((band) => band.parts);
+    const oldCenter = camera.position.y;
+    const anchor = oldBand && addressAtHeight(oldBand, oldCenter);
+    const oldHeight =
+      anchor === undefined ? null : addressHeight(bands, anchor);
+    const index = next
+      ? baseBands.findIndex((band) => sameMapping(band, next.band))
+      : -1;
+    if (!next || index === -1) {
+      expanded = null;
+      if (!memory.isOpen() || next) {
+        docked = false;
+        controls.enabled = true;
+        host.classList.remove("instructions-expanded");
+        annotations.add(memorySurface);
+        for (const card of cards.values())
+          card.object.element.append(card.panel);
+        requestLayout();
+      }
+      instructionLayer.clear();
+      visibleRows.clear();
+      connectors.replaceChildren();
+      bands = baseBands;
+      const height = anchor === undefined ? null : addressHeight(bands, anchor);
+      if (height !== null) {
+        camera.position.y = height;
+        controls.target.y = height;
+        camera.updateMatrixWorld();
+      }
+      memoryFocusDirty = false;
+      paintBands();
+      return;
+    }
+    if (!expanded) {
+      instructionHeight = 22 / pixelsPerUnit();
+      scrollEdge = "after";
+      prefetchArmed = true;
+    }
+    if (!docked) {
+      docked = true;
+      followMemoryView = false;
+      controls.enabled = false;
+      host.classList.add("instructions-expanded");
+      annotations.remove(memorySurface);
+      host.append(memory.element);
+      for (const card of cards.values()) threadColumn.append(card.panel);
+    }
+    expanded = next;
+    bands = expandMemory(baseBands, index, next.rows, instructionHeight);
+    const height = anchor === undefined ? null : addressHeight(bands, anchor);
+    camera.position.y =
+      height !== null && oldHeight !== null
+        ? oldCenter + height - oldHeight
+        : addressHeight(bands, next.rows[0].start, true)! -
+          instructionHeight * 4;
+    positionInstructionCamera();
+    memoryFocusDirty = false;
+    paintBands();
+    paintConnectors();
+  }
+
+  function paintInstructionView() {
+    const band = bands.find((item) => item.parts);
+    if (!expanded || !band?.parts) return;
+    const ppu = pixelsPerUnit();
+    const top = camera.position.y + camera.top / camera.zoom;
+    const bottom = camera.position.y + camera.bottom / camera.zoom;
+    const pcs = new Set(
+      Array.from(cards.values(), ({ pc }) => parseAddress(pc)),
+    );
+    const width = instructionWidth();
+    const keep = new Set<number>();
+    for (const [index, part] of band.parts.entries()) {
+      if (part.top < bottom || part.top - part.height > top) continue;
+      keep.add(index);
+      let object = visibleRows.get(index);
+      if (!object) {
+        object = new CSS3DObject(document.createElement("div"));
+        instructionLayer.add(object);
+        visibleRows.set(index, object);
+      }
+      const row = object.element;
+      row.className = part.instruction ? "instruction-row" : "instruction-gap";
+      row.classList.toggle(
+        "instruction-current",
+        Boolean(part.instruction && pcs.has(part.start)),
+      );
+      const text = part.instruction?.text ?? "";
+      if (row.textContent !== text) row.textContent = text;
+      row.title = part.instruction
+        ? `0x${part.start.toString(16)}  ${part.instruction.text}`
+        : "";
+      if (part.instruction)
+        row.dataset.address = `0x${part.start.toString(16)}`;
+      else delete row.dataset.address;
+      row.style.width = `${width}px`;
+      // Only the visible slice of a compressed (potentially tall) gap needs stripes.
+      const visibleTop = part.instruction ? part.top : Math.min(part.top, top);
+      const visibleBottom = part.instruction
+        ? part.top - part.height
+        : Math.max(part.top - part.height, bottom);
+      row.style.height = `${(visibleTop - visibleBottom) * ppu}px`;
+      object.scale.setScalar(1 / ppu);
+      object.position.set(0, (visibleTop + visibleBottom) / 2, towerEdge);
+    }
+    for (const [index, row] of visibleRows) {
+      if (keep.has(index)) continue;
+      instructionLayer.remove(row);
+      visibleRows.delete(index);
+    }
+    const first = addressHeight(bands, expanded.rows[0].start, true)!;
+    const last = addressHeight(bands, expanded.rows.at(-1)!.start, true)!;
+    const nearEdge =
+      scrollEdge === "after"
+        ? bottom <= last + 8 * instructionHeight
+        : top >= first - 8 * instructionHeight;
+    if (prefetchArmed && nearEdge && !memory.busy()) {
+      prefetchArmed = false;
+      void memory.extend(scrollEdge);
+    }
+
+    const viewport = host.getBoundingClientRect();
+    const sidebar = threadColumn.getBoundingClientRect();
+    const lines: HTMLElement[] = [];
+    for (const [tid, { panel, pc }] of cards) {
+      const y = addressHeight(bands, pc, true);
+      if (y === null || y > top || y < bottom) continue;
+      const target = panel.getBoundingClientRect();
+      const endY = target.top + 12;
+      if (endY < sidebar.top || endY > sidebar.bottom) continue;
+      const startX = width + 10;
+      const startY = (top - y) * ppu;
+      const dx = target.left - viewport.left - startX;
+      const dy = endY - viewport.top - startY;
+      const line = document.createElement("span");
+      line.dataset.tid = tid;
+      line.dataset.pc = pc;
+      line.style.left = `${startX}px`;
+      line.style.top = `${startY}px`;
+      line.style.width = `${Math.hypot(dx, dy)}px`;
+      line.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+      lines.push(line);
+    }
+    connectors.replaceChildren(...lines);
+  }
+
+  function wheelInstructions(event: WheelEvent) {
+    if (
+      !expanded ||
+      !(event.target instanceof Element) ||
+      event.target.closest(".instruction-threads, #memory-window, .scene-tools")
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.ctrlKey && event.deltaY > 0) {
+      fit(true);
+      return;
+    }
+    const unit =
+      event.deltaMode === 1
+        ? 16
+        : event.deltaMode === 2
+          ? host.clientHeight
+          : 1;
+    moveInstructionCamera(
+      camera.position.y - (event.deltaY * unit) / pixelsPerUnit(),
+    );
+  }
+
+  function keyInstructions(event: KeyboardEvent) {
+    if (docked && event.key === "Escape") fit(true);
+    if (!expanded || event.target !== host) return;
+    const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -20, PageDown: 20 }[
+      event.key
+    ];
+    if (step === undefined) return;
+    event.preventDefault();
+    moveInstructionCamera(camera.position.y - step * instructionHeight);
+  }
+
+  let instructionTouchY: number | undefined;
+  function startInstructionTouch(event: TouchEvent) {
+    instructionTouchY =
+      expanded &&
+      event.touches.length === 1 &&
+      (event.target === canvas ||
+        (event.target instanceof Element &&
+          event.target.matches(".instruction-row")))
+        ? event.touches[0].clientY
+        : undefined;
+  }
+  function moveInstructionTouch(event: TouchEvent) {
+    if (
+      !expanded ||
+      instructionTouchY === undefined ||
+      event.touches.length !== 1
+    )
+      return;
+    event.preventDefault();
+    const y = event.touches[0].clientY;
+    moveInstructionCamera(
+      camera.position.y + (y - instructionTouchY) / pixelsPerUnit(),
+    );
+    instructionTouchY = y;
+  }
+  host.tabIndex = 0;
+  host.addEventListener("wheel", wheelInstructions, {
+    capture: true,
+    passive: false,
+  });
+  host.addEventListener("keydown", keyInstructions);
+  host.addEventListener("touchstart", startInstructionTouch);
+  host.addEventListener("touchmove", moveInstructionTouch, { passive: false });
 
   function hit(event: PointerEvent): ScenePick | undefined {
     pointRay(event.clientX, event.clientY);
@@ -755,10 +1109,18 @@ export function createProcessScene(
   host.addEventListener("pointermove", move);
   renderer.setAnimationLoop(() => {
     if (!dirty && !pulses.size && !pulseMesh.count) return;
+    if (pendingInstructionView !== undefined) applyInstructionView();
     if (layoutDirty) layoutCards();
     const now = performance.now(),
       visible: FaultPulse[] = [];
-    const matrix = new THREE.Matrix4().makeScale(2.4, 0.3, 0.2),
+    const widthScale = expanded
+      ? instructionWidth() / (pixelsPerUnit() * towerSide)
+      : 1;
+    const matrix = new THREE.Matrix4().makeScale(
+        2.4 * widthScale,
+        expanded ? instructionHeight / 4 : 0.3,
+        0.2,
+      ),
       color = new THREE.Color();
     for (const [key, pulse] of pulses) {
       let end = 0;
@@ -772,7 +1134,11 @@ export function createProcessScene(
       }
       pulseMesh.setMatrixAt(
         visible.length,
-        matrix.setPosition(pulse.major ? 1.3 : -1.3, pulse.y, towerEdge + 0.12),
+        matrix.setPosition(
+          (pulse.major ? 1.3 : -1.3) * widthScale,
+          pulse.y,
+          towerEdge + 0.12,
+        ),
       );
       pulseMesh.setColorAt(
         visible.length,
@@ -788,7 +1154,8 @@ export function createProcessScene(
     if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
-    if (memoryFocusDirty) {
+    if (expanded && dirty) paintInstructionView();
+    if (!docked && memoryFocusDirty) {
       memoryBand = updateMemoryFocus();
       memoryFocusDirty = false;
     }
@@ -807,7 +1174,7 @@ export function createProcessScene(
     mapsEpoch = undefined;
     pinned = undefined;
     showPick(undefined);
-    bands = [];
+    bands = baseBands = [];
     for (const object of [...addressLabels.children])
       addressLabels.remove(object);
     mappingLabels.clear();
@@ -826,6 +1193,12 @@ export function createProcessScene(
       memory.dispose();
       annotations.remove(memorySurface);
       host.append(memory.element);
+      threadColumn.remove();
+      connectors.remove();
+      host.removeEventListener("wheel", wheelInstructions, true);
+      host.removeEventListener("keydown", keyInstructions);
+      host.removeEventListener("touchstart", startInstructionTouch);
+      host.removeEventListener("touchmove", moveInstructionTouch);
       canvas.removeEventListener("wheel", anchorMemory, true);
       canvas.removeEventListener("pointerdown", trackTouch, true);
       canvas.removeEventListener("pointermove", trackTouch, true);

@@ -2,9 +2,19 @@ import { errorMessage } from "../shared/api.js";
 import type { ProcessId, ProcessMemoryWindow } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { same } from "../shared/navigation.js";
-import type { MemoryBand } from "./address-space.js";
+import { sameMapping, type MemoryBand } from "./address-space.js";
 
-export const memoryWindowSize = 256n;
+import {
+  extendInstructionWindows,
+  instructionRows,
+  memoryWindowSize,
+  type InstructionRow,
+} from "./instructions.js";
+
+export interface InstructionView {
+  band: MemoryBand;
+  rows: readonly InstructionRow[];
+}
 
 export type ReadMemoryWindow = (
   id: ProcessId,
@@ -17,7 +27,6 @@ export type ReadMemoryWindow = (
 interface MemoryFocus {
   band: MemoryBand;
   address: bigint;
-  mapping: string;
 }
 
 function addressText(address: bigint) {
@@ -44,7 +53,12 @@ export function formatHexWindow(address: bigint, bytes: number[]) {
   return rows.join("\n");
 }
 
-export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
+export function createMemoryWindow(
+  host: HTMLElement,
+  read: ReadMemoryWindow,
+  showInstructions: (view: InstructionView | null) => void,
+  visibleInstruction: () => bigint | undefined,
+) {
   const panel = host.querySelector<HTMLElement>("#memory-window")!;
   const title = panel.querySelector<HTMLElement>("#memory-mapping")!;
   const form = panel.querySelector<HTMLFormElement>("#memory-address-form")!;
@@ -66,6 +80,8 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
   let result: ProcessMemoryWindow | undefined;
   let timer: number | undefined;
   let pending: AbortController | undefined;
+  let windows: InstructionRow[][] = [];
+  const blocked = new Set<"before" | "after">();
 
   function cancel() {
     clearTimeout(timer);
@@ -73,6 +89,9 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
     pending?.abort();
     pending = undefined;
     result = undefined;
+    windows = [];
+    blocked.clear();
+    showInstructions(null);
     contents.hidden = true;
     contents.textContent = "";
     modes.hidden = true;
@@ -87,23 +106,24 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
 
   function render() {
     if (!result) return;
-    const showHex = hexadecimal || !result.executable || !result.architecture;
+    const rows = windows.flat();
+    const showHex =
+      hexadecimal || !result.executable || !result.architecture || !rows.length;
+    assembly.disabled = !rows.length;
     modes.hidden = !result.executable || !result.architecture;
     hex.setAttribute("aria-pressed", String(showHex));
     assembly.setAttribute("aria-pressed", String(!showHex));
+    if (focus && !showHex && rows.length)
+      showInstructions({ band: focus.band, rows });
+    else showInstructions(null);
     contents.textContent = showHex
       ? formatHexWindow(address, result.bytes)
-      : result.instructions
-          .map(
-            ({ address, bytes, text }) =>
-              `${address}  ${hexBytes(bytes).padEnd(20)}  ${text}`,
-          )
-          .join("\n");
+      : "";
     contents.hidden = !contents.textContent;
     contents.scrollTop = 0;
     status.textContent = [
       result.read_error,
-      !showHex || !result.architecture ? result.decode_error : null,
+      !showHex || !rows.length ? result.decode_error : null,
       !showHex && result.architecture === "x86_64"
         ? "Decoding starts at the selected address. Use an instruction boundary for accurate results."
         : null,
@@ -153,6 +173,9 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
             "Memory response did not match the selected address.",
           );
         result = response;
+        const rows = instructionRows(response, band.end);
+        if (rows.length) windows = [rows];
+        if (response.read_error) blocked.add("after");
         render();
       } catch (error) {
         if (request === pending) status.textContent = errorMessage(error);
@@ -160,6 +183,78 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
         if (request === pending) pending = undefined;
       }
     }, delay);
+  }
+
+  async function extend(edge: "before" | "after") {
+    if (
+      !focus ||
+      !target ||
+      !result ||
+      !windows.length ||
+      hexadecimal ||
+      pending ||
+      exited ||
+      blocked.has(edge)
+    )
+      return;
+    const { band } = focus;
+    const first = windows[0][0].start;
+    const last = windows.at(-1)!.at(-1)!.end;
+    const start =
+      edge === "after"
+        ? last
+        : first - memoryWindowSize > band.start
+          ? first - memoryWindowSize
+          : band.start;
+    if (start >= band.end || (edge === "before" && start >= first)) return;
+    const request = new AbortController();
+    pending = request;
+    try {
+      const response = await read(
+        target,
+        band.start,
+        band.end,
+        start,
+        request.signal,
+      );
+      if (request !== pending) return;
+      if (
+        !same(target, response.process_id) ||
+        parseAddress(response.address) !== start ||
+        response.architecture !== result.architecture
+      )
+        throw new Error(
+          "Memory response did not match the requested instruction range.",
+        );
+      const rows = instructionRows(
+        response,
+        edge === "before" ? first : band.end,
+      );
+      if (!rows.length)
+        throw new Error(
+          response.read_error ||
+            response.decode_error ||
+            "No more instructions could be decoded.",
+        );
+      windows = extendInstructionWindows(
+        windows,
+        rows,
+        edge,
+        response.architecture,
+      );
+      render();
+      if (response.read_error) {
+        status.textContent = response.read_error;
+        blocked.add(edge);
+      }
+    } catch (error) {
+      if (request === pending) {
+        blocked.add(edge);
+        status.textContent = errorMessage(error);
+      }
+    } finally {
+      if (request === pending) pending = undefined;
+    }
   }
 
   form.onsubmit = (event) => {
@@ -195,11 +290,24 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
   };
   hex.onclick = () => {
     hexadecimal = true;
-    render();
+    const at = visibleInstruction();
+    if (at !== undefined && at !== address) select(at);
+    else render();
   };
 
   return {
     element: panel,
+    extend,
+    seekInstruction(at: bigint) {
+      if (focus && !exited && focus.band.start <= at && at < focus.band.end)
+        select(at);
+    },
+    busy: () => pending !== undefined,
+    isOpen: () => !panel.hidden,
+    hasMapping: (bands: readonly MemoryBand[]) => {
+      const selected = focus?.band;
+      return !selected || bands.some((band) => sameMapping(band, selected));
+    },
     updateTarget(id: ProcessId, isExited: boolean) {
       if (!same(target, id)) reset();
       target = id;
@@ -208,31 +316,21 @@ export function createMemoryWindow(host: HTMLElement, read: ReadMemoryWindow) {
         if (focus) select(address);
       }
     },
-    updateFocus(band: MemoryBand | undefined, selected?: bigint) {
+    updateFocus(band: MemoryBand | undefined, selected?: bigint, pc?: bigint) {
       if (!band || selected === undefined) {
         if (focus) reset();
         return;
       }
-      const { map, start } = band;
-      const mapping = JSON.stringify([
-        map.start,
-        map.end,
-        map.readable,
-        map.writable,
-        map.executable,
-        map.private,
-        map.file_offset,
-        map.device,
-        map.inode,
-        map.pathname,
-      ]);
+      const { start } = band;
       const aligned =
+        pc ??
         start + ((selected - start) / memoryWindowSize) * memoryWindowSize;
-      if (focus?.mapping === mapping && focus.address === aligned) return;
-      if (focus?.mapping !== mapping) hexadecimal = false;
-      focus = { band, address: aligned, mapping };
+      const unchanged = focus && sameMapping(focus.band, band);
+      if (unchanged && focus?.address === aligned) return;
+      if (!unchanged) hexadecimal = false;
+      focus = { band, address: aligned };
       panel.hidden = false;
-      title.textContent = map.pathname || "[anonymous]";
+      title.textContent = band.map.pathname || "[anonymous]";
       select(aligned, 150);
     },
     reset,

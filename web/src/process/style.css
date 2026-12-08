@@ -44,3 +44,91 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 #memory-status:empty { display: none; }
 #memory-contents { padding: 6px 0 0; max-height: none; min-height: 0; user-select: text; }
 .mapping-label{font:12px/14px ui-monospace,monospace;color:#f4fbff;text-shadow:0 1px 2px #071016,0 0 3px #071016;white-space:pre;overflow:hidden;text-overflow:ellipsis;pointer-events:none!important;user-select:none}
+
+.instruction-threads, .instruction-connectors { display: none; }
+.instructions-expanded .instruction-threads {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  position: absolute;
+  inset: 56px 8px 12px 62%;
+  z-index: 2;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.instructions-expanded .instruction-threads .thread-panel {
+  position: static;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  transform: none;
+}
+.instructions-expanded .thread-stack {
+  width: auto;
+  border: 0;
+  border-top: 1px solid #45706e;
+}
+.instructions-expanded .thread-card {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.instructions-expanded .thread-card pre {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.instructions-expanded .thread-panel pre { overflow-x: auto; }
+.instructions-expanded .instruction-connectors {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.instruction-connectors span {
+  position: absolute;
+  height: 1px;
+  background: #65b9ae;
+  transform-origin: left;
+}
+.instruction-row, .instruction-gap { backface-visibility: hidden; }
+.instruction-gap { pointer-events: none !important; }
+.instruction-row {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 8px;
+  white-space: pre;
+  font: 13px ui-monospace, monospace;
+  color: #e4fbf6;
+  background: #101d27;
+  border-bottom: 1px solid #2f4a53;
+}
+.instruction-row.instruction-current {
+  color: #fff;
+  background: #245b54;
+  box-shadow: inset 3px 0 #9bffe1;
+}
+.instruction-gap {
+  background: repeating-linear-gradient(-48deg, #314958, #314958 2px, #162530 2px, #162530 8px);
+}
+.instructions-expanded #memory-window {
+  inset: 8px auto auto 10px;
+  width: calc(57% - 20px) !important;
+  height: auto !important;
+  transform: none !important;
+  max-height: 140px;
+  padding: 5px 8px;
+  z-index: 3;
+}
+.instructions-expanded #memory-mapping {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.instructions-expanded #memory-status { margin: 4px 0 0; }
+
+.instructions-expanded #memory-window:has(#memory-hex[aria-pressed="true"]) { max-height: min(55%, 420px); }
+.instructions-expanded #pick { display: none; }

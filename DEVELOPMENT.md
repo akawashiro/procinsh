@@ -203,9 +203,9 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-When the camera zooms into a mapping, the detail page reads the memory window at the zoom focus and displays it on the selected face of the tower. Data mappings show hexadecimal bytes and printable ASCII. Executable mappings also show instructions decoded from the selected address. The window updates when the focus changes and can be refreshed from the panel.
+When the camera zooms into executable memory, the tower expands to show one decoded instruction per row. Scroll vertically to display neighboring instructions. The tower marks compressed ranges with diagonal stripes. Thread cards dock on the right and connect to the corresponding PC rows. Data mappings and the Hex view show hexadecimal bytes and printable ASCII.
 
-The Three.js memory tower stacks mappings from low to high virtual addresses, using the same proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
+The Three.js memory tower stacks mappings from low to high virtual addresses from top to bottom, using the same overview proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
 
 Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
 
