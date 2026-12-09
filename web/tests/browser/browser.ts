@@ -423,7 +423,7 @@ try {
       return rows[Math.floor(rows.length/2)];
     };
     const low=findBand('/demo/low'), high=findBand('0x8000–0xc000');
-    if (high[1] >= low[1]) throw Error('Higher addresses must render above lower addresses');
+    if (high[1] <= low[1]) throw Error('Higher addresses must render below lower addresses');
     const x=viewport.left+low[0]+2, y=viewport.top+low[1];
     hover(x,y);
     if (pick.hidden || !['/demo/low','0x1000–0x5000','rw-p','RSS','PSS'].every(text=>pick.textContent.includes(text)))
@@ -460,10 +460,17 @@ try {
       memoryRequests.push({query, signal:options.signal});
       const address = query.get('address');
       const executable = query.get('mapping_start') === '0x8000';
+      const base = BigInt(address);
+      const instructions = executable ? Array.from({length: 16}, (_, index) => ({
+        address: '0x' + (base + BigInt(index * 3)).toString(16),
+        bytes: [65, 66, 67], text: 'fixture instruction ' + index,
+      })) : [];
       const fixture = {
-        process_id:next.summary.identity, address, bytes:[65, 66, 67], requested_length:3,
+        process_id:next.summary.identity, address,
+        bytes: executable ? instructions.flatMap(row => row.bytes) : [65, 66, 67],
+        requested_length: executable ? 48 : 3,
         executable, architecture:executable ? 'x86_64' : null, read_error:null, decode_error:null,
-        instructions:executable ? [{address, bytes:[65], text:'fixture instruction'}] : [],
+        instructions,
       };
       if (holdRead) await new Promise(resolve => { resolveDelayed = resolve; });
       return Response.json(fixture);
@@ -472,25 +479,76 @@ try {
       if (!memory.hidden || window.pageRequests.some(path => path.startsWith('/api/processes/memory?')))
         throw Error('The overview must leave memory unread');
       zoomAt(high);
-      await waitForMemory(() => !memory.hidden && contents.textContent.includes('fixture instruction'));
+      const rows = () => [...document.querySelectorAll('.instruction-row')];
+      await waitForMemory(() => rows().length >= 16 && memoryRequests.length >= 2);
+      const base = BigInt(memoryRequests[0].query.get('address'));
       if (memoryRequests[0].query.get('pid') !== String(next.summary.identity.pid) ||
           memoryRequests[0].query.get('start_time_ticks') !== String(next.summary.identity.start_time_ticks))
         throw Error('The memory request must pin the current PID and start time');
-      const surface = memory.getBoundingClientRect();
-      if (!memory.closest('.labels') || !memory.style.transform.includes('matrix3d') ||
-          surface.width < 160 || surface.height < 120)
-        throw Error('Memory content must render as a readable surface in the 3D scene');
-      for (const dx of [0.1, 0.9]) for (const dy of [0.1, 0.9]) {
-        hover(surface.left + surface.width * dx, surface.top + surface.height * dy);
-        if (!pick.textContent.includes('0x8000–0xc000'))
-          throw Error('The memory surface must fit on the selected mapping');
-      }
+      if (BigInt(memoryRequests[1].query.get('address')) !== base + 48n)
+        throw Error('The next request must start at the end of the last complete instruction');
+      const row = (address) => document.querySelector('.instruction-row[data-address="0x' + address.toString(16) + '"]');
+      const first = row(base), second = row(base + 3n);
+      if (!first.closest('.labels') || !first.style.transform.includes('matrix3d') ||
+          first.getBoundingClientRect().top >= second.getBoundingClientRect().top ||
+          Math.abs(first.getBoundingClientRect().bottom - second.getBoundingClientRect().top) > 1)
+        throw Error('Instructions must be separate consecutive rows on the 3D tower');
+      const current = [base + 3n, base + 6n];
+      source.dispatchEvent(new MessageEvent('process_scene', {data:JSON.stringify({
+        process_id:next.summary.identity, captured_at:Math.max(next.observation.timestamp, ...window.processSceneSamples.map(s=>s.captured_at)) + 1,
+        pcs:[{tid:${deepStack},pc:'0x' + current[0].toString(16)}, {tid:987654,pc:'0x' + current[1].toString(16)}],
+        page_faults:{pages:[]},
+      })}));
+      await waitForMemory(() => current.every(at => row(at)?.classList.contains('instruction-current')));
+      const sidebar = document.querySelector('.instruction-threads');
+      if (!sidebar.contains(card(987654))) throw Error('Expanded mode must dock the thread cards');
+      await waitForMemory(() => document.querySelectorAll('.instruction-connectors span').length >= 2);
+      const line = document.querySelector('.instruction-connectors [data-tid="987654"]');
+      const bounds = row(current[1]).getBoundingClientRect();
+      const rowCenter = (bounds.top + bounds.bottom) / 2 - viewport.top;
+      if (Math.abs(parseFloat(line.style.top) - rowCenter) > 1)
+        throw Error('The PC connector must meet the matching instruction row');
+      const count = memoryRequests.length;
+      holdRead = true;
+      canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:420, clientX:100, clientY:500, cancelable:true}));
+      await waitForMemory(() => memoryRequests.length > count && Boolean(resolveDelayed));
+      const stationary = rows().find(item => {
+        const bounds = item.getBoundingClientRect();
+        return bounds.top >= viewport.top + viewport.height * 0.45;
+      });
+      const station = BigInt(stationary.dataset.address);
+      const beforeAppend = stationary.getBoundingClientRect().top;
+      holdRead = false;
+      resolveDelayed();
+      resolveDelayed = undefined;
+      await paint();
+      if (Math.abs(row(station).getBoundingClientRect().top - beforeAppend) > 1)
+        throw Error('Adding instructions must preserve the viewport anchor');
+
+      const forwardCount = memoryRequests.length;
+      canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:-1600, clientX:100, clientY:500, cancelable:true}));
+      await waitForMemory(() => memoryRequests.length > forwardCount);
+      if (BigInt(memoryRequests.at(-1).query.get('address')) !== base - 256n)
+        throw Error('Scrolling toward the top must fetch lower addresses');
+
+      const sceneHost = document.querySelector('#scene');
+      sceneHost.style.width = '390px';
+      await paint();
+      const mobile = sceneHost.getBoundingClientRect();
+      const mobileCard = sidebar.getBoundingClientRect();
+      if (mobileCard.left < mobile.left + mobile.width / 2 || mobileCard.right > mobile.right ||
+          sidebar.scrollWidth > sidebar.clientWidth)
+        throw Error('The docked cards must stay on the right at a narrow width: ' +
+          JSON.stringify({mobile, mobileCard, scroll: sidebar.scrollWidth, width: sidebar.clientWidth}));
+      sceneHost.style.width = '';
+      await paint();
+
       const hexButton = document.querySelector('#memory-hex');
       const button = hexButton.getBoundingClientRect();
-      if (document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2) !== hexButton)
-        throw Error('Controls must be clickable on the mapping face');
+      if (!hexButton.contains(document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)))
+        throw Error('The Hex control must be visible and clickable in expanded mode');
       hexButton.click();
-      if (!contents.textContent.includes('|ABC|')) throw Error('Hex must display printable ASCII');
+      await waitForMemory(() => contents.textContent.includes('|ABC'));
       await front();
       zoomAt(low);
       await waitForMemory(() => !memory.hidden && contents.textContent.includes('|ABC|'));
@@ -509,7 +567,7 @@ try {
     } finally {
       window.fetch = nativeFetch;
     }
-    const stamp=Math.max(next.observation.timestamp,...window.processSceneSamples.map(sample=>sample.captured_at))+1;
+    const stamp=Math.max(next.observation.timestamp + 1,...window.processSceneSamples.map(sample=>sample.captured_at))+1;
     source.dispatchEvent(new MessageEvent('process_scene',{data:JSON.stringify({
       process_id:next.summary.identity, captured_at:stamp, pcs:[{tid:987654,pc:'0x8000'}],
       page_faults:{pages:[
@@ -518,7 +576,7 @@ try {
       ]},
     })}));
     await paint();
-    const midpointY=viewport.top+low[1];
+    const midpointY=viewport.top+findBand('/demo/low')[1];
     const faultSeen=[0,-1,1,-2,2,-3,3].some(dy=>
       Array.from({length:50},(_,dx)=> {
         hover(x+dx,midpointY+dy);
