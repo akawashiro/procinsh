@@ -209,6 +209,8 @@ The Three.js memory tower stacks mappings from low to high virtual addresses fro
 
 Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
 
+The process view selector also opens Memory floor. A row-major grid shows the mapped regions in virtual-address order. Selecting a tile, zooming toward it, or entering a mapped address opens a page of at most 4 KiB. The byte tiles use the same bounded memory reads as the tower, with up to four reads in flight. Each thread pawn follows observed PCs and hops when its sampled address changes. Selecting a pawn or using Find thread opens the page containing its PC. The `view=floor` parameter selects this view when opening a process URL.
+
 The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower and sampling diagnostics.
 
 ##### Process detail verification entry points

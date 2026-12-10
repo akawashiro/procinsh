@@ -14,6 +14,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { checkProcessSessions } from "./process-sessions.js";
 import { processEventRecording } from "./process-events.js";
+import { checkMemoryFloor } from "./process-floor.js";
 import { checkBuildHeader } from "./build-header.js";
 
 const children: TestProcess[] = [],
@@ -721,6 +722,7 @@ try {
     "!document.querySelector('#pick').hidden && document.querySelector('#pick').textContent.includes('/demo/low')",
     "tapping a labeled mapping shows its full path",
   );
+  await checkMemoryFloor(evaluate);
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");
   await waitFor("document.querySelector('#world') !== null", "return to Space");
