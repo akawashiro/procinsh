@@ -15,14 +15,22 @@ import {
   addressAtHeight,
   addressHeight,
   expandMemory,
+  expandSampledMemory,
   faultPulse,
   layoutMemory,
   mappingDescription,
   mappingName,
+  rangeAt,
   sameMapping,
   towerHeight,
   type MemoryBand,
+  type MemoryPart,
+  type SampledInstructionGroup,
 } from "./address-space.js";
+import {
+  sameSampledInstructions,
+  sampledInstructions,
+} from "./instructions.js";
 import {
   createMemoryWindow,
   type InstructionView,
@@ -69,6 +77,11 @@ export function createProcessScene(
   let prefetchArmed = false;
   let instructionHeight = 0;
   let scrollEdge: "before" | "after" = "after";
+  let showSampledInstructions = true;
+  let sampledGroups: readonly SampledInstructionGroup[] = [];
+  let laidOutSampledBands: readonly MemoryBand[] | undefined;
+  let sampledThreadPcs = new Map<number, bigint>();
+  let latestTarget: Target | undefined;
   const memory = createMemoryWindow(
     host,
     readMemory,
@@ -125,7 +138,7 @@ export function createProcessScene(
   annotations.add(addressLabels, mappingLabels, memorySurface);
   const instructionLayer = new THREE.Group();
   annotations.add(instructionLayer);
-  const visibleRows = new Map<number, CSS3DObject>();
+  const visibleRows = new Map<string, CSS3DObject>();
   const threadColumn = document.createElement("aside");
   threadColumn.className = "instruction-threads";
   threadColumn.setAttribute("aria-label", "Threads");
@@ -162,6 +175,9 @@ export function createProcessScene(
   const status = host.querySelector<HTMLElement>("#scene-status")!;
   const fitButton = host.querySelector<HTMLButtonElement>("#fit")!;
   const frontButton = host.querySelector<HTMLButtonElement>("#front")!;
+  const sampledButton =
+    host.querySelector<HTMLButtonElement>("#pc-instructions")!;
+  sampledButton.setAttribute("aria-pressed", String(showSampledInstructions));
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const batch = (group: THREE.Object3D, boxes: Box[]) => {
     if (!boxes.length) return;
@@ -288,7 +304,7 @@ export function createProcessScene(
   function clearMemoryFocus() {
     memoryAnchor = undefined;
     memory.reset();
-    if (docked) applyInstructionView();
+    if (docked && !sampledGroups.length) applyInstructionView();
   }
   function fit(front = false, includeAllCards = false) {
     clearMemoryFocus();
@@ -328,6 +344,14 @@ export function createProcessScene(
   function focus(tid: number) {
     const card = cards.get(String(tid));
     if (!card) return;
+    if (sampledGroups.length) {
+      const pc = sampledThreadPcs.get(tid);
+      if (pc !== undefined && rangeAt(bands, pc)?.sampledPcs?.has(pc)) {
+        const height = addressHeight(bands, pc, true);
+        if (height !== null) moveInstructionCamera(height - sampledRowOffset());
+      }
+      return;
+    }
     if (docked) {
       const pc = parseAddress(card.pc);
       if (pc === null) return;
@@ -361,8 +385,11 @@ export function createProcessScene(
     renderer.setSize(width, height);
     labels.setSize(width, height);
     if (docked) {
-      positionInstructionCamera();
-      paintBands();
+      if (sampledGroups.length) applySampledView(sampledGroups, true);
+      else {
+        positionInstructionCamera();
+        paintBands();
+      }
     } else if (!initialized || followMemoryView) fit(frontView);
     memoryFocusDirty = true;
     dirty = true;
@@ -378,18 +405,25 @@ export function createProcessScene(
     dirty = true;
   });
   fitButton.onclick = () => {
+    setSampledMode(false);
     followMemoryView = false;
     fit(false, true);
   };
   frontButton.onclick = () => {
+    setSampledMode(false);
     followMemoryView = true;
     frontView = true;
     fit(true);
   };
+  sampledButton.onclick = () => {
+    setSampledMode(!showSampledInstructions);
+    if (showSampledInstructions && latestTarget) update(latestTarget);
+    else fit(frontView);
+  };
 
   const view = new THREE.Vector3();
   function positionMappingLabels() {
-    if (expanded) {
+    if (expanded || sampledGroups.length) {
       mappingLabels.visible = false;
       return;
     }
@@ -417,6 +451,7 @@ export function createProcessScene(
     if (mapsEpoch === target.maps_captured_at) return;
     mapsEpoch = target.maps_captured_at;
     baseBands = layoutMemory(target.maps);
+    if (sampledGroups.length) return;
     if (docked && !memory.hasMapping(baseBands)) clearMemoryFocus();
     memoryFocusDirty = true;
     if (expanded) {
@@ -436,7 +471,10 @@ export function createProcessScene(
   }
   function paintBands() {
     clear(tower);
-    const width = expanded ? instructionWidth() / pixelsPerUnit() : towerSide;
+    const width =
+      expanded || sampledGroups.length
+        ? instructionWidth() / pixelsPerUnit()
+        : towerSide;
     batch(
       tower,
       bands.map((band) => ({
@@ -519,9 +557,24 @@ export function createProcessScene(
     requestLayout();
   }
   function update(target: Target) {
+    // The final observation may have no new thread records. Keep the last
+    // displayed sample in that case.
+    const previous = latestTarget;
+    if (target.exited && previous && !target.observation?.threads.length)
+      target = {
+        ...target,
+        observation: previous.observation,
+        live_samples: previous.live_samples,
+      };
+    latestTarget = target;
     const threads = target.observation?.threads ?? [];
     paintTower(target);
     memory.updateTarget(target.summary.identity, target.exited);
+    const liveTids = new Set(threads.map(({ tid }) => tid));
+    const sampled = showSampledInstructions
+      ? sampledInstructions(baseBands, liveTids, target.live_samples)
+      : undefined;
+    sampledThreadPcs = sampled?.threadPcs ?? new Map();
     const liveCards = new Set<string>();
     const samples = new Map(target.live_samples.map((s) => [s.tid, s]));
     for (const t of threads) {
@@ -568,6 +621,7 @@ export function createProcessScene(
             ? `${(s.sample_age_ms / 1000).toFixed(1)}s`
             : "Waiting for sample",
           s?.error,
+          sampled?.errors.get(t.tid),
         ]
           .filter(Boolean)
           .join(" · "),
@@ -624,6 +678,7 @@ export function createProcessScene(
       fit();
       initialized = true;
     }
+    if (sampled) applySampledView(sampled.groups);
   }
 
   function paintFaults(faults: PageFaultBatch | undefined, timestamp: number) {
@@ -664,7 +719,7 @@ export function createProcessScene(
     if (sample.captured_at <= lastScene) return;
     lastScene = sample.captured_at;
     paintFaults(sample.page_faults, Math.max(lastObservation, lastScene));
-    if (lastScene < lastObservation) return;
+    if (sampledGroups.length || lastScene < lastObservation) return;
     let moved = false;
     for (const { tid, pc } of sample.pcs) {
       const card = cards.get(String(tid));
@@ -689,7 +744,7 @@ export function createProcessScene(
 
   function updateMemoryFocus() {
     memorySurface.visible = false;
-    if (!memoryAnchor || camera.zoom < 4) {
+    if (showSampledInstructions || !memoryAnchor || camera.zoom < 4) {
       memory.updateFocus(undefined);
       return;
     }
@@ -825,6 +880,22 @@ export function createProcessScene(
     camera.updateMatrixWorld();
   }
   function moveInstructionCamera(y: number) {
+    if (sampledGroups.length) {
+      const first = addressHeight(bands, sampledGroups[0].pc, true)!;
+      const lastGroup = sampledGroups.at(-1)!;
+      const last =
+        addressHeight(bands, lastGroup.pc, true)! -
+        (lastGroup.rows.length - 0.5) * instructionHeight;
+      const max = first - sampledRowOffset();
+      const min = Math.min(
+        max,
+        last + camera.top / camera.zoom - 40 / pixelsPerUnit(),
+      );
+      camera.position.y = THREE.MathUtils.clamp(y, min, max);
+      positionInstructionCamera();
+      dirty = true;
+      return;
+    }
     const band = bands.find((item) => item.parts);
     if (!band || !expanded) return;
     const first = addressHeight(bands, expanded.rows[0].start, true)!;
@@ -838,6 +909,105 @@ export function createProcessScene(
     );
     positionInstructionCamera();
     dirty = true;
+  }
+
+  function setDocked(next: boolean) {
+    if (docked === next) return;
+    docked = next;
+    controls.enabled = !next;
+    host.classList.toggle("instructions-expanded", next);
+    if (next) {
+      followMemoryView = false;
+      annotations.remove(memorySurface);
+      host.append(memory.element);
+      for (const { panel } of cards.values()) threadColumn.append(panel);
+    } else {
+      annotations.add(memorySurface);
+      for (const { object, panel } of cards.values())
+        object.element.append(panel);
+      requestLayout();
+    }
+  }
+
+  function clearInstructionRows() {
+    instructionLayer.clear();
+    visibleRows.clear();
+    connectors.replaceChildren();
+  }
+
+  function setSampledMode(next: boolean) {
+    if (showSampledInstructions === next) return;
+    showSampledInstructions = next;
+    sampledButton.setAttribute("aria-pressed", String(next));
+    clearMemoryFocus();
+    if (sampledGroups.length) applySampledView([]);
+  }
+
+  function sampledRowOffset() {
+    return (host.clientHeight / 2 - 78) / pixelsPerUnit();
+  }
+
+  function applySampledView(
+    groups: readonly SampledInstructionGroup[],
+    resize = false,
+  ) {
+    if (!groups.length) {
+      if (!sampledGroups.length) return;
+      sampledGroups = [];
+      laidOutSampledBands = undefined;
+      setDocked(false);
+      clearInstructionRows();
+      bands = baseBands;
+      paintBands();
+      if (showSampledInstructions) fit(frontView);
+      return;
+    }
+    if (
+      !resize &&
+      laidOutSampledBands === baseBands &&
+      sameSampledInstructions(sampledGroups, groups)
+    )
+      return;
+    const oldCenter = camera.position.y;
+    const wasSampled = sampledGroups.length > 0;
+    // Preserve the address near the top of the reading area as blocks elsewhere
+    // appear, disappear, or change height.
+    const anchorY = oldCenter + sampledRowOffset();
+    const distance = ({ y, height }: MemoryBand) =>
+      Math.max(y - anchorY, anchorY - y - height, 0);
+    const anchorBand = wasSampled
+      ? bands.reduce((nearest, band) =>
+          distance(band) < distance(nearest) ? band : nearest,
+        )
+      : undefined;
+    const anchor = anchorBand && addressAtHeight(anchorBand, anchorY);
+    const anchorHeight =
+      anchor === undefined ? null : addressHeight(bands, anchor, true);
+    if (!wasSampled) {
+      clearMemoryFocus();
+      pendingInstructionView = undefined;
+      camera.zoom = 1;
+      camera.updateProjectionMatrix();
+      setDocked(true);
+    }
+    sampledGroups = groups;
+    laidOutSampledBands = baseBands;
+    instructionHeight = 22 / pixelsPerUnit();
+    bands = expandSampledMemory(baseBands, groups, instructionHeight);
+    const nextAnchor =
+      anchor === undefined ? null : addressHeight(bands, anchor, true);
+    const main =
+      latestTarget && sampledThreadPcs.get(latestTarget.summary.identity.pid);
+    const firstPc = groups.find(({ pc }) => pc === main)?.pc ?? groups[0].pc;
+    const y =
+      anchorHeight !== null && nextAnchor !== null
+        ? oldCenter + nextAnchor - anchorHeight
+        : wasSampled
+          ? oldCenter
+          : addressHeight(bands, firstPc, true)! - sampledRowOffset();
+    moveInstructionCamera(y);
+    paintBands();
+    paintConnectors();
   }
 
   function applyInstructionView() {
@@ -854,18 +1024,8 @@ export function createProcessScene(
       : -1;
     if (!next || index === -1) {
       expanded = null;
-      if (!memory.isOpen() || next) {
-        docked = false;
-        controls.enabled = true;
-        host.classList.remove("instructions-expanded");
-        annotations.add(memorySurface);
-        for (const card of cards.values())
-          card.object.element.append(card.panel);
-        requestLayout();
-      }
-      instructionLayer.clear();
-      visibleRows.clear();
-      connectors.replaceChildren();
+      if (!memory.isOpen() || next) setDocked(false);
+      clearInstructionRows();
       bands = baseBands;
       const height = anchor === undefined ? null : addressHeight(bands, anchor);
       if (height !== null) {
@@ -882,15 +1042,7 @@ export function createProcessScene(
       scrollEdge = "after";
       prefetchArmed = true;
     }
-    if (!docked) {
-      docked = true;
-      followMemoryView = false;
-      controls.enabled = false;
-      host.classList.add("instructions-expanded");
-      annotations.remove(memorySurface);
-      host.append(memory.element);
-      for (const card of cards.values()) threadColumn.append(card.panel);
-    }
+    setDocked(true);
     expanded = next;
     bands = expandMemory(baseBands, index, next.rows, instructionHeight);
     const height = anchor === undefined ? null : addressHeight(bands, anchor);
@@ -906,8 +1058,6 @@ export function createProcessScene(
   }
 
   function paintInstructionView() {
-    const band = bands.find((item) => item.parts);
-    if (!expanded || !band?.parts) return;
     const ppu = pixelsPerUnit();
     const top = camera.position.y + camera.top / camera.zoom;
     const bottom = camera.position.y + camera.bottom / camera.zoom;
@@ -915,9 +1065,9 @@ export function createProcessScene(
       Array.from(cards.values(), ({ pc }) => parseAddress(pc)),
     );
     const width = instructionWidth();
-    const keep = new Set<number>();
-    for (const [index, part] of band.parts.entries()) {
-      if (part.top < bottom || part.top - part.height > top) continue;
+    const keep = new Set<string>();
+    function paintRow(index: string, part: MemoryPart, pc?: bigint) {
+      if (part.top < bottom || part.top - part.height > top) return;
       keep.add(index);
       let object = visibleRows.get(index);
       if (!object) {
@@ -929,9 +1079,15 @@ export function createProcessScene(
       row.className = part.instruction ? "instruction-row" : "instruction-gap";
       row.classList.toggle(
         "instruction-current",
-        Boolean(part.instruction && pcs.has(part.start)),
+        pc === undefined
+          ? Boolean(part.instruction && pcs.has(part.start))
+          : pc === part.start,
       );
-      const text = part.instruction?.text ?? "";
+      const text = part.instruction
+        ? pc === part.start
+          ? `${part.instruction.text}  ·  0x${pc.toString(16)}`
+          : part.instruction.text
+        : "";
       if (row.textContent !== text) row.textContent = text;
       row.title = part.instruction
         ? `0x${part.start.toString(16)}  ${part.instruction.text}`
@@ -939,6 +1095,8 @@ export function createProcessScene(
       if (part.instruction)
         row.dataset.address = `0x${part.start.toString(16)}`;
       else delete row.dataset.address;
+      if (pc !== undefined) row.dataset.sampledPc = `0x${pc.toString(16)}`;
+      else delete row.dataset.sampledPc;
       row.style.width = `${width}px`;
       // Only the visible slice of a compressed (potentially tall) gap needs stripes.
       const visibleTop = part.instruction ? part.top : Math.min(part.top, top);
@@ -949,27 +1107,42 @@ export function createProcessScene(
       object.scale.setScalar(1 / ppu);
       object.position.set(0, (visibleTop + visibleBottom) / 2, towerEdge);
     }
+    for (const band of bands) {
+      if (!band.parts || band.y > top || band.y + band.height < bottom)
+        continue;
+      band.parts.forEach((part, index) =>
+        paintRow(`${band.map.start}:${index}`, part),
+      );
+      band.sampledRows?.forEach((row, index) =>
+        paintRow(`${band.map.start}:pc:${index}`, row, row.pc),
+      );
+    }
     for (const [index, row] of visibleRows) {
       if (keep.has(index)) continue;
       instructionLayer.remove(row);
       visibleRows.delete(index);
     }
-    const first = addressHeight(bands, expanded.rows[0].start, true)!;
-    const last = addressHeight(bands, expanded.rows.at(-1)!.start, true)!;
-    const nearEdge =
-      scrollEdge === "after"
-        ? bottom <= last + 8 * instructionHeight
-        : top >= first - 8 * instructionHeight;
-    if (prefetchArmed && nearEdge && !memory.busy()) {
-      prefetchArmed = false;
-      void memory.extend(scrollEdge);
+    if (expanded) {
+      const first = addressHeight(bands, expanded.rows[0].start, true)!;
+      const last = addressHeight(bands, expanded.rows.at(-1)!.start, true)!;
+      const nearEdge =
+        scrollEdge === "after"
+          ? bottom <= last + 8 * instructionHeight
+          : top >= first - 8 * instructionHeight;
+      if (prefetchArmed && nearEdge && !memory.busy()) {
+        prefetchArmed = false;
+        void memory.extend(scrollEdge);
+      }
     }
 
     const viewport = host.getBoundingClientRect();
     const sidebar = threadColumn.getBoundingClientRect();
     const lines: HTMLElement[] = [];
     for (const [tid, { panel, pc }] of cards) {
-      const y = addressHeight(bands, pc, true);
+      const at = sampledGroups.length ? sampledThreadPcs.get(Number(tid)) : pc;
+      if (typeof at === "bigint" && !rangeAt(bands, at)?.sampledPcs?.has(at))
+        continue;
+      const y = addressHeight(bands, at, true);
       if (y === null || y > top || y < bottom) continue;
       const target = panel.getBoundingClientRect();
       const endY = target.top + 12;
@@ -980,7 +1153,7 @@ export function createProcessScene(
       const dy = endY - viewport.top - startY;
       const line = document.createElement("span");
       line.dataset.tid = tid;
-      line.dataset.pc = pc;
+      line.dataset.pc = typeof at === "bigint" ? `0x${at.toString(16)}` : at;
       line.style.left = `${startX}px`;
       line.style.top = `${startY}px`;
       line.style.width = `${Math.hypot(dx, dy)}px`;
@@ -992,7 +1165,7 @@ export function createProcessScene(
 
   function wheelInstructions(event: WheelEvent) {
     if (
-      !expanded ||
+      (!expanded && !sampledGroups.length) ||
       !(event.target instanceof Element) ||
       event.target.closest(".instruction-threads, #memory-window, .scene-tools")
     )
@@ -1000,6 +1173,7 @@ export function createProcessScene(
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.ctrlKey && event.deltaY > 0) {
+      setSampledMode(false);
       fit(true);
       return;
     }
@@ -1015,8 +1189,11 @@ export function createProcessScene(
   }
 
   function keyInstructions(event: KeyboardEvent) {
-    if (docked && event.key === "Escape") fit(true);
-    if (!expanded || event.target !== host) return;
+    if (docked && event.key === "Escape") {
+      setSampledMode(false);
+      fit(true);
+    }
+    if ((!expanded && !sampledGroups.length) || event.target !== host) return;
     const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -20, PageDown: 20 }[
       event.key
     ];
@@ -1028,7 +1205,7 @@ export function createProcessScene(
   let instructionTouchY: number | undefined;
   function startInstructionTouch(event: TouchEvent) {
     instructionTouchY =
-      expanded &&
+      (expanded || sampledGroups.length) &&
       event.touches.length === 1 &&
       (event.target === canvas ||
         (event.target instanceof Element &&
@@ -1038,7 +1215,7 @@ export function createProcessScene(
   }
   function moveInstructionTouch(event: TouchEvent) {
     if (
-      !expanded ||
+      (!expanded && !sampledGroups.length) ||
       instructionTouchY === undefined ||
       event.touches.length !== 1
     )
@@ -1109,16 +1286,18 @@ export function createProcessScene(
   host.addEventListener("pointermove", move);
   renderer.setAnimationLoop(() => {
     if (!dirty && !pulses.size && !pulseMesh.count) return;
-    if (pendingInstructionView !== undefined) applyInstructionView();
+    if (!sampledGroups.length && pendingInstructionView !== undefined)
+      applyInstructionView();
     if (layoutDirty) layoutCards();
     const now = performance.now(),
       visible: FaultPulse[] = [];
-    const widthScale = expanded
-      ? instructionWidth() / (pixelsPerUnit() * towerSide)
-      : 1;
+    const widthScale =
+      expanded || sampledGroups.length
+        ? instructionWidth() / (pixelsPerUnit() * towerSide)
+        : 1;
     const matrix = new THREE.Matrix4().makeScale(
         2.4 * widthScale,
-        expanded ? instructionHeight / 4 : 0.3,
+        expanded || sampledGroups.length ? instructionHeight / 4 : 0.3,
         0.2,
       ),
       color = new THREE.Color();
@@ -1154,7 +1333,7 @@ export function createProcessScene(
     if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
-    if (expanded && dirty) paintInstructionView();
+    if ((expanded || sampledGroups.length) && dirty) paintInstructionView();
     if (!docked && memoryFocusDirty) {
       memoryBand = updateMemoryFocus();
       memoryFocusDirty = false;
@@ -1164,7 +1343,10 @@ export function createProcessScene(
     dirty = false;
   });
   function reset() {
+    if (sampledGroups.length) applySampledView([]);
     clearMemoryFocus();
+    latestTarget = undefined;
+    sampledThreadPcs.clear();
     touches.clear();
     pulses.clear();
     lastObservation = lastScene = -1;
@@ -1221,6 +1403,7 @@ export function createProcessScene(
       host.removeEventListener("pointermove", move);
       fitButton.onclick = null;
       frontButton.onclick = null;
+      sampledButton.onclick = null;
       host.removeEventListener("pointerleave", leave);
     },
   };
