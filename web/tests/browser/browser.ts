@@ -380,9 +380,10 @@ try {
     send('observation', target);
     await paint();
     if (row(scrollTarget)) throw Error('Off-screen PCs should wait to render');
-    viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
-    viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
-    await paint();
+    for (let page = 0; page < 5 && !row(scrollTarget); page++) {
+      viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
+      await paint();
+    }
     if (!row(scrollTarget) || requests() !== before)
       throw Error('Keyboard scrolling should show more sampled PCs without a memory read');
     document.querySelector('.thread-card[data-tid="'+main+'"]').click();
@@ -398,6 +399,19 @@ try {
     if (!lastRow || lastRow.height < 20 || lastRow.left < scene.left || lastRow.right >= cards.left)
       throw Error('Sampled instructions and thread cards should have room at narrow widths');
     viewport.style.width = '';
+    const context = makeSample(main, '0x1080', 'nop');
+    const instructions = Array.from({length: 12}, (_, i) => ({
+      address:'0x' + (0x107c + i).toString(16), text:'nop', bytes:[144], current:i===4,
+    }));
+    context.disassembly.previous_instructions = instructions.slice(0, 4);
+    context.disassembly.instructions = instructions.slice(4);
+    context.disassembly.bytes = Array(8).fill(144);
+    send('observation', {...target, live_samples:[context]});
+    await paint();
+    const block = [...viewport.querySelectorAll('[data-sampled-pc="0x1080"]')]
+      .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    if (block.length !== 9 || block[4] !== row('0x1080'))
+      throw Error('Expected four instructions on either side of the current PC');
     send('observation', original);
     await paint();
   })()`);
