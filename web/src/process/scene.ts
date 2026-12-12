@@ -436,6 +436,8 @@ export function createProcessScene(host: HTMLElement) {
     paintBands();
   }
   sizeViewport();
+  // Mount the card plane before the first snapshot so its panels can be measured.
+  labels.render(annotations, camera);
   function paintInstructionView() {
     const ppu = pixelsPerUnit();
     // Include rows whose tilted corners reach the viewport.
