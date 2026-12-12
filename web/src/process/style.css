@@ -25,10 +25,7 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   position: absolute;
-  inset: 8px 8px 12px 62%;
-  z-index: 2;
-  overflow: auto;
-  overscroll-behavior: contain;
+
 }
 .instruction-threads .thread-panel {
   display: block;
@@ -88,3 +85,7 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 }
 #scene canvas,.instruction-row{touch-action:none;cursor:grab;user-select:none}
 #scene.rotating canvas,#scene.rotating .instruction-row{cursor:grabbing}
+
+.card-plane{width:0;height:0;pointer-events:none!important}
+#scene{touch-action:none}
+#reset-camera{position:absolute;right:10px;top:8px;z-index:3;font:11px ui-monospace,monospace;padding:5px 9px}

@@ -414,9 +414,14 @@ try {
     if (block.length !== 9 || block[4] !== row('0x1080'))
       throw Error('Expected four instructions on either side of the current PC');
   })()`);
-  const face = await evaluate<{ x: number; y: number; width: number }>(`(() => {
+  const face = await evaluate<{
+    x: number;
+    y: number;
+    width: number;
+    cardWidth: number;
+  }>(`(() => {
     const r=document.querySelector('.instruction-current').getBoundingClientRect();
-    return {x:r.left+r.width/2,y:r.top+r.height/2,width:r.width};
+    return {x:r.left+r.width/2,y:r.top+r.height/2,width:r.width,cardWidth:document.querySelector('.thread-panel').getBoundingClientRect().width};
   })()`);
   await cdp("Input.dispatchMouseEvent", {
     type: "mousePressed",
@@ -441,12 +446,37 @@ try {
     `(() => {
     const r=document.querySelector('.instruction-current').getBoundingClientRect();
     const line=document.querySelector('.instruction-connectors span');
-    const bounds=document.querySelector('#scene').getBoundingClientRect();
-    return r.width < ${face.width} * 0.85 && line &&
-      Math.abs(bounds.left+parseFloat(line.style.left)-r.right)<2 &&
-      Math.abs(bounds.top+parseFloat(line.style.top)-(r.bottom-11))<2;
+    const card=document.querySelector('.thread-panel').getBoundingClientRect();
+    if(!line)return false;
+    const marker=document.createElement('i');
+    marker.style.cssText='position:absolute;left:0;top:0;width:0;height:0';
+    line.append(marker);
+    const start=marker.getBoundingClientRect();
+    marker.remove();
+    return r.width < ${face.width} * 0.85 &&
+      Math.abs(card.width/${face.cardWidth}-r.width/${face.width})<0.01 &&
+      Math.abs(start.left-r.right)<2 && Math.abs(start.top-(r.bottom-11))<2;
   })()`,
-    "drag rotates the instruction surface and its PC connector together",
+    "drag rotates the instruction surface, cards and PC connector together",
+  );
+  const sizes = await evaluate<number[]>(
+    `['.instruction-current','.thread-panel'].map(s=>document.querySelector(s).getBoundingClientRect().width)`,
+  );
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: face.x,
+    y: face.y,
+    deltaX: 0,
+    deltaY: -240,
+  });
+  await waitFor(
+    `['.instruction-current','.thread-panel'].every((s,i)=>document.querySelector(s).getBoundingClientRect().width > ${JSON.stringify(sizes)}[i]*1.3)`,
+    "wheel zooms both surfaces",
+  );
+  await evaluate("document.querySelector('#reset-camera').click()");
+  await waitFor(
+    `Math.abs(document.querySelector('.thread-panel').getBoundingClientRect().width-${face.cardWidth})<1`,
+    "reset restores card scale",
   );
   assert.equal(
     await evaluate(
