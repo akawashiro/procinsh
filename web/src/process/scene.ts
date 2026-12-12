@@ -89,10 +89,17 @@ export function createProcessScene(host: HTMLElement) {
   const connectors = document.createElement("div");
   connectors.className = "instruction-connectors";
   connectors.setAttribute("aria-hidden", "true");
-  host.append(connectors, threadColumn);
-  threadColumn.addEventListener("scroll", () => {
+  // The card stack and lines occupy the same world plane as the instructions.
+  const cardPlane = new CSS3DObject(document.createElement("div"));
+  cardPlane.element.className = "card-plane";
+  cardPlane.element.append(connectors, threadColumn);
+  annotations.add(cardPlane);
+  let cardOrigin: number | undefined;
+  let panX = 0;
+  const cardResize = new ResizeObserver(() => {
     dirty = true;
   });
+  cardResize.observe(threadColumn);
   const cards = new Map<string, HTMLElement>();
   const pulses = new Map<string, FaultPulse>();
   const pulseMaterial = new THREE.MeshBasicMaterial();
@@ -132,7 +139,10 @@ export function createProcessScene(host: HTMLElement) {
     const pc = sampledThreadPcs.get(tid);
     if (pc === undefined) return;
     const height = rangeAt(bands, pc)?.sampledPcs?.get(pc);
-    if (height !== undefined) moveInstructionCamera(height);
+    if (height !== undefined) {
+      panX = 0;
+      moveInstructionCamera(height);
+    }
   }
   function sizeViewport() {
     const width = host.clientWidth,
@@ -352,7 +362,7 @@ export function createProcessScene(host: HTMLElement) {
 
   const canvas = renderer.domElement;
   function pixelsPerUnit() {
-    return (host.clientHeight * camera.zoom) / (camera.top - camera.bottom);
+    return host.clientHeight / (camera.top - camera.bottom);
   }
   function instructionWidth() {
     return Math.max(1, host.clientWidth * 0.57 - 20);
@@ -363,18 +373,14 @@ export function createProcessScene(host: HTMLElement) {
     const x =
       (host.clientWidth - instructionWidth() - 20) / (2 * pixelsPerUnit());
     camera.rotation.set(-pitch, yaw, 0, "YXZ");
-    camera.position.set(x, 0, 150).applyQuaternion(camera.quaternion);
+    camera.position
+      .set(x / camera.zoom + panX, 0, 150)
+      .applyQuaternion(camera.quaternion);
     camera.position.add(vec(0, centerY, towerEdge));
     camera.updateMatrixWorld();
   }
   function moveInstructionCamera(y: number) {
-    const first = sampledGroups[0];
-    const last = sampledGroups.at(-1);
-    const upper = first
-      ? addressHeight(bands, first.pc, true)!
-      : towerHeight / 2;
-    const lower = last ? addressHeight(bands, last.pc, true)! : upper;
-    centerY = THREE.MathUtils.clamp(y, lower, upper);
+    centerY = y;
     positionInstructionCamera();
     dirty = true;
   }
@@ -411,8 +417,13 @@ export function createProcessScene(host: HTMLElement) {
     laidOutSampledBands = baseBands;
     instructionHeight = 22 / pixelsPerUnit();
     bands = expandSampledMemory(baseBands, groups, instructionHeight);
+    // A removed PC no longer provides an instruction row to center on.
     const nextAnchor =
-      anchor === undefined ? null : addressHeight(bands, anchor, true);
+      anchor === undefined ||
+      (anchorBand?.sampledPcs?.has(anchor) &&
+        !rangeAt(bands, anchor)?.sampledPcs?.has(anchor))
+        ? null
+        : addressHeight(bands, anchor, true);
     const main =
       latestTarget && sampledThreadPcs.get(latestTarget.summary.identity.pid);
     const firstPc = groups.find(({ pc }) => pc === main)?.pc ?? groups[0]?.pc;
@@ -420,15 +431,18 @@ export function createProcessScene(host: HTMLElement) {
       anchorHeight !== null && nextAnchor !== null
         ? oldCenter + nextAnchor - anchorHeight
         : (addressHeight(bands, firstPc, true) ?? towerHeight / 2);
+    if (cardOrigin === undefined && groups.length) cardOrigin = y;
     moveInstructionCamera(y);
     paintBands();
   }
   sizeViewport();
+  // Mount the card plane before the first snapshot so its panels can be measured.
+  labels.render(annotations, camera);
   function paintInstructionView() {
     const ppu = pixelsPerUnit();
     // Include rows whose tilted corners reach the viewport.
     const halfHeight =
-      (camera.top +
+      (camera.top / camera.zoom +
         (Math.abs(Math.sin(pitch) * Math.sin(yaw)) * instructionWidth()) /
           (2 * ppu)) /
       Math.cos(pitch);
@@ -487,28 +501,27 @@ export function createProcessScene(host: HTMLElement) {
       instructionLayer.remove(row);
       visibleRows.delete(index);
     }
-    const viewport = host.getBoundingClientRect();
-    const sidebar = threadColumn.getBoundingClientRect();
+    const origin = cardOrigin ?? towerHeight / 2;
+    cardPlane.position.set(width / (2 * ppu), origin, towerEdge);
+    cardPlane.scale.setScalar(1 / ppu);
+    const gap = host.clientWidth * 0.05 + 10;
+    threadColumn.style.left = gap + "px";
+    threadColumn.style.width =
+      Math.max(120, host.clientWidth * 0.38 - 8) + "px";
+    threadColumn.style.top = -host.clientHeight / 2 + 36 + "px";
     const lines: HTMLElement[] = [];
     for (const [tid, panel] of cards) {
       const at = sampledThreadPcs.get(Number(tid));
-      if (at === undefined || !rangeAt(bands, at)?.sampledPcs?.has(at))
-        continue;
-      const y = addressHeight(bands, at, true);
-      if (y === null || y > top || y < bottom) continue;
-      const target = panel.getBoundingClientRect();
-      const endY = target.top + 12;
-      if (endY < sidebar.top || endY > sidebar.bottom) continue;
-      const edge = vec(width / (2 * ppu), y, towerEdge).project(camera);
-      if (Math.abs(edge.y) > 1) continue;
-      const startX = ((edge.x + 1) * viewport.width) / 2;
-      const startY = ((1 - edge.y) * viewport.height) / 2;
-      const dx = target.left - viewport.left - startX;
-      const dy = endY - viewport.top - startY;
+      if (at === undefined) continue;
+      const y = rangeAt(bands, at)?.sampledPcs?.get(at);
+      if (y === undefined) continue;
+      const startY = (origin - y) * ppu;
+      const dx = gap;
+      const dy = threadColumn.offsetTop + panel.offsetTop + 12 - startY;
       const line = document.createElement("span");
       line.dataset.tid = tid;
       line.dataset.pc = `0x${at.toString(16)}`;
-      line.style.left = `${startX}px`;
+      line.style.left = "0";
       line.style.top = `${startY}px`;
       line.style.width = `${Math.hypot(dx, dy)}px`;
       line.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
@@ -517,26 +530,64 @@ export function createProcessScene(host: HTMLElement) {
     connectors.replaceChildren(...lines);
   }
 
+  function zoomAt(x: number, y: number, zoom: number, dx = 0, dy = 0) {
+    const rect = host.getBoundingClientRect();
+    const old = camera.zoom;
+    camera.zoom = THREE.MathUtils.clamp(zoom, 0.1, 6);
+    camera.updateProjectionMatrix();
+    const delta = 1 / old - 1 / camera.zoom;
+    const right =
+      (x - rect.left - instructionWidth() / 2 - 10) * delta - dx / old;
+    const up = (rect.top + rect.height / 2 - y) * delta + dy / old;
+    // A vertical world displacement projects onto camera up by cos(pitch).
+    panX += right / pixelsPerUnit();
+    moveInstructionCamera(centerY + up / (pixelsPerUnit() * Math.cos(pitch)));
+  }
   function wheelInstructions(event: WheelEvent) {
-    if (
-      !sampledGroups.length ||
-      !(event.target instanceof Element) ||
-      event.target.closest(".instruction-threads")
-    )
-      return;
     event.preventDefault();
-    event.stopImmediatePropagation();
     const unit =
       event.deltaMode === 1
         ? 16
         : event.deltaMode === 2
           ? host.clientHeight
           : 1;
-    moveInstructionCamera(centerY - (event.deltaY * unit) / pixelsPerUnit());
+    const delta = event.deltaY * unit;
+    if (event.shiftKey) {
+      moveInstructionCamera(
+        centerY -
+          (delta || event.deltaX * unit) / (pixelsPerUnit() * camera.zoom),
+      );
+      return;
+    }
+    zoomAt(
+      event.clientX,
+      event.clientY,
+      camera.zoom * Math.exp(-delta * 0.0015),
+    );
   }
-
+  function resetView() {
+    camera.zoom = 1;
+    camera.updateProjectionMatrix();
+    panX = 0;
+    yaw = 0.38;
+    pitch = 0.12;
+    moveInstructionCamera(cardOrigin ?? towerHeight / 2);
+  }
+  const resetButton = host.querySelector<HTMLButtonElement>("#reset-camera")!;
+  resetButton.onclick = resetView;
   function keyInstructions(event: KeyboardEvent) {
-    if (!sampledGroups.length || event.target !== host) return;
+    if (event.target !== host) return;
+    if (event.key === "0") return resetView();
+    if (["+", "=", "-"].includes(event.key)) {
+      event.preventDefault();
+      const rect = host.getBoundingClientRect();
+      zoomAt(
+        rect.left + instructionWidth() / 2 + 10,
+        rect.top + rect.height / 2,
+        camera.zoom * (event.key === "-" ? 0.8 : 1.25),
+      );
+      return;
+    }
     const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -20, PageDown: 20 }[
       event.key
     ];
@@ -577,6 +628,8 @@ export function createProcessScene(host: HTMLElement) {
     | {
         id: number;
         center: number;
+        pan: number;
+        panning: boolean;
         x: number;
         y: number;
         yaw: number;
@@ -584,17 +637,41 @@ export function createProcessScene(host: HTMLElement) {
         rotated: boolean;
       }
     | undefined;
+  const touches = new Map<number, THREE.Vector2>();
+  function pinch() {
+    const [a, b] = touches.values();
+    return {
+      mid: a.clone().lerp(b, 0.5),
+      distance: Math.max(1, a.distanceTo(b)),
+    };
+  }
   const down = (event: PointerEvent) => {
     if (
-      !event.isPrimary ||
-      event.button !== 0 ||
       !(event.target instanceof Element) ||
-      event.target.closest(".instruction-threads")
+      event.target.closest("#reset-camera")
+    )
+      return;
+    if (event.pointerType === "touch") {
+      touches.set(
+        event.pointerId,
+        new THREE.Vector2(event.clientX, event.clientY),
+      );
+      if (touches.size >= 2) {
+        cancelDrag();
+        host.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    if (
+      !event.isPrimary ||
+      (event.button === 0 && event.target.closest(".thread-panel"))
     )
       return;
     drag = {
       id: event.pointerId,
       center: centerY,
+      pan: panX,
+      panning: event.button !== 0 || event.shiftKey,
       x: event.clientX,
       y: event.clientY,
       yaw,
@@ -609,7 +686,7 @@ export function createProcessScene(host: HTMLElement) {
   };
   const up = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return;
-    const click = !drag.rotated;
+    const click = !drag.rotated && !drag.panning;
     cancelDrag();
     if (!click) return;
     pinned = hit(event);
@@ -617,6 +694,21 @@ export function createProcessScene(host: HTMLElement) {
     if (pinned?.tid !== undefined) focus(pinned.tid);
   };
   const move = (event: PointerEvent) => {
+    const point = touches.get(event.pointerId);
+    if (point && touches.size === 2) {
+      const before = pinch();
+      point.set(event.clientX, event.clientY);
+      const after = pinch();
+      zoomAt(
+        after.mid.x,
+        after.mid.y,
+        (camera.zoom * after.distance) / before.distance,
+        after.mid.x - before.mid.x,
+        after.mid.y - before.mid.y,
+      );
+      return;
+    }
+    point?.set(event.clientX, event.clientY);
     if (drag?.id !== event.pointerId) {
       showPick(event.target === canvas ? (hit(event) ?? pinned) : pinned);
       return;
@@ -627,20 +719,36 @@ export function createProcessScene(host: HTMLElement) {
     drag.rotated = true;
     host.classList.add("rotating");
     showPick(undefined);
+    const scale = pixelsPerUnit() * camera.zoom;
+    if (drag.panning) {
+      panX = drag.pan - dx / scale;
+      moveInstructionCamera(drag.center + dy / (scale * Math.cos(pitch)));
+      return;
+    }
     yaw = THREE.MathUtils.clamp(drag.yaw - dx * 0.006, -0.95, 0.95);
     if (event.pointerType === "touch") {
-      moveInstructionCamera(drag.center + dy / pixelsPerUnit());
+      moveInstructionCamera(drag.center + dy / scale);
     } else {
       pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.32, 0.32);
       positionInstructionCamera();
       dirty = true;
     }
   };
-  host.addEventListener("lostpointercapture", cancelDrag);
+  function release(event: PointerEvent) {
+    touches.delete(event.pointerId);
+    if (drag?.id === event.pointerId) cancelDrag();
+  }
+  function contextMenu(event: MouseEvent) {
+    event.preventDefault();
+  }
+  host.addEventListener("contextmenu", contextMenu);
+  host.addEventListener("pointercancel", release);
+  host.addEventListener("lostpointercapture", release);
   const leave = () => showPick(pinned);
   host.addEventListener("pointerleave", leave);
   host.addEventListener("pointerdown", down);
   host.addEventListener("pointerup", up);
+  host.addEventListener("pointerup", release);
   host.addEventListener("pointermove", move);
   renderer.setAnimationLoop(() => {
     if (!dirty && !pulses.size && !pulseMesh.count) return;
@@ -695,6 +803,9 @@ export function createProcessScene(host: HTMLElement) {
     laidOutSampledBands = undefined;
     latestTarget = undefined;
     sampledThreadPcs.clear();
+    cardOrigin = undefined;
+    touches.clear();
+    cancelDrag();
     threadColumn.replaceChildren();
     cards.clear();
     pulses.clear();
@@ -725,7 +836,12 @@ export function createProcessScene(host: HTMLElement) {
       renderer.dispose();
       renderer.domElement.remove();
       labels.domElement.remove();
-      host.removeEventListener("lostpointercapture", cancelDrag);
+      host.removeEventListener("contextmenu", contextMenu);
+      host.removeEventListener("pointercancel", release);
+      host.removeEventListener("pointerup", release);
+      host.removeEventListener("lostpointercapture", release);
+      cardResize.disconnect();
+      resetButton.onclick = null;
       host.removeEventListener("pointerdown", down);
       host.removeEventListener("pointerup", up);
       host.removeEventListener("pointermove", move);
