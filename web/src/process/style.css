@@ -8,6 +8,7 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 #scene canvas,#scene .labels{position:absolute;inset:0}
 .scene-tools,#scene-status,#pick{position:absolute;z-index:2}
 .scene-tools{right:12px;top:12px;display:flex;gap:6px}.scene-tools button{background:#14222e}
+.scene-tools button[aria-pressed="true"]{color:#9bffe1;border-color:#65b9ae}
 #scene-status{left:14px;bottom:0;color:#ebc38c;max-width:85%;background:#0b131bc9}
 #scene .labels{pointer-events:none}
 .thread-card-anchor{width:0;height:0}

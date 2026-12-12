@@ -203,15 +203,17 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-When the camera zooms into executable memory, the tower expands to show one decoded instruction per row. Scroll vertically to display neighboring instructions. The tower marks compressed ranges with diagonal stripes. Thread cards dock on the right and connect to the corresponding PC rows. Data mappings and the Hex view show hexadecimal bytes and printable ASCII.
+With **PC instructions** enabled, the tower expands up to eight instructions from each sampled PC using the full observation stream. Threads at the same PC share a block and connect to its highlighted first row. Scroll through the tower or select a thread card to reach a PC. The rest of the address space stays compressed.
+
+**Fit scene** and **Front view** return to the overview. Zoom into executable memory there to browse neighboring instructions. The tower marks compressed ranges with diagonal stripes, and thread cards dock on the right in both instruction views. Data mappings and the Hex view show hexadecimal bytes and printable ASCII.
 
 The Three.js memory tower stacks mappings from low to high virtual addresses from top to bottom, using the same overview proportions, compressed gaps, and colors as SPACE. Every mapping has its own band. Hover, click, or tap a band to inspect its path, address range, permissions, size and available RSS/PSS. The initial view and Front view frame the tower at a readable scale. Fit scene frames the tower and every thread card.
 
-Thread cards sit to the right of the tower. Lines end at each card's bottom edge and connect to the sampled PC on the tower. Click a card for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
+Thread cards sit to the right of the tower. In the overview, lines connect each card's bottom edge to its observed PC. Select a card in the overview for a close view of the registers and call stack. The stack sits beside the registers on wide screens and below them on narrow screens. It lists each sampled frame address and available symbol from the innermost frame outward.
 
 The process view selector also opens Memory floor. A row-major grid shows the mapped regions in virtual-address order. Selecting a tile, zooming toward it, or entering a mapped address opens a page of at most 4 KiB. The byte tiles use the same bounded memory reads as the tower, with up to four reads in flight. Each thread pawn follows observed PCs and hops when its sampled address changes. Selecting a pawn or using Find thread opens the page containing its PC. The `view=floor` parameter selects this view when opening a process URL.
 
-The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower and sampling diagnostics.
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates overview connectors and page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
 
 ##### Process detail verification entry points
 

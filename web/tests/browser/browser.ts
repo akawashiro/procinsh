@@ -299,6 +299,97 @@ try {
     })()`,
     "multiple lightweight PC samples between consecutive full observations",
   );
+  await evaluate(`(async () => {
+    const source = window.targetSources.at(-1);
+    source.close();
+    const original = structuredClone(window.lastObservation);
+    const target = structuredClone(original);
+    const main = target.summary.identity.pid;
+    const thread = target.observation.threads[0];
+    const sample = target.live_samples.find(sample => sample.registers.some(r => r.role === 'pc'));
+    const mapping = target.maps[0];
+    target.maps = [
+      {...mapping, start:'0x1000', end:'0x1100', pathname:'/pc/one', readable:true, executable:true},
+      {...mapping, start:'0x1100', end:'0x1200', pathname:'/pc/two', readable:true, executable:true},
+    ];
+    target.maps_captured_at += 1;
+    target.observation.threads = [main, 987651, 987652, 987653, 987654].map(tid => ({...thread, tid}));
+    const makeSample = (tid, pc, text, sampled_at = 1000, size = 2) => ({
+      ...sample, tid, sampled_at, error:null, call_stack:[],
+      registers:[{...sample.registers[0], role:'pc', value:pc}],
+      disassembly:{address:pc, bytes:Array(size).fill(144), error:null,
+        instructions:[{address:pc, bytes:Array(size).fill(144), text, current:true}]},
+    });
+    target.live_samples = [
+      makeSample(main, '0x10fd', 'older shared decode'),
+      makeSample(987651, '0x000010fd', 'latest shared decode', 1001),
+      makeSample(987652, '0x10fe', 'overlapping decode'),
+      makeSample(987653, '0x1100', 'other mapping'),
+      {...makeSample(987654, '0x1104', ''), disassembly:{error:'Sample read failed', address:'0x1104', bytes:[], instructions:[]}},
+    ];
+    const send = (name, data) => source.dispatchEvent(new MessageEvent(name, {data:JSON.stringify(data)}));
+    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const row = pc => document.querySelector('.instruction-current[data-sampled-pc="'+pc+'"]');
+    const viewport = document.querySelector('#scene');
+    const button = document.querySelector('#pc-instructions');
+    const requests = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length;
+    const before = requests();
+    if (button.getAttribute('aria-pressed') !== 'true') throw Error('PC instructions should start enabled');
+    send('observation', target);
+    await paint();
+    if (document.querySelectorAll('[data-sampled-pc="0x10fd"]').length !== 1 ||
+        !row('0x10fd')?.textContent.includes('latest shared decode') ||
+        !row('0x10fe')?.textContent.includes('overlapping decode') ||
+        !row('0x1100')?.textContent.includes('other mapping'))
+      throw Error('PCs should share one block per address across mappings');
+    const shared = [...document.querySelectorAll('.instruction-connectors [data-pc="0x10fd"]')];
+    if (shared.length !== 2 || shared[0].style.top !== shared[1].style.top)
+      throw Error('Shared PCs should connect to the same row');
+    if (!document.querySelector('.thread-card[data-tid="987654"]').textContent.includes('Sample read failed'))
+      throw Error('A failed decode should be visible on its thread');
+    const y = row('0x10fd').getBoundingClientRect().top;
+    send('process_scene', {process_id:target.summary.identity, captured_at:target.observation.timestamp + 5,
+      pcs:[{tid:main,pc:'0x1100'}], page_faults:{pages:[], unavailable_threads:0, lost:0}});
+    target.live_samples[3] = makeSample(987653, '0x1101', 'updated sample');
+    send('observation', target);
+    await paint();
+    if (row('0x1100') || !row('0x1101') || Math.abs(row('0x10fd').getBoundingClientRect().top - y) > 1 ||
+        document.querySelector('.instruction-connectors [data-tid="'+main+'"]')?.dataset.pc !== '0x10fd')
+      throw Error('Only a full sample should move an instruction block or its PC connector');
+    target.observation.threads = target.observation.threads.filter(t => t.tid !== 987652);
+    send('observation', target);
+    await paint();
+    if (row('0x10fe') || requests() !== before || !document.querySelector('#memory-window').hidden)
+      throw Error('Automatic rows should follow live threads and use only SSE');
+    const scrollTarget = '0x11d0';
+    const extraTids = Array.from({length: 48}, (_, index) => 988000 + index);
+    for (const [index, tid] of extraTids.entries()) {
+      const pc = '0x' + (0x1114 + index * 4).toString(16);
+      target.observation.threads.push({...thread, tid});
+      target.live_samples.push(makeSample(tid, pc, 'more sampled code'));
+    }
+    send('observation', target);
+    await paint();
+    if (row(scrollTarget)) throw Error('Off-screen PCs should wait to render');
+    viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
+    viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
+    await paint();
+    if (!row(scrollTarget) || requests() !== before)
+      throw Error('Keyboard scrolling should show more sampled PCs without a memory read');
+    viewport.style.width = '390px';
+    await paint();
+    const lastRow = row(scrollTarget)?.getBoundingClientRect();
+    const scene = viewport.getBoundingClientRect();
+    const cards = document.querySelector('.instruction-threads').getBoundingClientRect();
+    if (!lastRow || lastRow.height < 20 || lastRow.left < scene.left || lastRow.right >= cards.left)
+      throw Error('Sampled instructions and thread cards should have room at narrow widths');
+    viewport.style.width = '';
+    document.querySelector('#front').click();
+    send('observation', original);
+    await paint();
+    if (button.getAttribute('aria-pressed') !== 'false' || viewport.querySelector('[data-sampled-pc]'))
+      throw Error('Front view should return to the full tower');
+  })()`);
   assert.equal(
     await evaluate(
       "getComputedStyle(document.querySelector('#target-name')).fontSize",
@@ -836,7 +927,7 @@ try {
   );
   assert.deepEqual(targetGets, [], "UI never requests removed /api/target");
   console.log(
-    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, on-mapping memory display, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
+    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, sampled PC instructions, on-mapping memory display, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
   );
 } finally {
   socket?.close();

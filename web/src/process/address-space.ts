@@ -12,6 +12,16 @@ export interface MemoryPart {
   instruction?: InstructionRow;
 }
 
+export interface SampledInstructionGroup {
+  pc: bigint;
+  rows: readonly InstructionRow[];
+}
+
+export interface SampledInstructionRow extends MemoryPart {
+  pc: bigint;
+  instruction: InstructionRow;
+}
+
 export interface MemoryBand {
   map: SmapsEntry;
   start: bigint;
@@ -19,6 +29,61 @@ export interface MemoryBand {
   y: number;
   height: number;
   parts?: MemoryPart[];
+  sampledRows?: SampledInstructionRow[];
+  sampledPcs?: Map<bigint, number>;
+}
+
+/** Insert each sampled decode at its PC while keeping its rows independent of
+ * the underlying byte intervals and of other decodes in the same mapping. */
+export function expandSampledMemory(
+  bands: readonly MemoryBand[],
+  groups: readonly SampledInstructionGroup[],
+  rowHeight: number,
+): MemoryBand[] {
+  let offset = 0;
+  let index = 0;
+  return bands.map((band) => {
+    const y = band.y - offset;
+    if (!groups[index] || groups[index].pc >= band.end) return { ...band, y };
+    const parts: MemoryPart[] = [];
+    const sampledRows: SampledInstructionRow[] = [];
+    const sampledPcs = new Map<bigint, number>();
+    let start = band.start;
+    let top = y + band.height;
+    let height = band.height;
+    function addBytes(end: bigint) {
+      if (end <= start) return;
+      const size =
+        band.height * (Number(end - start) / Number(band.end - band.start));
+      parts.push({ start, end, top, height: size });
+      top -= size;
+      start = end;
+    }
+    for (
+      let group = groups[index];
+      group && group.pc < band.end;
+      group = groups[++index]
+    ) {
+      if (group.pc < start || !group.rows.length) continue;
+      addBytes(group.pc);
+      sampledPcs.set(group.pc, top - rowHeight / 2);
+      for (const instruction of group.rows) {
+        sampledRows.push({
+          pc: group.pc,
+          start: instruction.start,
+          end: instruction.end,
+          top,
+          height: rowHeight,
+          instruction,
+        });
+        top -= rowHeight;
+        height += rowHeight;
+        offset += rowHeight;
+      }
+    }
+    addBytes(band.end);
+    return { ...band, y: top, height, parts, sampledRows, sampledPcs };
+  });
 }
 
 export const towerHeight = 72;
@@ -91,7 +156,7 @@ export function expandMemory(
   );
 }
 
-function rangeAt<T extends { start: bigint; end: bigint }>(
+export function rangeAt<T extends { start: bigint; end: bigint }>(
   ranges: readonly T[],
   address: bigint,
 ) {
@@ -115,6 +180,8 @@ export function addressHeight(
   if (at === null) return null;
   const band = rangeAt(bands, at);
   if (!band) return null;
+  const sampledPc = instructionCenter && band.sampledPcs?.get(at);
+  if (typeof sampledPc === "number") return sampledPc;
   const part = band.parts && rangeAt(band.parts, at);
   const { start, end, height, top } = part ?? {
     ...band,
@@ -126,6 +193,10 @@ export function addressHeight(
 }
 
 export function addressAtHeight(band: MemoryBand, y: number) {
+  const sampledRow = band.sampledRows?.find(
+    ({ top, height }) => y <= top && y > top - height,
+  );
+  if (sampledRow) return sampledRow.pc;
   const part = band.parts?.find(
     ({ top, height }) => y <= top && y > top - height,
   );
