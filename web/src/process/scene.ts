@@ -417,8 +417,13 @@ export function createProcessScene(host: HTMLElement) {
     laidOutSampledBands = baseBands;
     instructionHeight = 22 / pixelsPerUnit();
     bands = expandSampledMemory(baseBands, groups, instructionHeight);
+    // A removed PC no longer provides an instruction row to center on.
     const nextAnchor =
-      anchor === undefined ? null : addressHeight(bands, anchor, true);
+      anchor === undefined ||
+      (anchorBand?.sampledPcs?.has(anchor) &&
+        !rangeAt(bands, anchor)?.sampledPcs?.has(anchor))
+        ? null
+        : addressHeight(bands, anchor, true);
     const main =
       latestTarget && sampledThreadPcs.get(latestTarget.summary.identity.pid);
     const firstPc = groups.find(({ pc }) => pc === main)?.pc ?? groups[0]?.pc;
@@ -426,7 +431,7 @@ export function createProcessScene(host: HTMLElement) {
       anchorHeight !== null && nextAnchor !== null
         ? oldCenter + nextAnchor - anchorHeight
         : (addressHeight(bands, firstPc, true) ?? towerHeight / 2);
-    if (!wasSampled && groups.length) cardOrigin = y;
+    if (cardOrigin === undefined && groups.length) cardOrigin = y;
     moveInstructionCamera(y);
     paintBands();
   }
