@@ -12,52 +12,11 @@
     <div id="error" role="alert" hidden></div>
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
-      <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span><div class="process-views" role="group" aria-label="Process view"><button type="button" id="view-tower" aria-pressed="true">Tower</button><button type="button" id="view-floor" aria-pressed="false">Memory floor</button></div></div></div>
+      <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span></div></div>
       <div class="legend" id="tower-legend"><i></i> Minor fault <i></i> Major fault</div>
       <div id="scene" aria-label="Process address space">
-        <div class="scene-tools"><button type="button" id="pc-instructions" aria-pressed="true">PC instructions</button><button id="fit">Fit scene</button><button id="front">Front view</button></div>
-        <section id="memory-window" aria-label="Memory contents" hidden>
-          <h2 id="memory-mapping"></h2>
-          <form id="memory-address-form">
-            <label for="memory-address">Address</label>
-            <input id="memory-address" autocomplete="off" spellcheck="false" required>
-            <button type="submit">Go</button>
-            <button type="button" id="memory-previous" aria-label="Previous 256 bytes">Previous</button>
-            <button type="button" id="memory-next" aria-label="Next 256 bytes">Next</button>
-            <button type="button" id="memory-refresh">Refresh</button>
-          </form>
-          <div id="memory-modes" role="group" aria-label="Memory display" hidden>
-            <button type="button" id="memory-assembly" aria-pressed="true">Disassembly</button>
-            <button type="button" id="memory-hex" aria-pressed="false">Hex</button>
-          </div>
-          <p id="memory-status" role="status"></p>
-          <pre id="memory-contents" aria-label="Memory data" tabindex="0" hidden></pre>
-        </section>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
-      <section id="floor" aria-label="Memory floor" hidden>
-        <div class="floor-toolbar">
-          <div class="floor-nav" role="group" aria-label="Memory floor navigation">
-            <button type="button" id="floor-overview" disabled>Overview</button>
-            <button type="button" id="floor-previous" aria-label="Previous memory page" disabled>←</button>
-            <button type="button" id="floor-next" aria-label="Next memory page" disabled>→</button>
-            <button type="button" id="floor-refresh" disabled>Refresh bytes</button>
-          </div>
-          <form id="floor-address-form">
-            <label for="floor-address">Address</label><input id="floor-address" placeholder="0x…" autocomplete="off" spellcheck="false" required><button type="submit">Go</button>
-          </form>
-          <select id="floor-thread" aria-label="Find a thread"><option value="">Find thread…</option></select>
-        </div>
-        <div id="floor-stage" aria-label="Address tiles and observed thread positions">
-          <div id="floor-labels"></div>
-          <output id="floor-pick" hidden></output>
-        </div>
-        <div class="floor-footer">
-          <output id="floor-range"></output>
-          <details id="floor-readable" hidden><summary>Copyable hexdump</summary><pre id="floor-dump"></pre></details>
-          <p id="floor-status" role="status"></p>
-        </div>
-      </section>
     </section>
   </main>
 </body>

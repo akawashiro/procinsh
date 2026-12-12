@@ -32,6 +32,10 @@ struct Instruction {
 
 #[derive(Deserialize, Serialize)]
 struct Disassembly {
+    #[serde(default, skip_serializing)]
+    preceding: Vec<u8>,
+    #[serde(skip_deserializing)]
+    previous_instructions: Vec<Instruction>,
     address: String,
     bytes: Vec<u8>,
     #[serde(skip_deserializing)]
@@ -44,6 +48,61 @@ fn append_error_disassembly(state: &mut Disassembly, detail: String) {
         Some(error) => format!("{error} {detail}"),
         None => detail,
     });
+}
+
+fn format_instruction(instruction: &capstone::Insn<'_>, current: bool) -> Instruction {
+    let mnemonic = instruction.mnemonic().unwrap_or("");
+    let operands = instruction.op_str().unwrap_or("");
+    let text = if operands.is_empty() {
+        mnemonic.into()
+    } else {
+        format!("{mnemonic} {operands}")
+    };
+    Instruction {
+        address: format!("0x{:016x}", instruction.address()),
+        bytes: instruction.bytes().to_vec(),
+        text,
+        current,
+    }
+}
+
+/// Prefer the most instructions, then the longest span ending exactly at PC.
+/// x86 instruction boundaries inferred this way are estimates.
+fn decode_previous(
+    decoder: &Capstone,
+    architecture: Architecture,
+    pc: u64,
+    prefix: &[u8],
+) -> Vec<Instruction> {
+    let step = match architecture {
+        Architecture::X86_64 => 1,
+        Architecture::Aarch64 => 4,
+    };
+    let limit = if step == 4 { 16 } else { 60 };
+    let mut best = Vec::new();
+    for count in (1..=limit / step).rev() {
+        let size = count * step;
+        if size > prefix.len() || size as u64 > pc {
+            continue;
+        }
+        let Ok(decoded) = decoder.disasm_count(&prefix[prefix.len() - size..], pc - size as u64, 4)
+        else {
+            continue;
+        };
+        if decoded.len() <= best.len()
+            || decoded.iter().map(|i| i.bytes().len()).sum::<usize>() != size
+        {
+            continue;
+        }
+        best = decoded
+            .iter()
+            .map(|instruction| format_instruction(instruction, false))
+            .collect();
+        if best.len() == 4 {
+            break;
+        }
+    }
+    best
 }
 
 /// Decode from the sampled PC, a known instruction boundary. Invalid bytes
@@ -82,24 +141,19 @@ fn decode_instructions(
             .mode(arch::arm64::ArchMode::Arm)
             .build()?,
     };
+    if mark_current {
+        state.previous_instructions =
+            decode_previous(&decoder, architecture, address, &state.preceding);
+    }
     let bytes = &state.bytes[..state.bytes.len().min(MAX_BYTES)];
     let decoded = decoder.disasm_count(bytes, address, max_instructions)?;
     let mut used = 0;
     for instruction in decoded.iter() {
         used += instruction.bytes().len();
-        let mnemonic = instruction.mnemonic().unwrap_or("");
-        let operands = instruction.op_str().unwrap_or("");
-        let text = if operands.is_empty() {
-            mnemonic.into()
-        } else {
-            format!("{mnemonic} {operands}")
-        };
-        state.instructions.push(Instruction {
-            address: format!("0x{:016x}", instruction.address()),
-            bytes: instruction.bytes().to_vec(),
-            text,
-            current: mark_current && state.instructions.is_empty(),
-        });
+        state.instructions.push(format_instruction(
+            instruction,
+            mark_current && state.instructions.is_empty(),
+        ));
     }
     if state.instructions.len() < max_instructions && used < bytes.len() {
         // Capstone does not distinguish invalid x86 encodings from an
@@ -131,6 +185,8 @@ pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
         )
     });
     let mut code = Disassembly {
+        preceding: Vec::new(),
+        previous_instructions: Vec::new(),
         address: format!("0x{:016x}", window.address),
         bytes: window.bytes,
         instructions: Vec::new(),
@@ -219,8 +275,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn context_ends_at_pc_and_preserves_current_instruction() {
+        for (arch, bytes, size) in [
+            (Architecture::X86_64, vec![0x90; 8], 1),
+            (Architecture::Aarch64, [0x1f, 0x20, 0x03, 0xd5].repeat(6), 4),
+        ] {
+            let mut code = empty_disassembly(0x1000);
+            code.preceding = bytes.clone();
+            code.bytes = bytes;
+            decode_disassembly(&mut code, Some(arch)).unwrap();
+            assert_eq!(code.previous_instructions.len(), 4);
+            assert_eq!(
+                code.previous_instructions[0].address,
+                format!("0x{:016x}", 0x1000 - 4 * size)
+            );
+            assert!(code.instructions[0].current);
+            assert!(code.previous_instructions.iter().all(|row| !row.current));
+        }
+        let mut code = empty_disassembly(0x1000);
+        code.preceding = vec![0x48, 0x89, 0xc0];
+        code.bytes = vec![0x90];
+        decode_disassembly(&mut code, Some(Architecture::X86_64)).unwrap();
+        assert_eq!(code.previous_instructions[0].bytes, code.preceding);
+        code.preceding = vec![0x0f];
+        decode_disassembly(&mut code, Some(Architecture::X86_64)).unwrap();
+        assert!(code.previous_instructions.is_empty());
+    }
+
     fn empty_disassembly(address: u64) -> Disassembly {
         Disassembly {
+            preceding: Vec::new(),
+            previous_instructions: Vec::new(),
             address: format!("0x{address:016x}"),
             bytes: Vec::new(),
             instructions: Vec::new(),
@@ -231,6 +317,7 @@ mod tests {
     fn decodes_initial_and_polled_observations_from_native_instruction_bytes() {
         let code = crate::ipc::acquisition::InstructionBytes {
             address: 0x1000,
+            preceding: vec![0x90],
             bytes: vec![144, 72, 139],
             error: Some("Partial read.".into()),
         };
@@ -269,6 +356,8 @@ mod tests {
             let samples = &value["live_samples"];
             assert_eq!(samples[0]["tid"], 123);
             let code = &samples[0]["disassembly"];
+            assert_eq!(code["previous_instructions"][0]["text"], "nop");
+            assert!(code.get("preceding").is_none());
             assert_eq!(code["address"], "0x0000000000001000");
             assert_eq!(code["bytes"], serde_json::json!([144, 72, 139]));
             assert_eq!(
