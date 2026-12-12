@@ -7,9 +7,11 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 ## Screenshots
 
+<img src="./images/procinsh_movie.gif" alt="Animated tour of the Space view" width="800">
+
 <img src="./images/procinsh_space.png" alt="Space view of Linux processes and their connections in the Chromium replay" width="800">
 
-<img src="./images/procinsh_process.png" alt="Process details showing live activity charts, the 3D address space, and a thread card" width="800">
+<img src="./images/procinsh_multi_host.png" alt="Space view with multiple connected hosts" width="800">
 
 ## Usage
 
