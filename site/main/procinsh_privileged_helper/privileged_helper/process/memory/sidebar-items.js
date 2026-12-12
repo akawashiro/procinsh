@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_READ","WINDOW_SIZE"],"fn":["acquire_memory_window","enable_privacy","privacy_enabled","read_process_memory"],"static":["PRIVACY"]};
