@@ -17,7 +17,7 @@ export interface SampledInstructionGroup {
   rows: readonly InstructionRow[];
 }
 
-interface SampledInstructionRow extends MemoryPart {
+export interface SampledInstructionRow extends MemoryPart {
   pc: bigint;
   instruction: InstructionRow;
 }
