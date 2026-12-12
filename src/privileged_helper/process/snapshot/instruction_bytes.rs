@@ -17,6 +17,7 @@ use crate::ipc::acquisition::InstructionBytes;
 
 fn empty_instruction_bytes(address: u64) -> InstructionBytes {
     InstructionBytes {
+        preceding: Vec::new(),
         address,
         bytes: Vec::new(),
         error: None,
@@ -51,6 +52,14 @@ pub(super) fn capture_instruction_bytes(
         }
         Err(error) => result.error = Some(format!("Could not read instruction bytes: {error:#}")),
     }
+    // A partial prefix lacks the bytes adjacent to the PC.
+    let length = (rip - map.start).min(60);
+    if length > 0
+        && let Ok(bytes) = memory::read_process_memory(pid, rip - length, length as usize)
+        && bytes.len() == length as usize
+    {
+        result.preceding = bytes;
+    }
     result
 }
 
@@ -68,8 +77,12 @@ mod tests {
         .unwrap();
         let id =
             crate::privileged_helper::process::read_process_id(std::process::id() as i32).unwrap();
-        let code = super::capture_instruction_bytes(id, address, &[map]);
+        let code = super::capture_instruction_bytes(id, address, std::slice::from_ref(&map));
         assert_eq!(code.bytes.len(), 2);
+        assert!(code.preceding.is_empty());
+        let second = super::capture_instruction_bytes(id, address + 1, &[map]);
+        assert_eq!(second.preceding, [0x55]);
+        assert_eq!(second.bytes, [0xc3]);
         bytes.fill(0x90);
         assert_eq!(code.bytes, [0x55, 0xc3]);
         assert!(

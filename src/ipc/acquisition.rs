@@ -67,6 +67,7 @@ pub(crate) struct MemoryMaps {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct InstructionBytes {
+    pub(crate) preceding: Vec<u8>,
     pub(crate) address: u64,
     pub(crate) bytes: Vec<u8>,
     pub(crate) error: Option<String>,
@@ -262,6 +263,7 @@ crate::ipc::codec::wire_struct!(MemoryMaps {
 });
 
 crate::ipc::codec::wire_struct!(InstructionBytes {
+    preceding,
     address,
     bytes,
     error

@@ -6,14 +6,10 @@ import {
   type SampledInstructionGroup,
 } from "./address-space.js";
 
-export const memoryWindowSize = 256n;
-const maxWindows = 16;
-
 export interface InstructionRow {
   start: bigint;
   end: bigint;
   text: string;
-  separate: boolean;
 }
 
 export function sampledInstructions(
@@ -44,12 +40,26 @@ export function sampledInstructions(
     threadPcs.set(sample.tid, pc);
     const rows =
       code && parseAddress(code.address) === pc
-        ? instructionRows(code, band.end, 8)
+        ? instructionRows(code, band.end, 5)
         : [];
     if (!rows.length) {
       if (!code?.error)
         errors.set(sample.tid, "No instructions available at the sampled PC");
       continue;
+    }
+    for (const instruction of (code?.previous_instructions ?? [])
+      .slice(-4)
+      .reverse()) {
+      const start = parseAddress(instruction.address);
+      const end = rows[0].start;
+      if (
+        start === null ||
+        start < band.start ||
+        start >= end ||
+        start + BigInt(instruction.bytes.length) !== end
+      )
+        break;
+      rows.unshift({ start, end, text: instruction.text });
     }
     const previous = groups.get(pc);
     if (
@@ -115,35 +125,8 @@ export function instructionRows(
       start: address,
       end: next,
       text: instruction.text,
-      separate: false,
     });
     if (rows.length >= maxRows) break;
   }
   return rows;
-}
-
-export function extendInstructionWindows(
-  windows: readonly InstructionRow[][],
-  rows: InstructionRow[],
-  edge: "before" | "after",
-  architecture: ProcessMemoryWindow["architecture"],
-): InstructionRow[][] {
-  if (!rows.length) return [...windows];
-  const next = windows[0]?.[0].start;
-  const previous = windows.at(-1)?.at(-1)?.end;
-  if (
-    edge === "before" &&
-    next !== undefined &&
-    (architecture === "x86_64" || rows.at(-1)?.end !== next)
-  ) {
-    windows = [
-      [{ ...windows[0][0], separate: true }, ...windows[0].slice(1)],
-      ...windows.slice(1),
-    ];
-  }
-  if (edge === "after" && previous !== undefined && rows[0].start !== previous)
-    rows = [{ ...rows[0], separate: true }, ...rows.slice(1)];
-  return edge === "before"
-    ? [rows, ...windows].slice(0, maxWindows)
-    : [...windows, rows].slice(-maxWindows);
 }

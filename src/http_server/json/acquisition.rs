@@ -115,6 +115,7 @@ impl serde::Serialize for crate::ipc::acquisition::MemoryMaps {
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::acquisition::InstructionBytes")]
 struct InstructionBytesJson {
+    preceding: Vec<u8>,
     #[serde(serialize_with = "crate::http_server::model::memory::hex")]
     address: u64,
     bytes: Vec<u8>,

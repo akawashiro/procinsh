@@ -66,8 +66,10 @@ export function expandSampledMemory(
     ) {
       if (group.pc < start || !group.rows.length) continue;
       addBytes(group.pc);
-      sampledPcs.set(group.pc, top - rowHeight / 2);
+
       for (const instruction of group.rows) {
+        if (instruction.start === group.pc)
+          sampledPcs.set(group.pc, top - rowHeight / 2);
         sampledRows.push({
           pc: group.pc,
           start: instruction.start,
@@ -96,64 +98,6 @@ export function layoutMemory(maps: readonly SmapsEntry[]): MemoryBand[] {
     y: towerHeight - ((z + h) / 8) * towerHeight,
     height: (h / 8) * towerHeight,
   }));
-}
-
-export function sameMapping(a: MemoryBand, b: MemoryBand) {
-  return (
-    a.start === b.start &&
-    a.end === b.end &&
-    a.map.readable === b.map.readable &&
-    a.map.executable === b.map.executable &&
-    a.map.writable === b.map.writable &&
-    a.map.private === b.map.private &&
-    a.map.file_offset === b.map.file_offset &&
-    a.map.inode === b.map.inode &&
-    a.map.pathname === b.map.pathname &&
-    a.map.device.major === b.map.device.major &&
-    a.map.device.minor === b.map.device.minor
-  );
-}
-
-export function expandMemory(
-  bands: readonly MemoryBand[],
-  index: number,
-  rows: readonly InstructionRow[],
-  rowHeight: number,
-): MemoryBand[] {
-  const band = bands[index];
-  const parts: MemoryPart[] = [];
-  let top = band.y + band.height;
-  let start = band.start;
-  function add(end: bigint, height: number, instruction?: InstructionRow) {
-    parts.push({ start, end, top, height, instruction });
-    top -= height;
-    start = end;
-  }
-  function gap(end: bigint) {
-    if (end > start)
-      add(
-        end,
-        Math.max(
-          rowHeight,
-          band.height * (Number(end - start) / Number(band.end - band.start)),
-        ),
-      );
-  }
-  for (const row of rows) {
-    gap(row.start);
-    if (row.separate && parts.at(-1)?.instruction)
-      add(row.start, rowHeight / 2);
-    add(row.end, rowHeight, row);
-  }
-  gap(band.end);
-  const delta = band.y - top;
-  return bands.map((item, i) =>
-    i < index
-      ? item
-      : i === index
-        ? { ...item, y: top, height: item.height + delta, parts }
-        : { ...item, y: item.y - delta },
-  );
 }
 
 export function rangeAt<T extends { start: bigint; end: bigint }>(
@@ -211,12 +155,6 @@ export function addressAtHeight(band: MemoryBand, y: number) {
     start +
     (BigInt(Math.floor(fraction * scale)) * (end - start)) / BigInt(scale);
   return address < end ? address : end - 1n;
-}
-
-export function mappingName(pathname: string | null) {
-  if (!pathname) return "[anonymous]";
-  if (pathname.startsWith("[")) return pathname;
-  return pathname.slice(pathname.lastIndexOf("/") + 1);
 }
 
 export function mappingDescription({ map, start, end }: MemoryBand) {

@@ -254,6 +254,12 @@ export interface ThreadSample {
     }[];
   }[];
   disassembly: {
+    previous_instructions?: {
+      address: string;
+      bytes: number[];
+      text: string;
+      current: boolean;
+    }[];
     address: string;
     bytes: number[];
     error: string | null;

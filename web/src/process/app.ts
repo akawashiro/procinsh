@@ -5,52 +5,28 @@ import { hostUrl, mountHostControls, withHost } from "../shared/hosts.js";
 import { errorMessage } from "../shared/api.js";
 import { ProcessDataStore } from "./data.js";
 import { createProcessScene } from "./scene.js";
-import { createMemoryFloor } from "./floor.js";
+
 import type { ProcessSceneSample } from "../shared/api-types.js";
 const el = (id: string) => document.getElementById(id)!;
 let scene: ReturnType<typeof createProcessScene> | undefined;
 let recentActivity: ProcessSceneSample | undefined;
-let floorSelected =
-  new URLSearchParams(location.search).get("view") === "floor";
-
-function setView(nextFloor: boolean) {
-  if (floorSelected !== nextFloor) {
-    scene?.dispose();
-    scene = undefined;
-    floorSelected = nextFloor;
-  }
-  el("view-floor").setAttribute("aria-pressed", String(floorSelected));
-  el("view-tower").setAttribute("aria-pressed", String(!floorSelected));
-  el("scene").hidden = el("tower-legend").hidden = floorSelected;
-  el("floor").hidden = !floorSelected;
-  const url = new URL(location.href);
-  if (floorSelected) url.searchParams.set("view", "floor");
-  else if (url.searchParams.get("view") === "floor")
-    url.searchParams.delete("view");
-  if (url.href !== location.href) history.replaceState(null, "", url);
-}
-
 function renderView() {
   const target = data.target;
   if (!target) return;
   try {
-    const read = data.readMemory.bind(data);
     const first = !scene;
-    scene ??= floorSelected
-      ? createMemoryFloor(el("floor"), read)
-      : createProcessScene(el("scene"), read);
+    scene ??= createProcessScene(el("scene"));
     scene.update(target);
     if (first && recentActivity) scene.updateActivity(recentActivity);
   } catch (error) {
-    el(floorSelected ? "floor-status" : "scene-status").textContent =
-      errorMessage(error);
+    el("scene-status").textContent = errorMessage(error);
   }
 }
 
 const data = new ProcessDataStore({
   identity(id) {
     history.replaceState(null, "", processUrl(id, data.host));
-    setView(floorSelected);
+
     syncSpaceLink();
   },
   reset() {
@@ -106,15 +82,6 @@ addEventListener("pageshow", (event) => {
     } else data.resume(location.pathname, location.search);
   }
 });
-el("view-tower").onclick = () => {
-  setView(false);
-  renderView();
-};
-el("view-floor").onclick = () => {
-  setView(true);
-  renderView();
-};
-setView(floorSelected);
 void data.start(location.pathname, location.search);
 syncSpaceLink();
 watchMasked();
