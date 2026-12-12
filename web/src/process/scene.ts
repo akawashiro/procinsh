@@ -28,7 +28,7 @@ import {
   sampledInstructions,
 } from "./instructions.js";
 
-const towerSide = 5;
+const towerSide = 8;
 const towerEdge = towerSide / 2;
 interface Box {
   center: THREE.Vector3;
@@ -62,6 +62,9 @@ export function createProcessScene(host: HTMLElement) {
   const world = new THREE.Scene();
   world.background = new THREE.Color(0x0b131b);
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
+  let yaw = 0.38;
+  let pitch = 0.12;
+  let centerY = towerHeight / 2;
   const labels = new CSS3DRenderer();
   labels.domElement.className = "labels";
   host.prepend(renderer.domElement, labels.domElement);
@@ -355,11 +358,13 @@ export function createProcessScene(host: HTMLElement) {
     return Math.max(1, host.clientWidth * 0.57 - 20);
   }
   function positionInstructionCamera() {
-    const y = camera.position.y;
+    // Orbit around the center of the front face. Offset along camera right
+    // so the column stays beside the thread cards at every angle.
     const x =
       (host.clientWidth - instructionWidth() - 20) / (2 * pixelsPerUnit());
-    camera.position.set(x, y, 150);
-    camera.lookAt(x, y, 0);
+    camera.rotation.set(-pitch, yaw, 0, "YXZ");
+    camera.position.set(x, 0, 150).applyQuaternion(camera.quaternion);
+    camera.position.add(vec(0, centerY, towerEdge));
     camera.updateMatrixWorld();
   }
   function moveInstructionCamera(y: number) {
@@ -369,7 +374,7 @@ export function createProcessScene(host: HTMLElement) {
       ? addressHeight(bands, first.pc, true)!
       : towerHeight / 2;
     const lower = last ? addressHeight(bands, last.pc, true)! : upper;
-    camera.position.y = THREE.MathUtils.clamp(y, lower, upper);
+    centerY = THREE.MathUtils.clamp(y, lower, upper);
     positionInstructionCamera();
     dirty = true;
   }
@@ -389,7 +394,7 @@ export function createProcessScene(host: HTMLElement) {
       sameSampledInstructions(sampledGroups, groups)
     )
       return;
-    const oldCenter = camera.position.y;
+    const oldCenter = centerY;
     const wasSampled = sampledGroups.length > 0;
     const anchorY = oldCenter;
     const distance = ({ y, height }: MemoryBand) =>
@@ -421,8 +426,14 @@ export function createProcessScene(host: HTMLElement) {
   sizeViewport();
   function paintInstructionView() {
     const ppu = pixelsPerUnit();
-    const top = camera.position.y + camera.top / camera.zoom;
-    const bottom = camera.position.y + camera.bottom / camera.zoom;
+    // Include rows whose tilted corners reach the viewport.
+    const halfHeight =
+      (camera.top +
+        (Math.abs(Math.sin(pitch) * Math.sin(yaw)) * instructionWidth()) /
+          (2 * ppu)) /
+      Math.cos(pitch);
+    const top = centerY + halfHeight;
+    const bottom = centerY - halfHeight;
     const width = instructionWidth();
     const keep = new Set<string>();
     function paintRow(index: string, part: MemoryPart, pc?: bigint) {
@@ -488,8 +499,10 @@ export function createProcessScene(host: HTMLElement) {
       const target = panel.getBoundingClientRect();
       const endY = target.top + 12;
       if (endY < sidebar.top || endY > sidebar.bottom) continue;
-      const startX = width + 10;
-      const startY = (top - y) * ppu;
+      const edge = vec(width / (2 * ppu), y, towerEdge).project(camera);
+      if (Math.abs(edge.y) > 1) continue;
+      const startX = ((edge.x + 1) * viewport.width) / 2;
+      const startY = ((1 - edge.y) * viewport.height) / 2;
       const dx = target.left - viewport.left - startX;
       const dy = endY - viewport.top - startY;
       const line = document.createElement("span");
@@ -519,9 +532,7 @@ export function createProcessScene(host: HTMLElement) {
         : event.deltaMode === 2
           ? host.clientHeight
           : 1;
-    moveInstructionCamera(
-      camera.position.y - (event.deltaY * unit) / pixelsPerUnit(),
-    );
+    moveInstructionCamera(centerY - (event.deltaY * unit) / pixelsPerUnit());
   }
 
   function keyInstructions(event: KeyboardEvent) {
@@ -531,42 +542,15 @@ export function createProcessScene(host: HTMLElement) {
     ];
     if (step === undefined) return;
     event.preventDefault();
-    moveInstructionCamera(camera.position.y - step * instructionHeight);
+    moveInstructionCamera(centerY - step * instructionHeight);
   }
 
-  let instructionTouchY: number | undefined;
-  function startInstructionTouch(event: TouchEvent) {
-    instructionTouchY =
-      sampledGroups.length &&
-      event.touches.length === 1 &&
-      (event.target === canvas ||
-        (event.target instanceof Element &&
-          event.target.matches(".instruction-row")))
-        ? event.touches[0].clientY
-        : undefined;
-  }
-  function moveInstructionTouch(event: TouchEvent) {
-    if (
-      !sampledGroups.length ||
-      instructionTouchY === undefined ||
-      event.touches.length !== 1
-    )
-      return;
-    event.preventDefault();
-    const y = event.touches[0].clientY;
-    moveInstructionCamera(
-      camera.position.y + (y - instructionTouchY) / pixelsPerUnit(),
-    );
-    instructionTouchY = y;
-  }
   host.tabIndex = 0;
   host.addEventListener("wheel", wheelInstructions, {
     capture: true,
     passive: false,
   });
   host.addEventListener("keydown", keyInstructions);
-  host.addEventListener("touchstart", startInstructionTouch);
-  host.addEventListener("touchmove", moveInstructionTouch, { passive: false });
 
   function hit(event: PointerEvent): ScenePick | undefined {
     pointRay(event.clientX, event.clientY);
@@ -589,28 +573,70 @@ export function createProcessScene(host: HTMLElement) {
     pick.hidden = !item;
     pick.textContent = item?.title ?? "";
   }
-  let downX = 0,
-    downY = 0;
-  const down = (e: PointerEvent) => {
-    downX = e.clientX;
-    downY = e.clientY;
-  };
-  const up = (e: PointerEvent) => {
+  let drag:
+    | {
+        id: number;
+        center: number;
+        x: number;
+        y: number;
+        yaw: number;
+        pitch: number;
+        rotated: boolean;
+      }
+    | undefined;
+  const down = (event: PointerEvent) => {
     if (
-      Math.hypot(e.clientX - downX, e.clientY - downY) < 5 &&
-      e.target === renderer.domElement
-    ) {
-      const item = hit(e);
-      pinned = item;
-      showPick(pinned);
-      if (item?.tid !== undefined) focus(item.tid);
+      !event.isPrimary ||
+      event.button !== 0 ||
+      !(event.target instanceof Element) ||
+      event.target.closest(".instruction-threads")
+    )
+      return;
+    drag = {
+      id: event.pointerId,
+      center: centerY,
+      x: event.clientX,
+      y: event.clientY,
+      yaw,
+      pitch,
+      rotated: false,
+    };
+    host.setPointerCapture(event.pointerId);
+  };
+  const cancelDrag = () => {
+    drag = undefined;
+    host.classList.remove("rotating");
+  };
+  const up = (event: PointerEvent) => {
+    if (drag?.id !== event.pointerId) return;
+    const click = !drag.rotated;
+    cancelDrag();
+    if (!click) return;
+    pinned = hit(event);
+    showPick(pinned);
+    if (pinned?.tid !== undefined) focus(pinned.tid);
+  };
+  const move = (event: PointerEvent) => {
+    if (drag?.id !== event.pointerId) {
+      showPick(event.target === canvas ? (hit(event) ?? pinned) : pinned);
+      return;
+    }
+    const dx = event.clientX - drag.x,
+      dy = event.clientY - drag.y;
+    if (!drag.rotated && Math.hypot(dx, dy) < 5) return;
+    drag.rotated = true;
+    host.classList.add("rotating");
+    showPick(undefined);
+    yaw = THREE.MathUtils.clamp(drag.yaw - dx * 0.006, -0.95, 0.95);
+    if (event.pointerType === "touch") {
+      moveInstructionCamera(drag.center + dy / pixelsPerUnit());
+    } else {
+      pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.32, 0.32);
+      positionInstructionCamera();
+      dirty = true;
     }
   };
-  const move = (e: PointerEvent) => {
-    const b =
-      e.target === renderer.domElement && !e.buttons ? hit(e) : undefined;
-    showPick(b ?? pinned);
-  };
+  host.addEventListener("lostpointercapture", cancelDrag);
   const leave = () => showPick(pinned);
   host.addEventListener("pointerleave", leave);
   host.addEventListener("pointerdown", down);
@@ -690,8 +716,6 @@ export function createProcessScene(host: HTMLElement) {
       connectors.remove();
       host.removeEventListener("wheel", wheelInstructions, true);
       host.removeEventListener("keydown", keyInstructions);
-      host.removeEventListener("touchstart", startInstructionTouch);
-      host.removeEventListener("touchmove", moveInstructionTouch);
       renderer.setAnimationLoop(null);
       resize.disconnect();
       pulseMesh.dispose();
@@ -701,6 +725,7 @@ export function createProcessScene(host: HTMLElement) {
       renderer.dispose();
       renderer.domElement.remove();
       labels.domElement.remove();
+      host.removeEventListener("lostpointercapture", cancelDrag);
       host.removeEventListener("pointerdown", down);
       host.removeEventListener("pointerup", up);
       host.removeEventListener("pointermove", move);

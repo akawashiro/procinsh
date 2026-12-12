@@ -86,5 +86,5 @@ h1{font-size:20px;margin:2px 0}.command{overflow:hidden;white-space:nowrap;text-
 .instruction-gap {
   background: repeating-linear-gradient(-48deg, #314958, #314958 2px, #162530 2px, #162530 8px);
 }
-#scene canvas{touch-action:none}
-.instruction-row{touch-action:pan-x}
+#scene canvas,.instruction-row{touch-action:none;cursor:grab;user-select:none}
+#scene.rotating canvas,#scene.rotating .instruction-row{cursor:grabbing}

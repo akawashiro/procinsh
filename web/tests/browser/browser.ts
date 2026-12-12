@@ -353,9 +353,10 @@ try {
     if (!document.querySelector('.thread-card[data-tid="987654"]').textContent.includes('Sample read failed'))
       throw Error('A failed decode should be visible on its thread');
     const prior = document.querySelector('[data-address="0x10fc"]');
-    if(!prior?.textContent.includes('Estimated') || prior.getBoundingClientRect().top >= row('0x10fd').getBoundingClientRect().top)
-      throw Error('Estimated instruction should precede current PC');
-    if(Math.abs(parseFloat(shared[0].style.top) - viewport.clientHeight/2)>1) throw Error('PC should be centered');
+    if(prior?.textContent !== 'nop' || prior.getBoundingClientRect().top >= row('0x10fd').getBoundingClientRect().top)
+      throw Error('Previous instruction should precede current PC');
+    const face = row('0x10fd').getBoundingClientRect();
+    if(Math.abs(face.top + face.height/2 - viewport.getBoundingClientRect().top - viewport.clientHeight/2)>1) throw Error('PC should be centered');
     const y = row('0x10fd').getBoundingClientRect().top;
     send('process_scene', {process_id:target.summary.identity, captured_at:target.observation.timestamp + 5,
       pcs:[{tid:main,pc:'0x1100'}], page_faults:{pages:[], unavailable_threads:0, lost:0}});
@@ -412,9 +413,41 @@ try {
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     if (block.length !== 9 || block[4] !== row('0x1080'))
       throw Error('Expected four instructions on either side of the current PC');
-    send('observation', original);
-    await paint();
   })()`);
+  const face = await evaluate<{ x: number; y: number; width: number }>(`(() => {
+    const r=document.querySelector('.instruction-current').getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2,width:r.width};
+  })()`);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: face.x,
+    y: face.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: face.x - 80,
+    y: face.y + 12,
+    buttons: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: face.x - 80,
+    y: face.y + 12,
+    button: "left",
+  });
+  await waitFor(
+    `(() => {
+    const r=document.querySelector('.instruction-current').getBoundingClientRect();
+    const line=document.querySelector('.instruction-connectors span');
+    const bounds=document.querySelector('#scene').getBoundingClientRect();
+    return r.width < ${face.width} * 0.85 && line &&
+      Math.abs(bounds.left+parseFloat(line.style.left)-r.right)<2 &&
+      Math.abs(bounds.top+parseFloat(line.style.top)-(r.bottom-11))<2;
+  })()`,
+    "drag rotates the instruction surface and its PC connector together",
+  );
   assert.equal(
     await evaluate(
       "getComputedStyle(document.querySelector('#target-name')).fontSize",

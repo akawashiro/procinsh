@@ -59,11 +59,7 @@ export function sampledInstructions(
         start + BigInt(instruction.bytes.length) !== end
       )
         break;
-      const text =
-        sample.architecture === "x86_64"
-          ? "Estimated · " + instruction.text
-          : instruction.text;
-      rows.unshift({ start, end, text });
+      rows.unshift({ start, end, text: instruction.text });
     }
     const previous = groups.get(pc);
     if (
