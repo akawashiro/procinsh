@@ -61,7 +61,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   annotations.add(instructionLayer);
   const visibleRows = new Map<string, CSS3DObject>();
   const threadsView = createThreadColumn(focus, inspector.inspect);
-  const { threadColumn, cards } = threadsView;
+  const { threadColumn, cards, stackList } = threadsView;
+  stackList.onscroll = () => {
+    dirty = true;
+  };
+  const snapshotLink = host.querySelector<SVGPathElement>("#snapshot-link")!;
+  const lens = host.querySelector<HTMLElement>("#lens")!;
   const connectors = document.createElement("div");
   connectors.className = "instruction-connectors";
   connectors.setAttribute("aria-hidden", "true");
@@ -71,6 +76,10 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   cardPlane.element.append(connectors, threadColumn);
   annotations.add(cardPlane);
   let cardOrigin: number | undefined;
+  let codeWidth = 0,
+    codeCenter = 0,
+    stackWidth = 0,
+    gap = 0;
   let panX = 0;
   const cardResize = new ResizeObserver(() => {
     dirty = true;
@@ -105,6 +114,20 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const width = host.clientWidth,
       height = host.clientHeight;
     if (!width || !height) return;
+    // Lay out both columns from the same edges so the untransformed
+    // snapshot occupies the instruction column at the default zoom.
+    const narrow = width < 760;
+    const left = Math.round(width * (narrow ? 0.125 : 0.27));
+    const right = width - Math.round(width * 0.015);
+    codeWidth = 2 * Math.round((width * (narrow ? 0.45 : 0.36)) / 2);
+    codeCenter = right - codeWidth / 2;
+    gap = Math.round(width * 0.045);
+    stackWidth = right - codeWidth - gap - left;
+    host.style.setProperty("--code-left", right - codeWidth + "px");
+    host.style.setProperty("--code-width", codeWidth + "px");
+    threadColumn.style.left = -(stackWidth + gap) + "px";
+    threadColumn.style.width = stackWidth + "px";
+    threadColumn.style.top = -height / 2 + 36 + "px";
     camera.left = (-36 * width) / height;
     camera.right = -camera.left;
     camera.top = 36;
@@ -196,21 +219,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function pixelsPerUnit() {
     return host.clientHeight / (camera.top - camera.bottom);
   }
-  function instructionWidth() {
-    return (
-      2 *
-      Math.round(
-        (host.clientWidth * (host.clientWidth < 760 ? 0.48 : 0.37)) / 2,
-      )
-    );
-  }
-  function planeCenter() {
-    return Math.round(
-      host.clientWidth * (host.clientWidth < 760 ? 0.365 : 0.456),
-    );
-  }
   function positionInstructionCamera() {
-    const x = (host.clientWidth / 2 - planeCenter()) / pixelsPerUnit();
+    const x = (host.clientWidth / 2 - codeCenter) / pixelsPerUnit();
     camera.rotation.set(-pitch, yaw, 0, "YXZ");
     camera.position
       .set(x / camera.zoom + panX, 0, 150)
@@ -286,12 +296,10 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     // Include rows whose tilted corners reach the viewport.
     const halfHeight =
       (camera.top / camera.zoom +
-        (Math.abs(Math.sin(pitch) * Math.sin(yaw)) * instructionWidth()) /
-          (2 * ppu)) /
+        (Math.abs(Math.sin(pitch) * Math.sin(yaw)) * codeWidth) / (2 * ppu)) /
       Math.cos(pitch);
     const top = centerY + halfHeight;
     const bottom = centerY - halfHeight;
-    const width = instructionWidth();
     const keep = new Set<string>();
     const pcInFocus = selectedPc();
     function paintRow(
@@ -333,7 +341,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
         row.dataset.module =
           moduleName + (n > 1 ? "   ·   " + n + " threads" : "");
       }
-      row.style.width = `${width}px`;
+      row.style.width = `${codeWidth}px`;
       row.style.height = part.height * ppu + "px";
       object.scale.setScalar(1 / ppu);
       object.position.set(0, part.top - part.height / 2, 0);
@@ -356,35 +364,67 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       visibleRows.delete(index);
     }
     const origin = cardOrigin ?? towerHeight / 2;
-    cardPlane.position.set(width / (2 * ppu), origin, 0);
+    cardPlane.position.set(-codeWidth / (2 * ppu), origin, 0);
     cardPlane.scale.setScalar(1 / ppu);
-    const gap = Math.round(host.clientWidth * 0.045);
-    threadColumn.style.left = gap + "px";
-    threadColumn.style.width =
-      host.clientWidth * (host.clientWidth < 760 ? 0.33 : 0.3) + "px";
-    threadColumn.style.top = -host.clientHeight / 2 + 36 + "px";
     const lines: HTMLElement[] = [];
-    const cardX = (width / 2 + gap) / ppu;
+    const cardX = -(codeWidth / 2 + gap) / ppu;
     const columnTop = threadColumn.offsetTop;
+    const reading = inspector.address !== undefined;
+    const frame = reading
+      ? stackList.querySelector<HTMLElement>("[aria-current]")
+      : (stackList.firstElementChild as HTMLElement | null);
+    // Follow the actual row, including recursive calls at identical addresses.
+    // Once the live sample replaces that row the snapshot stands on its own.
+    const frameY =
+      frame && frame.offsetTop + frame.offsetHeight / 2 - stackList.scrollTop;
+    const visibleFrame =
+      frameY != null && frameY >= 0 && frameY <= stackList.clientHeight;
+    let destination;
+    snapshotLink.removeAttribute("d");
+    function projectCard(x: number, y: number) {
+      const p = vec(x, origin - y / ppu, 0).project(camera);
+      return {
+        x: ((1 + p.x) * host.clientWidth) / 2,
+        y: ((1 - p.y) * host.clientHeight) / 2,
+      };
+    }
     for (const [tid, panel] of cards) {
+      const selected = Number(tid) === selectedTid;
       const at = sampledThreadPcs.get(Number(tid));
-      if (at === undefined) continue;
+      if (!selected && (reading || at === undefined)) continue;
+      const endY =
+        columnTop +
+        panel.offsetTop +
+        (selected && visibleFrame
+          ? panel.clientTop + stackList.offsetTop + frameY
+          : 20);
+      if (selected && (!reading || visibleFrame)) {
+        destination = projectCard(cardX - stackWidth / ppu, endY);
+        if (reading) {
+          const start = projectCard(cardX, endY);
+          const x = lens.offsetLeft;
+          const y = host.clientHeight / 2;
+          if (start.x < x && start.y > 0 && start.y < host.clientHeight) {
+            const mid = (start.x + x) / 2;
+            snapshotLink.setAttribute(
+              "d",
+              `M ${start.x} ${start.y} C ${mid} ${start.y} ${mid} ${y} ${x} ${y}`,
+            );
+          }
+        }
+      }
+      if (reading || at === undefined) continue;
       const y = rangeAt(bands, at)?.sampledPcs?.get(at);
       if (y === undefined) continue;
       const startY = (origin - y) * ppu;
-      const dx = gap;
-      const endY = columnTop + panel.offsetTop + 20;
+      const dx = -gap;
       // Threads sharing a PC can extend far beyond the viewport. Only
       // draw a branch when its endpoint on the card is in view.
       const end = vec(cardX, origin - endY / ppu, 0).project(camera);
-      if (
-        Number(tid) !== selectedTid &&
-        (Math.abs(end.y) > 1 || Math.abs(end.x) > 1)
-      )
-        continue;
+      if (!selected && (Math.abs(end.y) > 1 || Math.abs(end.x) > 1)) continue;
       const dy = endY - startY;
       const line = document.createElement("span");
-      line.classList.toggle("selected", Number(tid) === selectedTid);
+      line.classList.toggle("selected", selected);
       line.dataset.tid = tid;
       line.dataset.pc = `0x${at.toString(16)}`;
       line.style.left = "0";
@@ -394,23 +434,13 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       lines.push(line);
     }
     connectors.replaceChildren(...lines);
-    const y = selectedHeight();
-    const start =
-      y === undefined
-        ? undefined
-        : vec(-width / (2 * ppu), y, 0).project(camera);
     tower.annotate(
       yaw,
       pitch,
       pcInFocus,
       inspector.stackPointer,
       inspector.address,
-      inspector.address !== undefined
-        ? { x: host.clientWidth * 0.28, y: host.clientHeight / 2 }
-        : start && {
-            x: ((1 + start.x) * host.clientWidth) / 2,
-            y: ((1 - start.y) * host.clientHeight) / 2,
-          },
+      destination,
     );
   }
 
@@ -421,7 +451,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     camera.zoom = THREE.MathUtils.clamp(zoom, 0.1, 6);
     camera.updateProjectionMatrix();
     const delta = 1 / old - 1 / camera.zoom;
-    const right = (x - rect.left - planeCenter()) * delta - dx / old;
+    const right = (x - rect.left - codeCenter) * delta - dx / old;
     const up = (rect.top + rect.height / 2 - y) * delta + dy / old;
     // A vertical world displacement projects onto camera up by cos(pitch).
     panX += right / pixelsPerUnit();
@@ -479,7 +509,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       event.preventDefault();
       const rect = host.getBoundingClientRect();
       zoomAt(
-        rect.left + planeCenter(),
+        rect.left + codeCenter,
         rect.top + rect.height / 2,
         camera.zoom * (event.key === "-" ? 0.8 : 1.25),
       );
@@ -687,6 +717,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       resize.disconnect();
       inspector.dispose();
       threadsView.dispose();
+      stackList.onscroll = null;
       tower.dispose();
       labels.domElement.remove();
       host.removeEventListener("contextmenu", contextMenu);

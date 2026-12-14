@@ -47,7 +47,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 #scene-status,#pick,#no-code{position:absolute;z-index:2;pointer-events:none;font:12px/1.5 var(--mono)}
 #scene-status{left:14px;bottom:0;color:#ebc38c;max-width:85%;background:#0b131be6}
 #pick{left:14px;bottom:32px;padding:8px 12px;border:1px solid #487585;border-radius:6px;background:#101e2bf5;max-width:calc(100% - 28px);overflow-wrap:anywhere;white-space:pre-line}
-#no-code{top:50%;left:30%;width:32%;text-align:center;color:#95acbf}
+#no-code{top:50%;left:var(--code-left);width:var(--code-width);text-align:center;color:#95acbf}
 .instruction-row{
   display:flex;align-items:center;padding:0 12px;white-space:pre;
   font:13px var(--mono);color:#dae9f8;background:#112434;
@@ -66,7 +66,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .instruction-current.in-focus::before,.instruction-current.in-focus b{color:var(--mint)}
 .card-plane{width:0;height:0}
 .instruction-threads{display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:8px;position:absolute}
-.thread-panel{font:12px/1.4 var(--mono);background:#0f1e2dec;color:#dceced;border:1px solid #304a5d;border-radius:7px;pointer-events:auto;min-width:0;overflow:hidden}
+.thread-panel{position:relative;font:12px/1.4 var(--mono);background:#0f1e2dec;color:#dceced;border:1px solid #304a5d;border-radius:7px;pointer-events:auto;min-width:0;overflow:hidden}
 .thread-panel.selected{border-color:#4ba79d;order:-1;box-shadow:0 6px 32px #0004}
 .thread-card{display:block;width:100%;padding:9px 13px;text-align:left;border:0;background:transparent;overflow-wrap:anywhere}
 .thread-card:hover{background:#2b475855}
@@ -81,15 +81,16 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .stack-heading button:hover{border-color:var(--mint)}
 .thread-stack>small{display:block;padding:7px 12px;border-top:1px solid var(--rule)}
 .stack-list{
+  position:relative;
   max-height:clamp(130px,calc(100dvh - 446px),65vh);padding:0;margin:0;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#48697d transparent;
   list-style:none;touch-action:pan-y;outline-offset:-2px;
 }
 .stack-list li{display:grid;grid-template-columns:3.5ch minmax(0,1fr) auto;gap:6px;padding:8px 12px;border-top:1px solid #253848}
-.stack-list li:first-child{background:#123939;box-shadow:inset 3px 0 var(--mint)}
 .stack-list li:hover{background:#1a3446}
 .stack-list li>span{color:#89abbf;font-size:11px}
-.stack-list li:first-child :is(strong,span){color:var(--mint)}
+.stack-list li[aria-current],#scene:has(#lens[hidden]) .stack-list li:first-child{background:#123939;box-shadow:inset 3px 0 var(--mint)}
+.stack-list li[aria-current] :is(strong,span,button),#scene:has(#lens[hidden]) .stack-list li:first-child :is(strong,span){color:var(--mint)}
 .stack-list strong{font-weight:600;color:#e4eef7}
 .stack-list em{margin-left:4px;color:#93b2c6;font:11px var(--mono)}
 .stack-list small{display:block;white-space:pre-line}
@@ -120,7 +121,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .instruction-connectors span{position:absolute;height:1px;background:#5b899c88;transform-origin:left}
 .instruction-connectors .selected{background:var(--mint);z-index:1;box-shadow:0 0 6px #46ebcd77}
 #lens{
-  position:absolute;left:28%;width:38%;top:50%;transform:translateY(-50%);max-height:92%;
+  position:absolute;left:var(--code-left);width:var(--code-width);top:50%;transform:translateY(-50%);max-height:92%;
   background:#102131;border:1px solid #5cbfaf;border-radius:9px;box-shadow:0 16px 56px #0008;
   z-index:4;display:flex;flex-direction:column;padding:15px;gap:12px;touch-action:auto;
   font:12px/1.5 var(--mono);overflow:auto;
@@ -139,6 +140,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .code{--color:#5ddad4}.data{--color:#347d91}.other{--color:#244b5e}.heap{--color:#6cda92}.stack{--color:#ab8add}.minor{--color:#5cf4ee}.major{--color:#ffb352}
 .minor::before,.major::before{border-radius:50%}
 .gestures{margin-left:auto}
+@media(max-width:1320px){#tower-legend{column-gap:10px}}
 @media(max-width:1250px){.gestures{display:none}}
 @media(max-width:759px){
   .inspector-heading{display:block;padding:10px 12px}

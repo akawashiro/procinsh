@@ -67,22 +67,30 @@ export function createMemoryInspector(
   let target: Target | undefined;
   let maps: readonly MemoryBand[] = [];
   let selected: MemoryBand | undefined;
+  let source: HTMLElement | undefined;
   let at: bigint | undefined;
   let sp: bigint | null = null;
 
+  function markSource(element?: HTMLElement) {
+    source?.removeAttribute("aria-current");
+    source = element;
+    source?.setAttribute("aria-current", "true");
+  }
   function close() {
     controller?.abort();
+    markSource();
     panel.hidden = true;
     selected = undefined;
     at = undefined;
     snapshot.textContent = status.textContent = address.value = "";
     changed();
   }
-  async function inspect(value: bigint) {
+  async function inspect(value: bigint, element?: HTMLElement) {
     if (!target || target.exited) return;
     const band = rangeAt(maps, value);
     if (!band) return;
     controller?.abort();
+    markSource(element);
     selected = band;
     at = value;
     panel.hidden = false;

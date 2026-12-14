@@ -69,7 +69,9 @@ function stackText(sample: ThreadSample, bands: readonly MemoryBand[]) {
   return lines.join("\n\n");
 }
 
-export function createCallStack(inspect: (address: bigint) => void) {
+export function createCallStack(
+  inspect: (address: bigint, frame: HTMLLIElement) => void,
+) {
   const element = document.createElement("section");
   element.className = "thread-stack";
   element.setAttribute("aria-label", "Call stack");
@@ -159,7 +161,7 @@ export function createCallStack(inspect: (address: bigint) => void) {
         "Inspect frame " + i + " at " + frame.address,
       );
       link.onclick = () => {
-        if (address !== null) void inspect(address);
+        if (address !== null) void inspect(address, row);
       };
       body.append(name, delta, info);
       row.append(index, body, link);

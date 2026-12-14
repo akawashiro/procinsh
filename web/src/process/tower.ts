@@ -8,6 +8,8 @@ import {
   faultPulse,
   mappingDescription,
   rangeAt,
+  residency,
+  residentPercent,
   type MemoryBand,
 } from "./address-space.js";
 import { hex, mapName } from "./memory.js";
@@ -32,12 +34,6 @@ export function overviewBands(
     return { ...b, y, height };
   });
 }
-export function residency(b: MemoryBand) {
-  return b.map.rss_bytes == null
-    ? null
-    : Math.min(1, Math.max(0, b.map.rss_bytes / Number(b.end - b.start)));
-}
-
 interface FaultPulse {
   page: string;
   major: boolean;
@@ -199,13 +195,13 @@ export function createTower(
         "#" + regionColor(b.map).toString(16).padStart(6, "0"),
       );
       el.classList.toggle("active", b === focus);
-      const ratio = residency(b);
+      const percent = residentPercent(b);
       const title = (marker ? marker + " · " : "") + mapName(b);
       const detail =
         Display.permissions(b.map) +
         "  " +
         bytes(Number(b.end - b.start)) +
-        (ratio === null ? "" : "  " + Math.round(ratio * 100) + "%");
+        (percent === null ? "" : "  " + percent);
       if (el.children[0].textContent !== title)
         el.children[0].textContent = title;
       if (el.children[1].textContent !== detail)

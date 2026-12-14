@@ -31,7 +31,7 @@
         <button id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
       </div>
       <div id="scene" aria-label="Process address space">
-        <svg id="trace" aria-hidden="true"><path/><circle r="4"/></svg>
+        <svg id="trace" aria-hidden="true"><path/><circle r="4"/><path id="snapshot-link"/></svg>
         <div id="map-labels"></div>
         <div id="no-code" hidden>Waiting for sampled instructions</div>
         <aside id="lens" aria-label="Memory snapshot" hidden>
@@ -51,7 +51,7 @@
         <pre tabindex="0"></pre>
       </dialog>
       <div id="tower-legend">
-        <span>↓ Address</span><span>Height · log size</span><span aria-description="Depth beyond the base shows resident bytes divided by mapping size">Depth · RSS %</span>
+        <span>↓ Address</span><span>Height · log size</span><span title="The deeper the slab, the more of this mapping is resident in RAM. The thin base remains visible even when RSS is zero or unavailable.">Depth · RSS / mapping size</span>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
         <span class="key heap">Heap</span><span class="key stack">Stack</span>
         <span class="key minor">Minor fault</span><span class="key major">Major fault</span>

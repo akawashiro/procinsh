@@ -5,11 +5,21 @@ import {
   layoutMemory,
   addressHeight,
   addressAtHeight,
+  mappingDescription,
+  residency,
+  residentPercent,
 } from "../src/process/address-space.js";
 import { createMemoryInspector, formatWindow } from "../src/process/memory.js";
-import { overviewBands, residency } from "../src/process/tower.js";
+import { createThreadColumn } from "../src/process/thread-cards.js";
+import { overviewBands } from "../src/process/tower.js";
 import type { ProcessMemoryWindow } from "../src/shared/api-types.js";
-import { memoryMap, targetInfo } from "./support/fixtures.js";
+import {
+  memoryMap,
+  processObservation,
+  targetInfo,
+  threadObservation,
+  threadSample,
+} from "./support/fixtures.js";
 
 const target = targetInfo();
 const mapping = { ...memoryMap(), rss_bytes: 2048, pss_bytes: null };
@@ -43,11 +53,25 @@ test("overview preserves address order and makes small mappings visible beside r
   expect(small.height).toBeGreaterThan(1);
   expect(small.height).toBeLessThan(large.height);
   expect(residency(small)).toBe(0.5);
+  expect(mappingDescription(small)).toContain("50% resident");
   expect(residency(large)).toBeNull();
+  expect(mappingDescription(large)).toContain("RSS unavailable");
   expect(addressAtHeight(small, addressHeight([small], 0x1800n)!)).toBe(
     0x1800n,
   );
   expect(addressAtHeight(large, large.y)).toBe(large.end - 1n);
+});
+
+test("residency labels distinguish empty and fully resident mappings from rounded fractions", () => {
+  const percent = (rss_bytes: number) =>
+    residentPercent({
+      ...bands[0],
+      map: { ...mapping, rss_bytes },
+    });
+  expect(percent(0)).toBe("0%");
+  expect(percent(1)).toBe("<1%");
+  expect(percent(4095)).toBe(">99%");
+  expect(percent(4096)).toBe("100%");
 });
 
 test("disassembly and hex use 64-bit addresses and keep trailing bytes after a partial decode", () => {
@@ -95,6 +119,40 @@ function setup() {
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+});
+
+test("the snapshot follows the selected recursive frame only on the original thread", () => {
+  const { lens, fetch } = setup();
+  fetch.mockResolvedValueOnce(Response.json(sample));
+  const column = createThreadColumn(vi.fn(), lens.inspect);
+  const frame = {
+    address: "0x1000",
+    symbol: "recursive",
+    symbol_offset: null,
+    source_file: null,
+    line: null,
+    inline_frames: [],
+  };
+  const tids = [1, 2];
+  const data = targetInfo({
+    observation: processObservation({
+      threads: tids.map((tid) => threadObservation({ tid })),
+    }),
+    live_samples: tids.map((tid) =>
+      threadSample({ tid, call_stack: [frame, frame] }),
+    ),
+  });
+  column.update(data, new Map(), new Set(tids));
+  column.select(1, data, bands);
+  const second = column.stackList.children[1];
+  second.querySelector("button")!.click();
+  column.select(1, data, bands);
+  expect(column.stackList.querySelector("[aria-current]")).toBe(second);
+  column.select(2, data, bands);
+  expect(column.stackList.querySelector("[aria-current]")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  lens.dispose();
+  column.dispose();
 });
 
 test("only an explicit readable selection fetches memory and late results cannot replace it", async () => {

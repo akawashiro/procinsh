@@ -167,12 +167,29 @@ export function addressAtHeight(band: MemoryBand, y: number) {
   return address < end ? address : end - 1n;
 }
 
-export function mappingDescription({ map, start, end }: MemoryBand) {
+export function residency({ map, start, end }: MemoryBand) {
+  return map.rss_bytes == null
+    ? null
+    : Math.min(1, Math.max(0, map.rss_bytes / Number(end - start)));
+}
+
+export function residentPercent(band: MemoryBand) {
+  const ratio = residency(band);
+  if (ratio === null) return null;
+  if (ratio > 0 && ratio < 0.01) return "<1%";
+  if (ratio > 0.99 && ratio < 1) return ">99%";
+  return Math.round(ratio * 100) + "%";
+}
+
+export function mappingDescription(band: MemoryBand) {
+  const { map, start, end } = band;
   return [
     map.pathname || "[anonymous]",
     `${map.start}–${map.end} · ${Display.permissions(map)} · ${bytes(Number(end - start))}`,
     [
-      map.rss_bytes != null && `RSS ${bytes(map.rss_bytes)}`,
+      map.rss_bytes == null
+        ? "RSS unavailable"
+        : `RSS ${bytes(map.rss_bytes)} (${residentPercent(band)} resident)`,
       map.pss_bytes != null && `PSS ${bytes(map.pss_bytes)}`,
     ]
       .filter(Boolean)

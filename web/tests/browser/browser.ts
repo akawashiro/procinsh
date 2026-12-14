@@ -329,15 +329,27 @@ try {
     "document.querySelector('#snapshot').textContent.includes('\\n\\n')",
     "instructions and hex dump for a selected executable address",
   );
-  await evaluate(`(() => {
+  await evaluate(`(async () => {
     document.querySelector('#close-lens').click();
-    const link = document.querySelector('.selected .stack-list button:enabled');
+    const link = document.querySelector('.selected .stack-list li:nth-child(2) button:enabled');
     if (!link) throw Error("Expected a readable stack frame");
     link.click();
     if (BigInt(document.querySelector('#read-address').value) !== BigInt(link.textContent))
       throw Error("Stack frame should select its address");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const scene = document.querySelector('#scene').getBoundingClientRect();
+    const frame = link.closest('li').getBoundingClientRect();
+    const trace = document.querySelector('#trace path');
+    const left = trace.getPointAtLength(trace.getTotalLength());
+    const right = document.querySelector('#snapshot-link').getPointAtLength(0);
+    const lens = document.querySelector('#lens').getBoundingClientRect();
+    const mid = frame.top + frame.height/2 - scene.top;
+    if (!link.closest('[aria-current]') || Math.abs(left.x + scene.left - frame.left)>2 ||
+        Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + scene.left - frame.right)>2 ||
+        frame.right >= lens.left || lens.right > scene.right)
+      throw Error("Map and snapshot should connect to opposite sides of the selected frame");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    if (!document.querySelector('#lens').hidden) throw Error("Escape should close the memory snapshot");
+    if (!document.querySelector('#lens').hidden || link.closest('[aria-current]')) throw Error("Escape should close the memory snapshot");
   })()`);
   await evaluate(`(async () => {
     const source = window.targetSources.at(-1);
@@ -394,6 +406,16 @@ try {
     if (list.children.length!==64 || !list.textContent.includes('worker.cc:10') ||
         !list.textContent.includes('caller · main.cc:7') || list.scrollHeight <= list.clientHeight)
       throw Error('Deep stack missing source locations, inline callers or scrolling');
+    const firstFrame=list.firstElementChild.getBoundingClientRect();
+    const code=row('0x10fd').getBoundingClientRect();
+    const trace=viewport.querySelector('#trace path');
+    const tip=trace.getPointAtLength(trace.getTotalLength());
+    const bounds=viewport.getBoundingClientRect();
+    if(firstFrame.left <= bounds.left + Number(viewport.querySelector('#trace circle').getAttribute('cx')) ||
+       firstFrame.right >= code.left || code.right > bounds.right ||
+       Math.abs(tip.x + bounds.left - firstFrame.left)>2 ||
+       Math.abs(tip.y + bounds.top - firstFrame.top - firstFrame.height/2)>2)
+      throw Error('The highlighted mapping should point at the first frame with disassembly to its right');
     list.scrollTop=list.scrollHeight;
     send('observation',deep);
     await paint();
@@ -471,7 +493,7 @@ try {
     const cards = document.querySelector('.instruction-threads').getBoundingClientRect();
     if (!row(scrollTarget)?.classList.contains("in-focus") || !document.querySelector('.instruction-connectors .selected[data-tid="988047"]'))
       throw Error('The selected thread must highlight its instruction and connector');
-    if (!lastRow || lastRow.height < 20 || lastRow.left < scene.left || lastRow.right >= cards.left)
+    if (!lastRow || lastRow.height < 20 || cards.left <= scene.left || cards.right >= lastRow.left || lastRow.right > scene.right)
       throw Error('Sampled instructions and thread cards should have room at narrow widths');
     viewport.style.width = '';
     const context = makeSample(main, '0x1080', 'nop');
@@ -529,7 +551,7 @@ try {
     marker.remove();
     return r.width < ${face.width} * 0.85 &&
       Math.abs(card.width/${face.cardWidth}-r.width/${face.width})<0.01 &&
-      Math.abs(start.left-r.right)<2 && Math.abs(start.top-(r.bottom-11))<2;
+      Math.abs(start.left-r.left)<2 && Math.abs(start.top-(r.top+11))<2;
   })()`,
     "drag rotates the instruction surface, cards and PC connector together",
   );

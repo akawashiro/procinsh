@@ -4,7 +4,7 @@ import { createCallStack } from "./call-stack.js";
 
 export function createThreadColumn(
   focus: (tid: number) => void,
-  inspect: (address: bigint) => void,
+  inspect: (address: bigint, frame: HTMLLIElement) => void,
 ) {
   const chooser = document.querySelector<HTMLSelectElement>("#thread-select")!;
   const threadColumn = document.createElement("aside");
@@ -109,6 +109,9 @@ export function createThreadColumn(
       return;
     }
     if (stack.element.parentElement !== panel) {
+      // A different thread can have identical frames. Its rows must not
+      // inherit the previous thread's highlighted snapshot source.
+      stack.list.replaceChildren();
       panel.append(stack.element);
       stack.list.scrollTop = 0;
     }
@@ -126,6 +129,7 @@ export function createThreadColumn(
   }
   return {
     threadColumn,
+    stackList: stack.list,
     cards,
     select,
     update,
