@@ -51,11 +51,25 @@
         <pre tabindex="0"></pre>
       </dialog>
       <div id="tower-legend">
-        <span>↓ Address</span><span>Height · log size</span><span title="The deeper the slab, the more of this mapping is resident in RAM. The thin base remains visible even when RSS is zero or unavailable.">Depth · RSS / mapping size</span>
+        <span>↓ Address</span><span>Height · log size</span>
+        <button id="depth-key" popovertarget="depth-guide">Depth · RSS / mapping size</button>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
         <span class="key heap">Heap</span><span class="key stack">Stack</span>
         <span class="key minor">Minor fault</span><span class="key major">Major fault</span>
         <span class="gestures">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
+      </div>
+      <div id="depth-guide" popover>
+        <strong>How much of this mapping is in RAM?</strong>
+        <p>Depth shows the resident fraction. For example, 50 MiB of RSS in a 100 MiB mapping adds half the maximum depth.</p>
+        <svg viewBox="0 0 312 64" aria-hidden="true">
+          <path fill="#5ddad4" d="M14 24l56 6 5-3-56-6z M112 24l56 6 20-12-56-6z M210 24l56 6 35-21-56-6z"/>
+          <path fill="#27767c" d="M70 30l5-3v9l-5 3z M168 30l20-12v9l-20 12z M266 30l35-21v9l-35 21z"/>
+          <path fill="#1b4d5e" d="M14 24l56 6v9l-56-6z M112 24l56 6v9l-56-6z M210 24l56 6v9l-56-6z"/>
+          <g fill="currentColor" text-anchor="middle">
+            <text x="44" y="58">0%</text><text x="150" y="58">50%</text><text x="256" y="58">100%</text>
+          </g>
+        </svg>
+        <p>A thin base keeps every mapping visible. If RSS is unavailable, the label omits the percentage.</p>
       </div>
     </section>
   </main>

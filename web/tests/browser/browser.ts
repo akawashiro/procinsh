@@ -316,6 +316,23 @@ try {
     "document.querySelector('#snapshot').textContent.length > 0 && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
     "live stack bytes at the selected address",
   );
+  await evaluate("document.querySelector('#depth-key').click()");
+  await waitFor(
+    "document.querySelector('#depth-guide:popover-open')?.textContent.includes('50%')",
+    "mapping depth scale with resident percentages",
+  );
+  for (const type of ["keyDown", "keyUp"] as const) {
+    await cdp("Input.dispatchKeyEvent", {
+      type,
+      key: "Escape",
+      code: "Escape",
+      windowsVirtualKeyCode: 27,
+    });
+  }
+  await waitFor(
+    "!document.querySelector('#depth-guide:popover-open') && !document.querySelector('#lens').hidden",
+    "dismissing the legend should preserve the memory snapshot",
+  );
   await evaluate(`(() => {
     document.querySelector('#close-lens').click();
     if (document.querySelector('#snapshot').textContent) throw Error("Closed snapshot retained bytes");

@@ -151,7 +151,12 @@ export function createMemoryInspector(
     void inspect(value);
   };
   function escape(event: KeyboardEvent) {
-    if (event.key === "Escape" && !panel.hidden) close();
+    if (
+      event.key === "Escape" &&
+      !panel.hidden &&
+      !document.querySelector("dialog[open], :popover-open")
+    )
+      close();
   }
   document.addEventListener("keydown", escape);
   closeButton.onclick = close;
