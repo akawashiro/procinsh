@@ -293,6 +293,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const bottom = centerY - halfHeight;
     const width = instructionWidth();
     const keep = new Set<string>();
+    const pcInFocus = selectedPc();
     function paintRow(
       index: string,
       part: SampledInstructionRow,
@@ -314,6 +315,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       const current = pc === part.start;
       row.className =
         "instruction-row" + (current ? " instruction-current" : "");
+      row.classList.toggle("in-focus", pc === pcInFocus);
       row.title = hex(part.start) + "  " + instruction.text;
       row.dataset.address = hex(part.start);
       row.dataset.sampledPc = hex(pc);
@@ -362,6 +364,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       host.clientWidth * (host.clientWidth < 760 ? 0.33 : 0.3) + "px";
     threadColumn.style.top = -host.clientHeight / 2 + 36 + "px";
     const lines: HTMLElement[] = [];
+    const cardX = (width / 2 + gap) / ppu;
+    const columnTop = threadColumn.offsetTop;
     for (const [tid, panel] of cards) {
       const at = sampledThreadPcs.get(Number(tid));
       if (at === undefined) continue;
@@ -369,7 +373,16 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       if (y === undefined) continue;
       const startY = (origin - y) * ppu;
       const dx = gap;
-      const dy = threadColumn.offsetTop + panel.offsetTop + 20 - startY;
+      const endY = columnTop + panel.offsetTop + 20;
+      // Threads sharing a PC can extend far beyond the viewport. Only
+      // draw a branch when its endpoint on the card is in view.
+      const end = vec(cardX, origin - endY / ppu, 0).project(camera);
+      if (
+        Number(tid) !== selectedTid &&
+        (Math.abs(end.y) > 1 || Math.abs(end.x) > 1)
+      )
+        continue;
+      const dy = endY - startY;
       const line = document.createElement("span");
       line.classList.toggle("selected", Number(tid) === selectedTid);
       line.dataset.tid = tid;
@@ -381,7 +394,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       lines.push(line);
     }
     connectors.replaceChildren(...lines);
-    const pc = selectedPc();
     const y = selectedHeight();
     const start =
       y === undefined
@@ -390,7 +402,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     tower.annotate(
       yaw,
       pitch,
-      pc,
+      pcInFocus,
       inspector.stackPointer,
       inspector.address,
       inspector.address !== undefined

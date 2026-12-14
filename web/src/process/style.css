@@ -61,8 +61,9 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   border-radius:5px 5px 0 0;overflow:hidden;text-overflow:ellipsis;
 }
 .block-last{border-radius:0 0 5px 5px;border-bottom:1px solid #355469}
-.instruction-current{color:white;background:linear-gradient(90deg,#166056,#16413f);box-shadow:inset 3px 0 var(--mint);border-color:#57b7a8}
-.instruction-current::before,.instruction-current b{color:var(--mint)}
+.instruction-current{color:white;background:#203d54;box-shadow:inset 3px 0 #94bbff}
+.instruction-current.in-focus{color:white;background:linear-gradient(90deg,#166056,#16413f);box-shadow:inset 3px 0 var(--mint);border-color:#57b7a8}
+.instruction-current.in-focus::before,.instruction-current.in-focus b{color:var(--mint)}
 .card-plane{width:0;height:0}
 .instruction-threads{display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:8px;position:absolute}
 .thread-panel{font:12px/1.4 var(--mono);background:#0f1e2dec;color:#dceced;border:1px solid #304a5d;border-radius:7px;pointer-events:auto;min-width:0;overflow:hidden}

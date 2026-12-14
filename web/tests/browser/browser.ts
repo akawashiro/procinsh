@@ -422,6 +422,8 @@ try {
     send('observation', target);
     await paint();
     if (row(scrollTarget)) throw Error('Off-screen PCs should wait to render');
+    if (document.querySelector('.instruction-connectors [data-tid="988047"]'))
+      throw Error('Off-screen cards should not obscure visible connections');
     for (let page = 0; page < 5 && !row(scrollTarget); page++) {
       viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
       await paint();
@@ -438,6 +440,8 @@ try {
     const lastRow = row(scrollTarget)?.getBoundingClientRect();
     const scene = viewport.getBoundingClientRect();
     const cards = document.querySelector('.instruction-threads').getBoundingClientRect();
+    if (!row(scrollTarget)?.classList.contains("in-focus") || !document.querySelector('.instruction-connectors .selected[data-tid="988047"]'))
+      throw Error('The selected thread must highlight its instruction and connector');
     if (!lastRow || lastRow.height < 20 || lastRow.left < scene.left || lastRow.right >= cards.left)
       throw Error('Sampled instructions and thread cards should have room at narrow widths');
     viewport.style.width = '';
