@@ -17,6 +17,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const tower = createTower(host, inspector.inspect);
   const code = createInstructionBlock(inspector.showBytes);
   let selectedTid: number | undefined;
+  let pressedFrame: number | undefined;
   let live: InstructionFocus = { rows: [], message: "" };
   let latestTarget: Target | undefined;
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
@@ -65,6 +66,16 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     dirty = true;
   }
   function selectThread(tid: number | undefined) {
+    // A new observation must not change the address under a finger between
+    // pointerdown and click. Mapping checks and exit handling still run.
+    if (
+      pressedFrame !== undefined &&
+      tid === selectedTid &&
+      !latestTarget?.exited
+    ) {
+      inspector.update(latestTarget, bands, tid);
+      return;
+    }
     if (tid !== selectedTid && inspector.frame) inspector.close();
     selectedTid = tid;
     const sample = latestTarget?.live_samples.find((s) => s.tid === tid);
@@ -342,6 +353,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   const down = (event: PointerEvent) => {
     if (
+      event.isPrimary &&
+      event.button === 0 &&
+      event.target instanceof Element &&
+      event.target.closest(".stack-list button:enabled")
+    ) {
+      pressedFrame = event.pointerId;
+      return;
+    }
+    if (
       !(event.target instanceof Element) ||
       event.target.closest("#lens,.map-label,.stack-list,.code-heading button")
     )
@@ -437,6 +457,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     }
   };
   function release(event: PointerEvent) {
+    if (event.pointerId === pressedFrame) pressedFrame = undefined;
     touches.delete(event.pointerId);
     if (drag?.id === event.pointerId) cancelDrag();
   }
@@ -444,13 +465,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     event.preventDefault();
   }
   host.addEventListener("contextmenu", contextMenu);
-  host.addEventListener("pointercancel", release);
+  const clearPress = () => {
+    pressedFrame = undefined;
+  };
+  window.addEventListener("blur", clearPress);
+  window.addEventListener("pointercancel", release);
   host.addEventListener("lostpointercapture", release);
   const leave = () => showPick(pinned);
   host.addEventListener("pointerleave", leave);
   host.addEventListener("pointerdown", down);
   host.addEventListener("pointerup", up);
-  host.addEventListener("pointerup", release);
+  window.addEventListener("pointerup", release);
   host.addEventListener("pointermove", move);
   let frame = 0;
   function draw() {
@@ -469,6 +494,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     live = { rows: [], message: "" };
     code.update(live, [], true);
     touches.clear();
+    clearPress();
     cancelDrag();
     threadsView.reset();
     tower.reset();
@@ -499,8 +525,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       tower.dispose();
       labels.domElement.remove();
       host.removeEventListener("contextmenu", contextMenu);
-      host.removeEventListener("pointercancel", release);
-      host.removeEventListener("pointerup", release);
+      window.removeEventListener("blur", clearPress);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("pointerup", release);
       host.removeEventListener("lostpointercapture", release);
       cardResize.disconnect();
       resetButton.onclick = null;

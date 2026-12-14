@@ -464,6 +464,20 @@ try {
        Math.abs(tip.x + bounds.left - firstFrame.left)>2 ||
        Math.abs(tip.y + bounds.top - firstFrame.top - firstFrame.height/2)>2)
       throw Error('The highlighted mapping should point at the first frame with disassembly to its right');
+    const caller = list.children[2].querySelector("button");
+    const changed = structuredClone(deep);
+    changed.live_samples[0].call_stack[2].address = "0x1100";
+    const touch = {bubbles:true,pointerId:3,isPrimary:true,pointerType:'touch',button:0};
+    caller.dispatchEvent(new PointerEvent("pointerdown",touch));
+    send('observation',changed);
+    await paint();
+    if(!caller.isConnected || caller.dataset.address !== "0x10fd")
+      throw Error('A new sample must not replace a frame under a finger');
+    caller.dispatchEvent(new PointerEvent("pointercancel",touch));
+    send('observation',changed);
+    await paint();
+    if(!caller.isConnected || caller.dataset.address !== "0x1100")
+      throw Error('After a canceled tap the same button should follow new samples again');
     list.scrollTop=list.scrollHeight;
     send('observation',deep);
     await paint();

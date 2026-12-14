@@ -103,6 +103,32 @@ export function createCallStack(
     if (!dialog.open) text.textContent = "";
   };
 
+  // Keep the tap target and keyboard focus stable across samples at the
+  // same stack depth. The current address belongs to the displayed row.
+  function appendRow(i: number) {
+    const row = document.createElement("li");
+    const index = document.createElement("span");
+    index.textContent = "#" + i;
+    const body = document.createElement("span");
+    body.append(
+      document.createElement("strong"),
+      document.createElement("em"),
+      document.createElement("small"),
+    );
+    const link = document.createElement("button");
+    const address = document.createElement("span");
+    address.className = "frame-address";
+    link.onclick = () => {
+      if (i === 0) return resume();
+      const at = parseAddress(link.dataset.address);
+      if (at !== null) void inspect(at, i);
+    };
+    link.append(index, body, address);
+    row.append(link);
+    list.append(row);
+    return row;
+  }
+
   function update(
     sample: ThreadSample | undefined,
     bands: readonly MemoryBand[],
@@ -133,38 +159,27 @@ export function createCallStack(
     while (list.children.length > frames.length)
       list.lastElementChild!.remove();
     frames.forEach((frame, i) => {
-      const { label, offset, detail, callers, readable, address } =
-        describeFrame(frame, bands);
-      const previous = list.children[i];
+      const { label, offset, detail, callers, readable } = describeFrame(
+        frame,
+        bands,
+      );
+      const row = list.children[i] ?? appendRow(i);
+      const link = row.querySelector("button")!;
+      const name = link.querySelector("strong")!;
+      const delta = link.querySelector("em")!;
+      const info = link.querySelector("small")!;
       const details = [detail, ...callers.map((c) => "↳ " + c)]
         .filter(Boolean)
         .join("\n");
       const disabled = exited || (i > 0 && !readable);
-      if (
-        previous &&
-        previous.querySelector("strong")!.textContent === label &&
-        previous.querySelector("em")!.textContent === offset &&
-        previous.querySelector("small")!.textContent === details &&
-        previous.querySelector("button")!.dataset.address === frame.address &&
-        previous.querySelector("button")!.disabled === disabled
-      )
+      if (link.disabled !== disabled) link.disabled = disabled;
+      if (info.textContent !== details) info.textContent = details;
+      if (delta.textContent !== offset) delta.textContent = offset;
+      if (name.textContent === label && link.dataset.address === frame.address)
         return;
-      const row = document.createElement("li");
-      const index = document.createElement("span");
-      index.textContent = "#" + i;
-      const body = document.createElement("span");
-      const name = document.createElement("strong");
       name.textContent = label;
-      const delta = document.createElement("em");
-      delta.textContent = offset;
-      const info = document.createElement("small");
-      info.textContent = details;
-      const link = document.createElement("button");
       link.dataset.address = frame.address;
-      const addressLabel = document.createElement("span");
-      addressLabel.className = "frame-address";
-      addressLabel.textContent = frame.address;
-      link.disabled = disabled;
+      link.querySelector(".frame-address")!.textContent = frame.address;
       link.setAttribute(
         "aria-label",
         (i === 0 ? "Follow current instruction" : "Disassemble frame " + i) +
@@ -173,15 +188,6 @@ export function createCallStack(
           " at " +
           frame.address,
       );
-      link.onclick = () => {
-        if (i === 0) resume();
-        else if (address !== null) void inspect(address, i);
-      };
-      body.append(name, delta, info);
-      link.append(index, body, addressLabel);
-      row.append(link);
-      if (previous) previous.replaceWith(row);
-      else list.append(row);
     });
   }
   function select(index: number | undefined) {
