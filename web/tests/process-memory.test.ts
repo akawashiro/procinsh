@@ -142,17 +142,67 @@ test("the snapshot follows the selected recursive frame only on the original thr
       threadSample({ tid, call_stack: [frame, frame] }),
     ),
   });
-  column.update(data, new Map(), new Set(tids));
+  column.update(data, new Set(tids));
   column.select(1, data, bands);
   const second = column.stackList.children[1];
-  second.querySelector("button")!.click();
-  column.select(1, data, bands);
+  second.querySelector("strong")!.click();
+  expect(lens.frame?.index).toBe(1);
+  data.live_samples[0].call_stack = [{ ...frame, symbol: "next sample" }];
+  column.select(1, data, bands, lens.frame?.index);
   expect(column.stackList.querySelector("[aria-current]")).toBe(second);
+  expect(column.stackList.textContent).not.toContain("next sample");
+  lens.close();
+  column.select(1, data, bands);
+  expect(column.stackList.textContent).toContain("next sample");
   column.select(2, data, bands);
-  expect(column.stackList.querySelector("[aria-current]")).toBeNull();
+  expect(column.stackList.querySelector("[aria-current]")).toBe(
+    column.stackList.firstElementChild,
+  );
   expect(fetch).toHaveBeenCalledTimes(1);
   lens.dispose();
   column.dispose();
+});
+
+test("late caller reads cannot replace a newer selection or the live block", async () => {
+  const { lens, fetch } = setup();
+  const result = (address: string) =>
+    Response.json({
+      ...sample,
+      address,
+      executable: true,
+      read_error: null,
+      instructions: [{ address, bytes: [0x41], text: "first instruction" }],
+    });
+  let finish!: (r: Response) => void;
+  fetch
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(result("0x1001"));
+  const first = lens.inspect(0x1000n, 1);
+  await lens.inspect(0x1001n, 2);
+  finish(result("0x1000"));
+  await first;
+  expect(lens.frame?.index).toBe(2);
+  expect(lens.frame?.rows[0].start).toBe(0x1001n);
+  expect(lens.showingBytes).toBe(false);
+  lens.showBytes(0x1001n);
+  expect(lens.showingBytes).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = lens.inspect(0x1000n, 1);
+  lens.close();
+  finish(result("0x1000"));
+  await pending;
+  expect(lens.frame).toBeUndefined();
+  expect(lens.showingBytes).toBe(false);
+  lens.dispose();
 });
 
 test("only an explicit readable selection fetches memory and late results cannot replace it", async () => {

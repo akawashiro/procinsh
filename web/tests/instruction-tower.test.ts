@@ -3,10 +3,13 @@ import { test } from "vitest";
 import {
   addressAtHeight,
   addressHeight,
-  expandSampledMemory,
   layoutMemory,
 } from "../src/process/address-space.js";
-import { instructionRows } from "../src/process/instructions.js";
+import { threadSample } from "./support/fixtures.js";
+import {
+  instructionRows,
+  sampledInstructions,
+} from "../src/process/instructions.js";
 import type {
   ProcessMemoryWindow,
   SmapsEntry,
@@ -51,51 +54,68 @@ function memoryWindow(address: string, sizes: number[]): ProcessMemoryWindow {
   };
 }
 
-test("sampled PC blocks keep overlapping x86 decodes independent", () => {
+test("overlapping decodes keep the requested start and stay inside their mapping", () => {
   const maps = layoutMemory([
     mapping("0x1000", "0x1100"),
     mapping("0x1100", "0x1200"),
-    mapping("0x1300", "0x1400"),
   ]);
-  const groups = [
-    {
-      pc: 0x10fdn,
-      rows: instructionRows(memoryWindow("0x10fd", [3]), 0x1100n),
-    },
-    {
-      pc: 0x10fen,
-      rows: instructionRows(memoryWindow("0x10fe", [2]), 0x1100n),
-    },
-    {
-      pc: 0x1100n,
-      rows: instructionRows(memoryWindow("0x1100", [4, 4]), 0x1200n),
-    },
-  ];
-  const bands = expandSampledMemory(maps, groups, 3);
-  const anchors = groups.map(({ pc }) => addressHeight(bands, pc, true)!);
-  assert.ok(anchors[0] > anchors[1] && anchors[1] > anchors[2]);
-  assert.equal(addressAtHeight(bands[0], anchors[0]), 0x10fdn);
-  assert.equal(addressAtHeight(bands[0], anchors[1]), 0x10fen);
-  assert.equal(addressAtHeight(bands[1], anchors[2] - 3), 0x1100n);
-  assert.equal(bands[2].y, maps[2].y - 12);
-  assert.equal(bands[2].height, maps[2].height);
-  assert.equal(addressHeight(bands, 0x1200n), null);
+  const first = instructionRows(memoryWindow("0x10fd", [3, 1]), maps[0].end);
+  const second = instructionRows(memoryWindow("0x10fe", [2]), maps[0].end);
+  assert.deepEqual(
+    first.map((r) => r.start),
+    [0x10fdn],
+  );
+  assert.deepEqual(
+    second.map((r) => r.start),
+    [0x10fen],
+  );
+  assert.equal(first[0].end, second[0].end);
+  for (const at of [0x10fdn, 0x10fen, 0x1100n]) {
+    const y = addressHeight(maps, at)!;
+    assert.equal(addressAtHeight(maps[at < 0x1100n ? 0 : 1], y), at);
+  }
+  assert.equal(addressHeight(maps, 0x1200n), null);
 });
 
-test("a heading belongs to its PC without shifting the byte addresses on either side", () => {
+test("a live block uses only the selected sample and contiguous preceding instructions", () => {
   const maps = layoutMemory([mapping("0x1000", "0x1100")]);
-  const groups = [
-    {
-      pc: 0x1080n,
-      rows: instructionRows(memoryWindow("0x1080", [2, 2]), 0x1100n),
+  const sample = threadSample({
+    sampled_at: 42,
+    registers: [
+      {
+        role: "pc",
+        name: "pc",
+        value: "0x1080",
+        decimal: "4224",
+        kind: "executable",
+        mapping: null,
+        offset: null,
+      },
+    ],
+    disassembly: {
+      ...memoryWindow("0x1080", [2, 2]),
+      error: null,
+      previous_instructions: [
+        {
+          address: "0x107c",
+          bytes: [144],
+          text: "disconnected",
+          current: false,
+        },
+        { address: "0x107f", bytes: [144], text: "nop", current: false },
+      ],
+      instructions: memoryWindow("0x1080", [2, 2]).instructions.map(
+        (row, i) => ({ ...row, current: i === 0 }),
+      ),
     },
-  ];
-  const bands = expandSampledMemory(maps, groups, 3, 2);
-  const first = bands[0].sampledRows![0];
-  assert.equal(addressAtHeight(bands[0], first.top + 1), 0x1080n);
-  assert.equal(addressHeight(bands, 0x107fn), addressHeight(maps, 0x107fn));
-  assert.equal(
-    addressHeight(bands, 0x1081n),
-    addressHeight(maps, 0x1081n)! - 8,
+  });
+  const block = sampledInstructions(maps, sample);
+  assert.equal(block.address, 0x1080n);
+  assert.deepEqual(
+    block.rows.map((r) => r.start),
+    [0x107fn, 0x1080n, 0x1082n],
   );
+  sample.disassembly!.address = "0x1081";
+  assert.equal(sampledInstructions(maps, sample).rows.length, 0);
+  assert.equal(sampledInstructions(maps, undefined).rows.length, 0);
 });

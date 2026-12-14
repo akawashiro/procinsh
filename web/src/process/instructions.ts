@@ -1,10 +1,6 @@
 import type { ProcessMemoryWindow, ThreadSample } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
-import {
-  rangeAt,
-  type MemoryBand,
-  type SampledInstructionGroup,
-} from "./address-space.js";
+import { rangeAt, type MemoryBand } from "./address-space.js";
 
 export interface InstructionRow {
   start: bigint;
@@ -12,97 +8,59 @@ export interface InstructionRow {
   text: string;
 }
 
-export function sampledInstructions(
-  bands: readonly MemoryBand[],
-  liveTids: ReadonlySet<number>,
-  samples: readonly ThreadSample[],
-) {
-  const groups = new Map<
-    bigint,
-    SampledInstructionGroup & { tid: number; timestamp: number }
-  >();
-  const threadPcs = new Map<number, bigint>();
-  const errors = new Map<number, string>();
-  for (const sample of samples) {
-    if (!liveTids.has(sample.tid)) continue;
-    const pc = parseAddress(
-      sample.registers.find(({ role }) => role === "pc")?.value,
-    );
-    const code = sample.disassembly;
-    if (code?.error) errors.set(sample.tid, code.error);
-    if (sample.sampled_at === null || pc === null) continue;
-    const band = rangeAt(bands, pc);
-    if (!band?.map.executable) {
-      if (!code?.error)
-        errors.set(sample.tid, "No executable mapping for the sampled PC");
-      continue;
-    }
-    threadPcs.set(sample.tid, pc);
-    const rows =
-      code && parseAddress(code.address) === pc
-        ? instructionRows(code, band.end, 5)
-        : [];
-    if (!rows.length) {
-      if (!code?.error)
-        errors.set(sample.tid, "No instructions available at the sampled PC");
-      continue;
-    }
-    for (const instruction of (code?.previous_instructions ?? [])
-      .slice(-4)
-      .reverse()) {
-      const start = parseAddress(instruction.address);
-      const end = rows[0].start;
-      if (
-        start === null ||
-        start < band.start ||
-        start >= end ||
-        start + BigInt(instruction.bytes.length) !== end
-      )
-        break;
-      rows.unshift({ start, end, text: instruction.text });
-    }
-    const previous = groups.get(pc);
-    if (
-      !previous ||
-      sample.sampled_at > previous.timestamp ||
-      (sample.sampled_at === previous.timestamp && sample.tid < previous.tid)
-    )
-      groups.set(pc, {
-        pc,
-        rows,
-        tid: sample.tid,
-        timestamp: sample.sampled_at,
-      });
-  }
-  return {
-    groups: Array.from(groups.values()).sort((a, b) =>
-      a.pc < b.pc ? -1 : a.pc > b.pc ? 1 : 0,
-    ),
-    threadPcs,
-    errors,
-  };
+export interface InstructionFocus {
+  address?: bigint;
+  rows: InstructionRow[];
+  message: string;
 }
 
-export function sameSampledInstructions(
-  a: readonly SampledInstructionGroup[],
-  b: readonly SampledInstructionGroup[],
-) {
-  return (
-    a.length === b.length &&
-    a.every(({ pc, rows }, index) => {
-      const next = b[index];
-      return (
-        pc === next.pc &&
-        rows.length === next.rows.length &&
-        rows.every(
-          ({ start, end, text }, row) =>
-            start === next.rows[row].start &&
-            end === next.rows[row].end &&
-            text === next.rows[row].text,
-        )
-      );
-    })
+// Only the selected thread supplies the live block. Even identical PCs can
+// have different bytes if code changed between two samples.
+export function sampledInstructions(
+  bands: readonly MemoryBand[],
+  sample: ThreadSample | undefined,
+): InstructionFocus {
+  const pc = parseAddress(
+    sample?.registers.find((r) => r.role === "pc")?.value,
   );
+  const code = sample?.disassembly;
+  if (pc === null || sample?.sampled_at == null)
+    return {
+      rows: [],
+      message: sample?.error || "Waiting for sampled instructions",
+    };
+  const band = rangeAt(bands, pc);
+  if (!band?.map.executable)
+    return {
+      address: pc,
+      rows: [],
+      message: code?.error || "No executable mapping for the sampled PC",
+    };
+  const rows =
+    code && parseAddress(code.address) === pc
+      ? instructionRows(code, band.end, 5)
+      : [];
+  if (!rows.length)
+    return {
+      address: pc,
+      rows,
+      message: code?.error || "No instructions available at the sampled PC",
+    };
+  for (const instruction of (code?.previous_instructions ?? [])
+    .slice(-4)
+    .reverse()) {
+    const start = parseAddress(instruction.address);
+    const end = rows[0].start;
+    if (
+      start === null ||
+      start < band.start ||
+      start >= end ||
+      start + BigInt(instruction.bytes.length) !== end
+    )
+      break;
+    rows.unshift({ start, end, text: instruction.text });
+  }
+  return { address: pc, rows, message: "" };
 }
 
 export function instructionRows(

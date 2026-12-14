@@ -69,7 +69,7 @@ export function createTower(
   world.add(pulseMesh);
   const labels = host.querySelector<HTMLElement>("#map-labels")!;
   const trace = host.querySelector<SVGElement>("#trace")!;
-  const path = trace.querySelector("path")!;
+  const path = trace.querySelector("#map-link")!;
   const dot = trace.querySelector("circle")!;
   let mesh: THREE.InstancedMesh | undefined;
   let bands: MemoryBand[] = [];
@@ -125,6 +125,7 @@ export function createTower(
     sp: bigint | null,
     selection: bigint | undefined,
     destination?: { x: number; y: number },
+    frameIndex?: number,
   ) {
     camera.rotation.set(-pitch - 0.25, yaw + 0.54, 0, "YXZ");
     camera.position.set(0, 0, 2000).applyQuaternion(camera.quaternion);
@@ -143,6 +144,7 @@ export function createTower(
           ? destination
           : null;
       const mid = dest ? (dest.x + b.x) / 2 : 0;
+      path.setAttribute("marker-end", dest ? "url(#trace-tip)" : "none");
       path.setAttribute(
         "d",
         `M ${a.x} ${a.y} L ${b.x} ${b.y}` +
@@ -207,7 +209,16 @@ export function createTower(
       if (el.children[1].textContent !== detail)
         el.children[1].textContent = detail;
     }
-    if (focus) label(focus, active, selection === undefined ? "PC" : "Read");
+    if (focus)
+      label(
+        focus,
+        active,
+        frameIndex !== undefined
+          ? "#" + frameIndex
+          : selection === undefined
+            ? "PC"
+            : "Read",
+      );
     if (stack) label(stack, sp!, "SP");
     for (const b of bands)
       if (b.map.pathname === "[heap]" || b.map.executable) label(b);

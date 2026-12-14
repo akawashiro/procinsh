@@ -4,14 +4,14 @@ import { createCallStack } from "./call-stack.js";
 
 export function createThreadColumn(
   focus: (tid: number) => void,
-  inspect: (address: bigint, frame: HTMLLIElement) => void,
+  inspect: (address: bigint, index: number) => void,
 ) {
   const chooser = document.querySelector<HTMLSelectElement>("#thread-select")!;
   const threadColumn = document.createElement("aside");
   threadColumn.className = "instruction-threads";
   threadColumn.setAttribute("aria-label", "Threads");
   const cards = new Map<string, HTMLElement>();
-  const stack = createCallStack(inspect);
+  const stack = createCallStack(inspect, () => focus(Number(chooser.value)));
   function placeCard(key: string, create: () => HTMLElement) {
     let panel = cards.get(key);
     if (!panel) {
@@ -25,11 +25,7 @@ export function createThreadColumn(
     return t.name + " · " + t.tid;
   }
   chooser.onchange = () => focus(Number(chooser.value));
-  function update(
-    target: Target,
-    errors: ReadonlyMap<number, string>,
-    liveTids: ReadonlySet<number>,
-  ) {
+  function update(target: Target, liveTids: ReadonlySet<number>) {
     const threads = target.observation?.threads ?? [];
     const samples = new Map(target.live_samples.map((s) => [s.tid, s]));
     for (const t of threads) {
@@ -63,7 +59,7 @@ export function createThreadColumn(
             ? `${(s.sample_age_ms / 1000).toFixed(1)}s`
             : "Waiting for sample",
           s?.error,
-          errors.get(t.tid),
+          s?.disassembly?.error,
         ]
           .filter(Boolean)
           .join(" · "),
@@ -96,6 +92,7 @@ export function createThreadColumn(
     tid: number | undefined,
     target: Target | undefined,
     baseBands: readonly MemoryBand[],
+    frameIndex?: number,
   ) {
     chooser.value = String(tid);
     for (const [key, card] of cards) {
@@ -115,11 +112,15 @@ export function createThreadColumn(
       panel.append(stack.element);
       stack.list.scrollTop = 0;
     }
-    stack.update(
-      target.live_samples.find((s) => s.tid === tid),
-      baseBands,
-      target.exited,
-    );
+    // A caller refers to the stack that was on screen when it was picked.
+    // Keep that list and the full-stack dialog on the same sample.
+    if (frameIndex === undefined)
+      stack.update(
+        target.live_samples.find((s) => s.tid === tid),
+        baseBands,
+        target.exited,
+      );
+    stack.select(frameIndex);
   }
   function reset() {
     stack.reset();

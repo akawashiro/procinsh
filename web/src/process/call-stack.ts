@@ -70,7 +70,8 @@ function stackText(sample: ThreadSample, bands: readonly MemoryBand[]) {
 }
 
 export function createCallStack(
-  inspect: (address: bigint, frame: HTMLLIElement) => void,
+  inspect: (address: bigint, index: number) => void,
+  resume: () => void,
 ) {
   const element = document.createElement("section");
   element.className = "thread-stack";
@@ -81,7 +82,13 @@ export function createCallStack(
   const expand = document.createElement("button");
   expand.textContent = "Full stack";
   expand.setAttribute("aria-haspopup", "dialog");
-  heading.append(count, expand);
+  const live = document.createElement("button");
+  live.className = "resume-stack";
+  live.textContent = "Live";
+  live.setAttribute("aria-label", "Resume live stack");
+  live.hidden = true;
+  live.onclick = resume;
+  heading.append(count, expand, live);
   const list = document.createElement("ol");
   list.className = "stack-list";
   list.start = 0;
@@ -102,7 +109,6 @@ export function createCallStack(
     exited: boolean,
   ) {
     const frames = sample?.call_stack ?? [];
-    count.textContent = "Call stack · " + frames.length;
     expand.hidden = list.hidden = !frames.length;
     expand.onclick = () => {
       if (!sample) return;
@@ -133,20 +139,20 @@ export function createCallStack(
       const details = [detail, ...callers.map((c) => "↳ " + c)]
         .filter(Boolean)
         .join("\n");
-      const disabled = exited || !readable;
+      const disabled = exited || (i > 0 && !readable);
       if (
         previous &&
         previous.querySelector("strong")!.textContent === label &&
         previous.querySelector("em")!.textContent === offset &&
         previous.querySelector("small")!.textContent === details &&
-        previous.querySelector("button")!.textContent === frame.address &&
+        previous.querySelector("button")!.dataset.address === frame.address &&
         previous.querySelector("button")!.disabled === disabled
       )
         return;
       const row = document.createElement("li");
       const index = document.createElement("span");
       index.textContent = "#" + i;
-      const body = document.createElement("div");
+      const body = document.createElement("span");
       const name = document.createElement("strong");
       name.textContent = label;
       const delta = document.createElement("em");
@@ -154,20 +160,48 @@ export function createCallStack(
       const info = document.createElement("small");
       info.textContent = details;
       const link = document.createElement("button");
-      link.textContent = frame.address;
+      link.dataset.address = frame.address;
+      const addressLabel = document.createElement("span");
+      addressLabel.className = "frame-address";
+      addressLabel.textContent = frame.address;
       link.disabled = disabled;
       link.setAttribute(
         "aria-label",
-        "Inspect frame " + i + " at " + frame.address,
+        (i === 0 ? "Follow current instruction" : "Disassemble frame " + i) +
+          ", " +
+          label +
+          " at " +
+          frame.address,
       );
       link.onclick = () => {
-        if (address !== null) void inspect(address, row);
+        if (i === 0) resume();
+        else if (address !== null) void inspect(address, i);
       };
       body.append(name, delta, info);
-      row.append(index, body, link);
+      link.append(index, body, addressLabel);
+      row.append(link);
       if (previous) previous.replaceWith(row);
       else list.append(row);
     });
+  }
+  function select(index: number | undefined) {
+    if (!live.hidden && index === undefined) list.scrollTop = 0;
+    live.hidden = index === undefined;
+    count.textContent =
+      (live.hidden ? "Call stack · " : "Pinned · #") +
+      (index ?? list.children.length);
+    const row = list.children[index ?? 0];
+    const previous = list.querySelector("[aria-current]");
+    if (previous !== row) {
+      previous?.removeAttribute("aria-current");
+      row?.setAttribute("aria-current", "true");
+      if (index !== undefined && row instanceof HTMLElement) {
+        const bottom = row.offsetTop + row.offsetHeight;
+        if (bottom > list.scrollTop + list.clientHeight)
+          list.scrollTop = bottom - list.clientHeight;
+        if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+      }
+    }
   }
   function reset() {
     if (dialog.open) dialog.close();
@@ -175,5 +209,5 @@ export function createCallStack(
     element.remove();
     expand.onclick = null;
   }
-  return { element, list, update, reset };
+  return { element, list, update, select, reset };
 }

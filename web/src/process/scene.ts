@@ -1,81 +1,42 @@
-// The detail plane expands sampled instructions beside a full address overview.
+// The stack and its single instruction block share a plane beside the address overview.
 import * as THREE from "three";
 import {
   CSS3DObject,
   CSS3DRenderer,
 } from "three/addons/renderers/CSS3DRenderer.js";
 import type { ProcessSceneSample, Target } from "../shared/api-types.js";
-import { createMemoryInspector, hex, mapName } from "./memory.js";
+import { createMemoryInspector } from "./memory.js";
+import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
-import {
-  addressAtHeight,
-  addressHeight,
-  expandSampledMemory,
-  layoutMemory,
-  rangeAt,
-  towerHeight,
-  type MemoryBand,
-  type SampledInstructionRow,
-  type SampledInstructionGroup,
-} from "./address-space.js";
-import {
-  sameSampledInstructions,
-  sampledInstructions,
-} from "./instructions.js";
+import { layoutMemory, type MemoryBand } from "./address-space.js";
+import { sampledInstructions, type InstructionFocus } from "./instructions.js";
 
 export function createProcessScene(host: HTMLElement, remote: string | null) {
-  const inspector = createMemoryInspector(host, remote, () => {
-    dirty = true;
-  });
+  const inspector = createMemoryInspector(host, remote, refreshFocus);
   const tower = createTower(host, inspector.inspect);
-  const empty = host.querySelector<HTMLElement>("#no-code")!;
+  const code = createInstructionBlock(inspector.showBytes);
   let selectedTid: number | undefined;
-  let followThread = true;
-  const sharing = new Map<bigint, number>();
-  function selectedPc() {
-    return selectedTid === undefined
-      ? undefined
-      : sampledThreadPcs.get(selectedTid);
-  }
-  function selectedHeight() {
-    const pc = selectedPc();
-    return pc === undefined
-      ? undefined
-      : rangeAt(bands, pc)?.sampledPcs?.get(pc);
-  }
-  let instructionHeight = 0;
-  let sampledGroups: readonly SampledInstructionGroup[] = [];
-  let laidOutSampledBands: readonly MemoryBand[] | undefined;
-  let sampledThreadPcs = new Map<number, bigint>();
+  let live: InstructionFocus = { rows: [], message: "" };
   let latestTarget: Target | undefined;
   const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
   let yaw = 0;
   let pitch = 0;
-  let centerY = towerHeight / 2;
+  let centerY = 0;
   const labels = new CSS3DRenderer();
   labels.domElement.className = "labels";
   host.append(labels.domElement);
   const annotations = new THREE.Scene();
-  const instructionLayer = new THREE.Group();
-  annotations.add(instructionLayer);
-  const visibleRows = new Map<string, CSS3DObject>();
   const threadsView = createThreadColumn(focus, inspector.inspect);
   const { threadColumn, cards, stackList } = threadsView;
   stackList.onscroll = () => {
     dirty = true;
   };
-  const snapshotLink = host.querySelector<SVGPathElement>("#snapshot-link")!;
-  const lens = host.querySelector<HTMLElement>("#lens")!;
-  const connectors = document.createElement("div");
-  connectors.className = "instruction-connectors";
-  connectors.setAttribute("aria-hidden", "true");
-  // The card stack and lines occupy the same world plane as the instructions.
-  const cardPlane = new CSS3DObject(document.createElement("div"));
-  cardPlane.element.className = "card-plane";
-  cardPlane.element.append(connectors, threadColumn);
-  annotations.add(cardPlane);
-  let cardOrigin: number | undefined;
+  const codeLink = host.querySelector<SVGPathElement>("#code-link")!;
+  const plane = new CSS3DObject(document.createElement("div"));
+  plane.element.className = "card-plane";
+  plane.element.append(threadColumn, code.element);
+  annotations.add(plane);
   let codeWidth = 0,
     codeCenter = 0,
     stackWidth = 0,
@@ -85,7 +46,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     dirty = true;
   });
   cardResize.observe(threadColumn);
-  let baseBands: MemoryBand[] = [];
   let bands: MemoryBand[] = [];
   let mapsEpoch: number | null | undefined;
   let pinned: ReturnType<typeof tower.hit>;
@@ -95,27 +55,37 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  function selectThread(tid: number | undefined) {
-    selectedTid = tid;
-    threadsView.select(tid, latestTarget, baseBands);
-    inspector.update(latestTarget, baseBands, tid);
+  function refreshFocus() {
+    const target = latestTarget;
+    if (target) {
+      const frame = inspector.frame;
+      threadsView.select(selectedTid, target, bands, frame?.index);
+      code.update(frame ?? live, bands, target.exited, frame?.index);
+    }
     dirty = true;
+  }
+  function selectThread(tid: number | undefined) {
+    if (tid !== selectedTid && inspector.frame) inspector.close();
+    selectedTid = tid;
+    const sample = latestTarget?.live_samples.find((s) => s.tid === tid);
+    live = sampledInstructions(bands, sample);
+    if (!live.rows.length && latestTarget?.exited)
+      live.message = "No recorded instructions";
+    inspector.update(latestTarget, bands, tid);
+    refreshFocus();
   }
   function focus(tid: number) {
     if (!cards.has(String(tid))) return;
     inspector.close();
     selectThread(tid);
-    followThread = true;
     panX = 0;
-    cardOrigin = selectedHeight() ?? centerY;
-    moveInstructionCamera(cardOrigin);
+    moveInstructionCamera(0);
   }
   function sizeViewport() {
     const width = host.clientWidth,
       height = host.clientHeight;
     if (!width || !height) return;
-    // Lay out both columns from the same edges so the untransformed
-    // snapshot occupies the instruction column at the default zoom.
+    // Use the same right column for the code block and memory snapshot.
     const narrow = width < 760;
     const left = Math.round(width * (narrow ? 0.125 : 0.27));
     const right = width - Math.round(width * 0.015);
@@ -133,9 +103,11 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     camera.top = 36;
     camera.bottom = -36;
     camera.updateProjectionMatrix();
-    tower.layout(baseBands);
+    tower.layout(bands);
     labels.setSize(width, height);
-    applySampledView(sampledGroups, true);
+    plane.scale.setScalar(1 / pixelsPerUnit());
+    plane.position.x = -codeWidth / (2 * pixelsPerUnit());
+    moveInstructionCamera(centerY);
   }
   const resize = new ResizeObserver(sizeViewport);
   resize.observe(host);
@@ -153,20 +125,11 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const threads = target.observation?.threads ?? [];
     if (!previous || mapsEpoch !== target.maps_captured_at) {
       mapsEpoch = target.maps_captured_at;
-      baseBands = layoutMemory(target.maps);
-      tower.layout(baseBands);
+      bands = layoutMemory(target.maps);
+      tower.layout(bands);
     }
     const liveTids = new Set(threads.map(({ tid }) => tid));
-    const sampled = sampledInstructions(
-      baseBands,
-      liveTids,
-      target.live_samples,
-    );
-    sampledThreadPcs = sampled.threadPcs;
-    sharing.clear();
-    for (const pc of sampledThreadPcs.values())
-      sharing.set(pc, (sharing.get(pc) ?? 0) + 1);
-    threadsView.update(target, sampled.errors, liveTids);
+    threadsView.update(target, liveTids);
     const main = target.summary.identity.pid;
     selectThread(
       selectedTid !== undefined && liveTids.has(selectedTid)
@@ -175,20 +138,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
           ? main
           : threads[0]?.tid,
     );
-    empty.hidden = !!sampled.groups.length;
-    empty.textContent = target.exited
-      ? "No recorded instructions"
-      : target.live_samples.length || target.sampling_error
-        ? "No instructions in this sample"
-        : "Waiting for sampled instructions";
-    applySampledView(sampled.groups);
-    // Two threads can swap PCs without changing the set of decoded blocks.
-    const selected = selectedHeight();
-    if (followThread && selected !== undefined) {
-      cardOrigin = selected;
-      moveInstructionCamera(selected);
-    }
-    dirty = true;
     const faults = target.page_faults;
     const stamp = target.observation?.timestamp;
     if (stamp != null && stamp > lastObservation) {
@@ -233,219 +182,61 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     positionInstructionCamera();
     dirty = true;
   }
-  function clearInstructionRows() {
-    instructionLayer.clear();
-    visibleRows.clear();
-    connectors.replaceChildren();
-  }
-
-  function applySampledView(
-    groups: readonly SampledInstructionGroup[],
-    resize = false,
-  ) {
-    if (
-      !resize &&
-      laidOutSampledBands === baseBands &&
-      sameSampledInstructions(sampledGroups, groups)
-    )
-      return;
-    const oldCenter = centerY;
-    const wasSampled = sampledGroups.length > 0;
-    const anchorY = oldCenter;
-    const distance = ({ y, height }: MemoryBand) =>
-      Math.max(y - anchorY, anchorY - y - height, 0);
-    const anchorBand = wasSampled
-      ? bands.reduce((nearest, band) =>
-          distance(band) < distance(nearest) ? band : nearest,
-        )
-      : undefined;
-    const anchor = anchorBand && addressAtHeight(anchorBand, anchorY);
-    const anchorHeight =
-      anchor === undefined ? null : addressHeight(bands, anchor, true);
-    sampledGroups = groups;
-    laidOutSampledBands = baseBands;
-    instructionHeight = 22 / pixelsPerUnit();
-    bands = expandSampledMemory(
-      baseBands,
-      groups,
-      instructionHeight,
-      24 / pixelsPerUnit(),
-    );
-    // A removed PC no longer provides an instruction row to center on.
-    const nextAnchor =
-      anchor === undefined ||
-      (anchorBand?.sampledPcs?.has(anchor) &&
-        !rangeAt(bands, anchor)?.sampledPcs?.has(anchor))
-        ? null
-        : addressHeight(bands, anchor, true);
-    const main = selectedPc();
-    const firstPc = groups.find(({ pc }) => pc === main)?.pc ?? groups[0]?.pc;
-    const y =
-      anchorHeight !== null && nextAnchor !== null
-        ? oldCenter + nextAnchor - anchorHeight
-        : (addressHeight(bands, firstPc, true) ?? towerHeight / 2);
-    if (groups.length && (cardOrigin === undefined || nextAnchor === null))
-      cardOrigin = y;
-    moveInstructionCamera(y);
-  }
   sizeViewport();
-  // Mount the card plane before the first snapshot so its panels can be measured.
+  // Mount the plane before the first snapshot so that the stack can be measured.
   labels.render(annotations, camera);
-  function paintInstructionView() {
-    const ppu = pixelsPerUnit();
-    // Include rows whose tilted corners reach the viewport.
-    const halfHeight =
-      (camera.top / camera.zoom +
-        (Math.abs(Math.sin(pitch) * Math.sin(yaw)) * codeWidth) / (2 * ppu)) /
-      Math.cos(pitch);
-    const top = centerY + halfHeight;
-    const bottom = centerY - halfHeight;
-    const keep = new Set<string>();
-    const pcInFocus = selectedPc();
-    function paintRow(
-      index: string,
-      part: SampledInstructionRow,
-      last: boolean,
-      moduleName: string,
-    ) {
-      const { pc, instruction } = part;
-      const first = part.headingHeight > 0;
-      if (part.top < bottom || part.top - part.height > top) return;
-      keep.add(index);
-      let object = visibleRows.get(index);
-      if (!object) {
-        object = new CSS3DObject(document.createElement("div"));
-        instructionLayer.add(object);
-        visibleRows.set(index, object);
-      }
-      const row = object.element;
 
-      const current = pc === part.start;
-      row.className =
-        "instruction-row" + (current ? " instruction-current" : "");
-      row.classList.toggle("in-focus", pc === pcInFocus);
-      row.title = hex(part.start) + "  " + instruction.text;
-      row.dataset.address = hex(part.start);
-      row.dataset.sampledPc = hex(pc);
-      if (row.textContent !== instruction.text || !row.childElementCount) {
-        const op = document.createElement("b");
-        op.textContent = instruction.text.split(/\s/)[0];
-        const content = document.createElement("span");
-        content.append(op, instruction.text.slice(op.textContent.length));
-        row.replaceChildren(content);
-      }
-      row.classList.toggle("block-first", first);
-      row.classList.toggle("block-last", last);
-      if (first) {
-        const n = sharing.get(pc) ?? 0;
-        row.dataset.module =
-          moduleName + (n > 1 ? "   ·   " + n + " threads" : "");
-      }
-      row.style.width = `${codeWidth}px`;
-      row.style.height = part.height * ppu + "px";
-      object.scale.setScalar(1 / ppu);
-      object.position.set(0, part.top - part.height / 2, 0);
-    }
-    for (const band of bands) {
-      if (!band.sampledRows || band.y > top || band.y + band.height < bottom)
-        continue;
-      band.sampledRows.forEach((row, index, rows) => {
-        paintRow(
-          band.map.start + ":pc:" + index,
-          row,
-          rows[index + 1]?.pc !== row.pc,
-          mapName(band) + "  +" + hex(row.pc - band.start),
-        );
-      });
-    }
-    for (const [index, row] of visibleRows) {
-      if (keep.has(index)) continue;
-      instructionLayer.remove(row);
-      visibleRows.delete(index);
-    }
-    const origin = cardOrigin ?? towerHeight / 2;
-    cardPlane.position.set(-codeWidth / (2 * ppu), origin, 0);
-    cardPlane.scale.setScalar(1 / ppu);
-    const lines: HTMLElement[] = [];
-    const cardX = -(codeWidth / 2 + gap) / ppu;
-    const columnTop = threadColumn.offsetTop;
-    const reading = inspector.address !== undefined;
-    const frame = reading
-      ? stackList.querySelector<HTMLElement>("[aria-current]")
-      : (stackList.firstElementChild as HTMLElement | null);
-    // Follow the actual row, including recursive calls at identical addresses.
-    // Once the live sample replaces that row the snapshot stands on its own.
-    const frameY =
-      frame && frame.offsetTop + frame.offsetHeight / 2 - stackList.scrollTop;
-    const visibleFrame =
-      frameY != null && frameY >= 0 && frameY <= stackList.clientHeight;
-    let destination;
-    snapshotLink.removeAttribute("d");
-    function projectCard(x: number, y: number) {
-      const p = vec(x, origin - y / ppu, 0).project(camera);
-      return {
-        x: ((1 + p.x) * host.clientWidth) / 2,
-        y: ((1 - p.y) * host.clientHeight) / 2,
-      };
-    }
-    for (const [tid, panel] of cards) {
-      const selected = Number(tid) === selectedTid;
-      const at = sampledThreadPcs.get(Number(tid));
-      if (!selected && (reading || at === undefined)) continue;
-      const endY =
-        columnTop +
-        panel.offsetTop +
-        (selected && visibleFrame
-          ? panel.clientTop + stackList.offsetTop + frameY
-          : 20);
-      if (selected && (!reading || visibleFrame)) {
-        destination = projectCard(cardX - stackWidth / ppu, endY);
-        if (reading) {
-          const start = projectCard(cardX, endY);
-          const x = lens.offsetLeft;
-          const y = host.clientHeight / 2;
-          if (start.x < x && start.y > 0 && start.y < host.clientHeight) {
-            const mid = (start.x + x) / 2;
-            snapshotLink.setAttribute(
-              "d",
-              `M ${start.x} ${start.y} C ${mid} ${start.y} ${mid} ${y} ${x} ${y}`,
-            );
-          }
-        }
-      }
-      if (reading || at === undefined) continue;
-      const y = rangeAt(bands, at)?.sampledPcs?.get(at);
-      if (y === undefined) continue;
-      const startY = (origin - y) * ppu;
-      const dx = -gap;
-      // Threads sharing a PC can extend far beyond the viewport. Only
-      // draw a branch when its endpoint on the card is in view.
-      const end = vec(cardX, origin - endY / ppu, 0).project(camera);
-      if (!selected && (Math.abs(end.y) > 1 || Math.abs(end.x) > 1)) continue;
-      const dy = endY - startY;
-      const line = document.createElement("span");
-      line.classList.toggle("selected", selected);
-      line.dataset.tid = tid;
-      line.dataset.pc = `0x${at.toString(16)}`;
-      line.style.left = "0";
-      line.style.top = `${startY}px`;
-      line.style.width = `${Math.hypot(dx, dy)}px`;
-      line.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
-      lines.push(line);
-    }
-    connectors.replaceChildren(...lines);
+  function project(x: number, y: number) {
+    const p = vec(
+      plane.position.x + x * plane.scale.x,
+      -y * plane.scale.y,
+      0,
+    ).project(camera);
+    return {
+      x: ((1 + p.x) * host.clientWidth) / 2,
+      y: ((1 - p.y) * host.clientHeight) / 2,
+    };
+  }
+  function paintInstructionView() {
+    const { frame, showingBytes } = inspector;
+    const panel = cards.get(String(selectedTid));
+    const row = stackList.querySelector<HTMLElement>("[aria-current]");
+    const rowY =
+      row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;
+    const visible = rowY != null && rowY >= 0 && rowY <= stackList.clientHeight;
+    const anchor =
+      panel && (visible || !frame)
+        ? threadColumn.offsetTop +
+          panel.offsetTop +
+          (visible ? panel.clientTop + stackList.offsetTop + rowY : 20)
+        : undefined;
+    const codeY = code.position(frame ? (anchor ?? 0) : 0, host.clientHeight);
+    const attached = anchor !== undefined && !showingBytes;
+    const destination = attached
+      ? project(-stackWidth - gap, anchor)
+      : undefined;
     tower.annotate(
       yaw,
       pitch,
-      pcInFocus,
+      live.address,
       inspector.stackPointer,
       inspector.address,
       destination,
+      frame?.index,
     );
+    codeLink.removeAttribute("d");
+    if (attached && (frame ?? live).rows.length) {
+      const start = project(-gap, anchor);
+      const end = project(0, codeY);
+      const mid = (start.x + end.x) / 2;
+      codeLink.setAttribute(
+        "d",
+        `M ${start.x} ${start.y} C ${mid} ${start.y} ${mid} ${end.y} ${end.x} ${end.y}`,
+      );
+    }
   }
 
   function zoomAt(x: number, y: number, zoom: number, dx = 0, dy = 0) {
-    followThread = false;
     const rect = host.getBoundingClientRect();
     const old = camera.zoom;
     camera.zoom = THREE.MathUtils.clamp(zoom, 0.1, 6);
@@ -472,7 +263,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
           : 1;
     const delta = event.deltaY * unit;
     if (event.shiftKey) {
-      followThread = false;
       moveInstructionCamera(
         centerY -
           (delta || event.deltaX * unit) / (pixelsPerUnit() * camera.zoom),
@@ -492,12 +282,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     yaw = 0;
     pitch = 0;
     inspector.close();
-    followThread = true;
-    cardOrigin =
-      selectedHeight() ??
-      addressHeight(bands, sampledGroups[0]?.pc, true) ??
-      towerHeight / 2;
-    moveInstructionCamera(cardOrigin);
+    moveInstructionCamera(0);
   }
   const resetButton =
     document.querySelector<HTMLButtonElement>("#reset-camera")!;
@@ -520,8 +305,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     ];
     if (step === undefined) return;
     event.preventDefault();
-    followThread = false;
-    moveInstructionCamera(centerY - step * instructionHeight);
+    moveInstructionCamera(centerY - (step * 22) / pixelsPerUnit());
   }
 
   host.tabIndex = 0;
@@ -559,7 +343,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const down = (event: PointerEvent) => {
     if (
       !(event.target instanceof Element) ||
-      event.target.closest("#lens,.map-label,.stack-list")
+      event.target.closest("#lens,.map-label,.stack-list,.code-heading button")
     )
       return;
     if (event.pointerType === "touch") {
@@ -607,7 +391,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (pinned?.address !== undefined) {
       void inspector.inspect(pinned.address);
       pinned = undefined;
-    } else if (!pinned) inspector.close();
+    } else if (!pinned && inspector.showingBytes) inspector.close();
     showPick(pinned);
     if (pinned?.tid !== undefined) focus(pinned.tid);
   };
@@ -639,14 +423,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     showPick(undefined);
     const scale = pixelsPerUnit() * camera.zoom;
     if (drag.panning) {
-      followThread = false;
       panX = drag.pan - dx / scale;
       moveInstructionCamera(drag.center + dy / (scale * Math.cos(pitch)));
       return;
     }
     yaw = THREE.MathUtils.clamp(drag.yaw - dx * 0.0075, -0.95, 0.95);
     if (event.pointerType === "touch") {
-      followThread = false;
       moveInstructionCamera(drag.center + dy / scale);
     } else {
       pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.32, 0.32);
@@ -683,12 +465,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   frame = requestAnimationFrame(draw);
   function reset() {
-    clearInstructionRows();
-    sampledGroups = [];
-    laidOutSampledBands = undefined;
     latestTarget = undefined;
-    sampledThreadPcs.clear();
-    cardOrigin = undefined;
+    live = { rows: [], message: "" };
+    code.update(live, [], true);
     touches.clear();
     cancelDrag();
     threadsView.reset();
@@ -697,10 +476,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     mapsEpoch = undefined;
     pinned = undefined;
     showPick(undefined);
-    bands = baseBands = [];
+    bands = [];
     selectedTid = undefined;
-    followThread = true;
-    inspector.update(undefined, baseBands, undefined);
+    inspector.update(undefined, bands, undefined);
     dirty = true;
   }
   return {
@@ -710,7 +488,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     dispose() {
       reset();
       threadColumn.remove();
-      connectors.remove();
+      code.element.remove();
       host.removeEventListener("wheel", wheelInstructions, true);
       host.removeEventListener("keydown", keyInstructions);
       cancelAnimationFrame(frame);

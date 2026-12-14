@@ -8,7 +8,7 @@ import {
   rangeAt,
   type MemoryBand,
 } from "./address-space.js";
-import { instructionRows } from "./instructions.js";
+import { instructionRows, type InstructionFocus } from "./instructions.js";
 
 export const hex = (address: bigint) => "0x" + address.toString(16);
 export const mapName = ({ map }: MemoryBand) =>
@@ -67,43 +67,58 @@ export function createMemoryInspector(
   let target: Target | undefined;
   let maps: readonly MemoryBand[] = [];
   let selected: MemoryBand | undefined;
-  let source: HTMLElement | undefined;
+  let frame: (InstructionFocus & { index: number }) | undefined;
   let at: bigint | undefined;
   let sp: bigint | null = null;
 
-  function markSource(element?: HTMLElement) {
-    source?.removeAttribute("aria-current");
-    source = element;
-    source?.setAttribute("aria-current", "true");
-  }
   function close() {
     controller?.abort();
-    markSource();
+    frame = undefined;
     panel.hidden = true;
     selected = undefined;
     at = undefined;
     snapshot.textContent = status.textContent = address.value = "";
     changed();
   }
-  async function inspect(value: bigint, element?: HTMLElement) {
+  function closeBytes() {
+    if (!frame) return close();
+    panel.hidden = true;
+    changed();
+  }
+  function showBytes(value: bigint) {
+    if (!frame || frame.address !== value) return void inspect(value);
+    panel.hidden = false;
+    changed();
+  }
+  async function inspect(value: bigint, frameIndex?: number) {
     if (!target || target.exited) return;
     const band = rangeAt(maps, value);
     if (!band) return;
     controller?.abort();
-    markSource(element);
+    frame =
+      frameIndex === undefined
+        ? undefined
+        : {
+            index: frameIndex,
+            address: value,
+            rows: [],
+            message: "Reading instructions…",
+          };
     selected = band;
     at = value;
-    panel.hidden = false;
+    panel.hidden = !!frame;
     name.textContent = band.map.executable ? "Code & bytes" : "Memory bytes";
     info.textContent = mappingDescription(band);
     address.value = hex(value);
     snapshot.textContent = "";
     snapshot.scrollTop = snapshot.scrollLeft = 0;
-    changed();
     if (!band.map.readable) {
       status.textContent = "This mapping is not readable.";
+      if (frame) frame.message = status.textContent;
+      changed();
       return;
     }
+    changed();
     const id = target.summary.identity;
     const params = new URLSearchParams({
       mapping_start: hex(band.start),
@@ -126,6 +141,19 @@ export function createMemoryInspector(
       )
         throw Error("Memory response does not match the selection.");
       snapshot.textContent = formatWindow(result, band.end);
+      if (frame) {
+        frame.rows = result.executable
+          ? instructionRows(result, band.end, 9)
+          : [];
+        frame.message = frame.rows.length
+          ? ""
+          : result.read_error ||
+            result.decode_error ||
+            (result.executable
+              ? "No instructions at this address"
+              : "This mapping is not executable");
+        changed();
+      }
       status.textContent = [
         `Snapshot · ${bytes(result.bytes.length)}`,
         result.architecture,
@@ -135,7 +163,12 @@ export function createMemoryInspector(
         .filter(Boolean)
         .join(" · ");
     } catch (error) {
-      if (!signal.aborted) status.textContent = errorMessage(error);
+      if (signal.aborted) return;
+      status.textContent = errorMessage(error);
+      if (frame) {
+        frame.message = status.textContent;
+        changed();
+      }
     }
   }
   form.onsubmit = (e) => {
@@ -152,14 +185,15 @@ export function createMemoryInspector(
   };
   function escape(event: KeyboardEvent) {
     if (
-      event.key === "Escape" &&
-      !panel.hidden &&
-      !document.querySelector("dialog[open], :popover-open")
+      event.key !== "Escape" ||
+      document.querySelector("dialog[open], :popover-open")
     )
-      close();
+      return;
+    if (!panel.hidden) closeBytes();
+    else if (frame) close();
   }
   document.addEventListener("keydown", escape);
-  closeButton.onclick = close;
+  closeButton.onclick = closeBytes;
   stack.onclick = () => {
     if (sp !== null) void inspect(sp);
   };
@@ -211,8 +245,15 @@ export function createMemoryInspector(
   }
   return {
     inspect,
+    showBytes,
     update,
     close,
+    get frame() {
+      return frame;
+    },
+    get showingBytes() {
+      return !panel.hidden;
+    },
     get address() {
       return at;
     },

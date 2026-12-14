@@ -2,96 +2,12 @@ import type { PageFault, SmapsEntry } from "../shared/api-types.js";
 import { bytes, Display } from "../shared/display.js";
 import { layoutMaps, parseAddress } from "../shared/memory-layout.js";
 
-import type { InstructionRow } from "./instructions.js";
-
-export interface MemoryPart {
-  start: bigint;
-  end: bigint;
-  top: number;
-  height: number;
-  instruction?: InstructionRow;
-}
-
-export interface SampledInstructionGroup {
-  pc: bigint;
-  rows: readonly InstructionRow[];
-}
-
-export interface SampledInstructionRow extends MemoryPart {
-  headingHeight: number;
-  pc: bigint;
-  instruction: InstructionRow;
-}
-
 export interface MemoryBand {
   map: SmapsEntry;
   start: bigint;
   end: bigint;
   y: number;
   height: number;
-  parts?: MemoryPart[];
-  sampledRows?: SampledInstructionRow[];
-  sampledPcs?: Map<bigint, number>;
-}
-
-/** Insert each sampled decode at its PC while keeping its rows independent of
- * the underlying byte intervals and of other decodes in the same mapping. */
-export function expandSampledMemory(
-  bands: readonly MemoryBand[],
-  groups: readonly SampledInstructionGroup[],
-  rowHeight: number,
-  headingHeight = 0,
-): MemoryBand[] {
-  let offset = 0;
-  let index = 0;
-  return bands.map((band) => {
-    const y = band.y - offset;
-    if (!groups[index] || groups[index].pc >= band.end) return { ...band, y };
-    const parts: MemoryPart[] = [];
-    const sampledRows: SampledInstructionRow[] = [];
-    const sampledPcs = new Map<bigint, number>();
-    let start = band.start;
-    let top = y + band.height;
-    let height = band.height;
-    function addBytes(end: bigint) {
-      if (end <= start) return;
-      const size =
-        band.height * (Number(end - start) / Number(band.end - band.start));
-      parts.push({ start, end, top, height: size });
-      top -= size;
-      start = end;
-    }
-    for (
-      let group = groups[index];
-      group && group.pc < band.end;
-      group = groups[++index]
-    ) {
-      if (group.pc < start || !group.rows.length) continue;
-      addBytes(group.pc);
-      top -= headingHeight;
-      height += headingHeight;
-      offset += headingHeight;
-
-      for (const instruction of group.rows) {
-        if (instruction.start === group.pc)
-          sampledPcs.set(group.pc, top - rowHeight / 2);
-        sampledRows.push({
-          pc: group.pc,
-          headingHeight: instruction === group.rows[0] ? headingHeight : 0,
-          start: instruction.start,
-          end: instruction.end,
-          top,
-          height: rowHeight,
-          instruction,
-        });
-        top -= rowHeight;
-        height += rowHeight;
-        offset += rowHeight;
-      }
-    }
-    addBytes(band.end);
-    return { ...band, y: top, height, parts, sampledRows, sampledPcs };
-  });
 }
 
 export const towerHeight = 72;
@@ -124,37 +40,18 @@ export function rangeAt<T extends { start: bigint; end: bigint }>(
 export function addressHeight(
   bands: readonly MemoryBand[],
   value: string | bigint | undefined,
-  instructionCenter = false,
 ) {
   const at = typeof value === "bigint" ? value : parseAddress(value);
   if (at === null) return null;
   const band = rangeAt(bands, at);
   if (!band) return null;
-  const sampledPc = instructionCenter && band.sampledPcs?.get(at);
-  if (typeof sampledPc === "number") return sampledPc;
-  const part = band.parts && rangeAt(band.parts, at);
-  const { start, end, height, top } = part ?? {
-    ...band,
-    top: band.y + band.height,
-  };
-  if (instructionCenter && part?.instruction && at === start)
-    return top - height / 2;
-  return top - height * (Number(at - start) / Number(end - start));
+  const { start, end, y, height } = band;
+  return y + height - height * (Number(at - start) / Number(end - start));
 }
 
 export function addressAtHeight(band: MemoryBand, y: number) {
-  const sampledRow = band.sampledRows?.find(
-    ({ top, height, headingHeight }) =>
-      y <= top + headingHeight && y > top - height,
-  );
-  if (sampledRow) return sampledRow.pc;
-  const part = band.parts?.find(
-    ({ top, height }) => y <= top && y > top - height,
-  );
-  const { start, end, top, height } = part ?? {
-    ...band,
-    top: band.y + band.height,
-  };
+  const { start, end, height } = band;
+  const top = band.y + height;
   if (start === end) return start;
   if (y >= top) return start;
   if (y <= top - height) return end - 1n;
