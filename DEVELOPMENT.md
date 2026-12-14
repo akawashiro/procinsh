@@ -176,7 +176,10 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 |---|---|
 | [process/index.html](web/process/index.html), [process/style.css](web/src/process/style.css), [process/app.ts](web/src/process/app.ts) | `/process/{pid}` HTML/CSS and startup; `app.ts` connects networking, rendering, and interactions; Vite bundles `process/app.ts` |
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
-| [process/scene.ts](web/src/process/scene.ts) | Shared memory tower, stack frames, register faces, cameras and page pulses |
+| [process/scene.ts](web/src/process/scene.ts) | Sampled instruction plane, thread selection, connectors and camera gestures |
+| [process/tower.ts](web/src/process/tower.ts) | Address overview, residency depth, mapping labels, picking and page fault pulses |
+| [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread cards, register values and interactive stack frames |
+| [process/memory.ts](web/src/process/memory.ts) | On-demand memory snapshots, identity checks and hex formatting |
 | [process/address-space.ts](web/src/process/address-space.ts) | Virtual address mapping and compressed tower layout |
 | [space/index.html](web/space/index.html), [space/style.css](web/src/space/style.css), [space/app.ts](web/src/space/app.ts) | `/` and `/space` HTML/CSS and startup; `app.ts` connects data, scene, and interaction components; Vite bundles `space/app.ts` |
 | [space/types.ts](web/src/space/types.ts), [space/contracts.ts](web/src/space/contracts.ts) | Shared layout/activity/selection/rendering data types and component input/callback contracts |
@@ -203,7 +206,11 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The process tower centers the main thread's sampled PC when available. Each block shows up to four instructions before and four after the highlighted PC. Threads with the same PC share a block. Thread cards, PC connectors and instruction rows share the column’s 3D coordinate system. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom around the pointer or gesture center. Reset view restores the initial camera. Select a thread card to center its PC or use Shift-wheel or the arrow keys to browse blocks in address order. The cards show registers, sample age, errors and call stacks.
+The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). If RSS is unavailable the slab has only its base and the label omits the percentage. The overview stays in frame while the instruction plane zooms and pans. A trace connects the selected thread's sampled PC to its instruction or the selected memory address to its snapshot.
+
+The main thread is selected initially when present. Threads at the same PC share a block with up to four instructions before and four after the highlighted instruction. The selected thread expands to show its registers and call stack. Select a card or choose a thread to follow its PC. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom. Shift-wheel and arrow keys browse the blocks in address order. Reset view restores the camera and resumes following the selected thread.
+
+Automatic instruction rows use only the observation stream. Selecting a slab reads from the address at the hit point. The mapping menu reads from a mapping start. Labels use the start unless marked with a specific address (PC, SP or Read). Stack bytes reads at the selected thread's sampled SP. A frame address reads at that address. Each action requests up to 256 bytes from the selected host and pinned process identity. The snapshot shows a hex dump and linear disassembly for executable mappings when available. Read accepts a mapped hex address. Escape or the close button clears the snapshot. Changing selections cancels pending reads. Exit, identity changes and mapping replacement invalidate the snapshot.
 
 The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
 
@@ -212,7 +219,8 @@ The helper opens per-thread minor and major software perf events. A `page_faults
 | Coverage | Test source | Command |
 |---|---|---|
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| Space navigation, shared memory tower, thread cards, register faces, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| Mapping scale, address picking, snapshot formatting and stale reads | [process-memory.test.ts](web/tests/process-memory.test.ts) | `bash scripts/docker_test.sh web` |
+| Space navigation, memory tower, thread cards, memory snapshots, register faces, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 

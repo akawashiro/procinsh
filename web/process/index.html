@@ -12,11 +12,45 @@
     <div id="error" role="alert" hidden></div>
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
-      <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span></div></div>
-      <div class="legend" id="tower-legend"><i></i> Minor fault <i></i> Major fault</div>
+      <div class="inspector-heading">
+        <div class="target-heading">
+          <div class="target-line"><h1 id="target-name"></h1><span id="identity"></span><span id="target-status" hidden></span></div>
+          <p class="muted command" id="command"></p>
+        </div>
+        <dl class="metrics">
+          <div><dt>CPU</dt><dd id="cpu"></dd></div>
+          <div><dt>Resident</dt><dd id="resident"></dd></div>
+          <div><dt>Virtual</dt><dd id="virtual"></dd></div>
+        </dl>
+      </div>
+      <div class="scene-tools">
+        <select id="mapping-select" aria-label="Inspect a memory mapping"></select>
+        <select id="thread-select" aria-label="Focus thread"></select>
+        <button id="inspect-stack" disabled aria-description="Read memory at the sampled stack pointer">Stack bytes</button>
+        <button id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
+      </div>
       <div id="scene" aria-label="Process address space">
-        <button type="button" id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
+        <svg id="trace" aria-hidden="true"><path/><circle r="4"/></svg>
+        <div id="map-labels"></div>
+        <div id="no-code" hidden>Waiting for sampled instructions</div>
+        <aside id="lens" aria-label="Memory snapshot" hidden>
+          <div class="lens-heading"><strong></strong><button id="close-lens" aria-label="Close memory snapshot">×</button></div>
+          <div id="mapping-info"></div>
+          <form id="read-form">
+            <input id="read-address" aria-label="Hexadecimal address" autocomplete="off" spellcheck="false" required>
+            <button>Read</button>
+          </form>
+          <div id="read-status" role="status"></div>
+          <pre id="snapshot"></pre>
+        </aside>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
+      </div>
+      <div id="tower-legend">
+        <span>↓ Address</span><span>Height · log size</span><span aria-description="Depth beyond the base shows resident bytes divided by mapping size">Depth · RSS %</span>
+        <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
+        <span class="key heap">Heap</span><span class="key stack">Stack</span>
+        <span class="key minor">Minor fault</span><span class="key major">Major fault</span>
+        <span class="gestures">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
       </div>
     </section>
   </main>

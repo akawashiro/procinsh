@@ -298,6 +298,47 @@ try {
     })()`,
     "multiple lightweight PC samples between consecutive full observations",
   );
+  await waitFor(
+    "!document.querySelector('#inspect-stack').disabled && document.querySelector('.map-label.active')",
+    "sampled stack pointer and PC mapping",
+  );
+  await evaluate(`(() => {
+    const reads = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?'));
+    if (reads().length) throw Error("Initial rendering must use only the observation stream");
+    const tid = Number(document.querySelector('#thread-select').value);
+    const sample = window.lastObservation.live_samples.find(s => s.tid === tid);
+    const sp = sample.registers.find(r => r.role === 'sp').value;
+    document.querySelector('#inspect-stack').click();
+    if (reads().length !== 1 || BigInt(new URL(reads()[0], location.href).searchParams.get('address')) !== BigInt(sp))
+      throw Error('Stack bytes must read just the selected thread’s SP');
+  })()`);
+  await waitFor(
+    "document.querySelector('#snapshot').textContent.length > 0 && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
+    "live stack bytes at the selected address",
+  );
+  await evaluate(`(() => {
+    document.querySelector('#close-lens').click();
+    if (document.querySelector('#snapshot').textContent) throw Error("Closed snapshot retained bytes");
+  })()`);
+  await waitFor(
+    "document.querySelector('.map-label.active strong')?.textContent.startsWith('PC')",
+    "restore the sampled mapping after closing a snapshot",
+  );
+  await evaluate("document.querySelector('.map-label.active').click()");
+  await waitFor(
+    "document.querySelector('#snapshot').textContent.includes('\\n\\n')",
+    "instructions and hex dump for a selected executable address",
+  );
+  await evaluate(`(() => {
+    document.querySelector('#close-lens').click();
+    const link = document.querySelector('.selected .thread-stack button:enabled');
+    if (!link) throw Error("Expected a readable stack frame");
+    link.click();
+    if (BigInt(document.querySelector('#read-address').value) !== BigInt(link.textContent))
+      throw Error("Stack frame should select its address");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    if (!document.querySelector('#lens').hidden) throw Error("Escape should close the memory snapshot");
+  })()`);
   await evaluate(`(async () => {
     const source = window.targetSources.at(-1);
     source.close();

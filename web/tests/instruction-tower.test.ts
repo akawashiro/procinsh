@@ -81,3 +81,21 @@ test("sampled PC blocks keep overlapping x86 decodes independent", () => {
   assert.equal(bands[2].height, maps[2].height);
   assert.equal(addressHeight(bands, 0x1200n), null);
 });
+
+test("a heading belongs to its PC without shifting the byte addresses on either side", () => {
+  const maps = layoutMemory([mapping("0x1000", "0x1100")]);
+  const groups = [
+    {
+      pc: 0x1080n,
+      rows: instructionRows(memoryWindow("0x1080", [2, 2]), 0x1100n),
+    },
+  ];
+  const bands = expandSampledMemory(maps, groups, 3, 2);
+  const first = bands[0].sampledRows![0];
+  assert.equal(addressAtHeight(bands[0], first.top + 1), 0x1080n);
+  assert.equal(addressHeight(bands, 0x107fn), addressHeight(maps, 0x107fn));
+  assert.equal(
+    addressHeight(bands, 0x1081n),
+    addressHeight(maps, 0x1081n)! - 8,
+  );
+});

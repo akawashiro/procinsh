@@ -18,6 +18,7 @@ export interface SampledInstructionGroup {
 }
 
 export interface SampledInstructionRow extends MemoryPart {
+  headingHeight: number;
   pc: bigint;
   instruction: InstructionRow;
 }
@@ -39,6 +40,7 @@ export function expandSampledMemory(
   bands: readonly MemoryBand[],
   groups: readonly SampledInstructionGroup[],
   rowHeight: number,
+  headingHeight = 0,
 ): MemoryBand[] {
   let offset = 0;
   let index = 0;
@@ -66,12 +68,16 @@ export function expandSampledMemory(
     ) {
       if (group.pc < start || !group.rows.length) continue;
       addBytes(group.pc);
+      top -= headingHeight;
+      height += headingHeight;
+      offset += headingHeight;
 
       for (const instruction of group.rows) {
         if (instruction.start === group.pc)
           sampledPcs.set(group.pc, top - rowHeight / 2);
         sampledRows.push({
           pc: group.pc,
+          headingHeight: instruction === group.rows[0] ? headingHeight : 0,
           start: instruction.start,
           end: instruction.end,
           top,
@@ -138,7 +144,8 @@ export function addressHeight(
 
 export function addressAtHeight(band: MemoryBand, y: number) {
   const sampledRow = band.sampledRows?.find(
-    ({ top, height }) => y <= top && y > top - height,
+    ({ top, height, headingHeight }) =>
+      y <= top + headingHeight && y > top - height,
   );
   if (sampledRow) return sampledRow.pc;
   const part = band.parts?.find(
@@ -149,11 +156,14 @@ export function addressAtHeight(band: MemoryBand, y: number) {
     top: band.y + band.height,
   };
   if (start === end) return start;
-  const fraction = Math.max(0, Math.min(1, (top - y) / height));
+  if (y >= top) return start;
+  if (y <= top - height) return end - 1n;
+  // Round to the nearest byte. Projecting a known address and flooring
+  // the result can select the preceding byte due to floating point error.
+  const fraction = (top - y) / height;
   const scale = 2 ** 53;
-  const address =
-    start +
-    (BigInt(Math.floor(fraction * scale)) * (end - start)) / BigInt(scale);
+  const offset = BigInt(Math.round(fraction * scale)) * (end - start);
+  const address = start + (offset + BigInt(scale / 2)) / BigInt(scale);
   return address < end ? address : end - 1n;
 }
 
