@@ -74,19 +74,47 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .selected .thread-card strong{color:var(--mint)}
 .thread-panel small{color:#a4baca;font-size:11px}
 .thread-card small+small::before{content:"  /  ";white-space:pre;color:#66859b}
-.thread-panel pre{font:12px/1.45 var(--mono);min-height:0;max-height:none;padding:0;margin:0;overflow:auto;scrollbar-width:thin}
-.thread-stack{padding:10px 13px;border-top:1px solid var(--rule);user-select:text;overflow-wrap:anywhere}
-.thread-stack::before{display:block;content:"CALL STACK";letter-spacing:.12em;color:#88b7d9;font:10px var(--mono);margin-bottom:6px}
-.thread-stack pre{white-space:pre-wrap}
-.thread-stack pre>span{display:block}
-.thread-stack button{font:inherit;color:#9fc8ee;text-decoration:underline;text-decoration-color:#48709a;text-underline-offset:2px;background:none;border:0;padding:0;overflow-wrap:anywhere;max-width:100%}
-.thread-stack button:hover{color:var(--mint)}
-.thread-stack button:disabled{cursor:default;text-decoration:none}
-.thread-card pre:not(:empty){border-top:1px solid var(--rule);margin-top:8px;padding-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25ch),1fr));column-gap:8px}
-.thread-card pre span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
-.thread-card pre b{color:#90a9c3;font-weight:400}
-.thread-card .pointer-register b{color:var(--mint)}
-.thread-panel:not(.selected) .thread-card pre{display:none}
+.thread-stack{border-top:1px solid var(--rule);user-select:text;overflow-wrap:anywhere;container-type:inline-size}
+.stack-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 12px;gap:6px;color:#aec9de}
+.stack-heading strong{font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.stack-heading button{padding:3px 7px;font:11px var(--mono);border-color:#365164;background:#142c40;color:#ade0ff}
+.stack-heading button:hover{border-color:var(--mint)}
+.thread-stack>small{display:block;padding:7px 12px;border-top:1px solid var(--rule)}
+.stack-list{
+  max-height:clamp(130px,calc(100dvh - 446px),65vh);padding:0;margin:0;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#48697d transparent;
+  list-style:none;touch-action:pan-y;outline-offset:-2px;
+}
+.stack-list li{display:grid;grid-template-columns:3.5ch minmax(0,1fr) auto;gap:6px;padding:8px 12px;border-top:1px solid #253848}
+.stack-list li:first-child{background:#123939;box-shadow:inset 3px 0 var(--mint)}
+.stack-list li:hover{background:#1a3446}
+.stack-list li>span{color:#89abbf;font-size:11px}
+.stack-list li:first-child :is(strong,span){color:var(--mint)}
+.stack-list strong{font-weight:600;color:#e4eef7}
+.stack-list em{margin-left:4px;color:#93b2c6;font:11px var(--mono)}
+.stack-list small{display:block;white-space:pre-line}
+.stack-list button{
+  align-self:start;justify-self:start;max-width:100%;color:#9fc8ee;font:11px/1.6 var(--mono);
+  text-decoration:underline;text-decoration-color:#48709a;text-underline-offset:2px;
+  background:none;border:0;padding:0;overflow-wrap:anywhere;
+}
+.stack-list button:hover{color:var(--mint)}
+.stack-list button:disabled{cursor:default;text-decoration:none}
+@container (max-width:350px){
+  .stack-list li{grid-template-columns:3ch minmax(0,1fr);padding:7px 8px;gap:2px 4px}
+  .stack-list button{grid-column:2}
+}
+@container (max-width:225px){
+  .stack-list li{display:block}
+  .stack-list li>span{display:block}
+  .stack-list button{font-size:10px}
+  .stack-heading{padding:6px}
+}
+#full-stack{color:#e0edf7;background:#101e2c;width:min(960px,94vw);border:1px solid #4ba79d;border-radius:10px;padding:0}
+#full-stack::backdrop{background:#01060cc9}
+#full-stack form{padding:12px 18px;background:#132837}
+#full-stack button{padding:2px 8px;font-size:18px}
+#full-stack pre{padding:16px 20px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:74dvh;font:13px/1.55 var(--mono);outline-offset:-2px}
 .instruction-row span{overflow-x:auto;scrollbar-width:none}
 .instruction-connectors{position:absolute;inset:0;z-index:1}
 .instruction-connectors span{position:absolute;height:1px;background:#5b899c88;transform-origin:left}
@@ -131,16 +159,11 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   #scene .labels{clip-path:inset(0 0 0 12%)}
   #lens{left:3%;width:94%;padding:10px}
   #snapshot{font-size:clamp(10px,2.78cqw,12px);padding:5px}
-  .thread-card,.thread-stack{padding:6px}
-  .thread-panel pre,.thread-card strong{font-size:11px}
+  .thread-card{padding:6px}
+  .thread-card strong{font-size:11px}
   .thread-card small{display:block}
   .thread-card small+small::before{content:none}
   .instruction-row{padding-inline:5px;font-size:11px}
   .instruction-row::before{display:none}
   .instruction-row b{min-width:0}
-}
-@container (max-width:550px){
-  .thread-card pre span{white-space:normal}
-  .thread-card pre b{display:block}
-  .thread-card pre{font-size:10px}
 }

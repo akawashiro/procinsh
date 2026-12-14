@@ -428,7 +428,10 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     moveInstructionCamera(centerY + up / (pixelsPerUnit() * Math.cos(pitch)));
   }
   function wheelInstructions(event: WheelEvent) {
-    if (event.target instanceof Element && event.target.closest("#lens"))
+    if (
+      event.target instanceof Element &&
+      event.target.closest("#lens,.stack-list")
+    )
       return;
     event.preventDefault();
     const unit =
@@ -526,7 +529,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const down = (event: PointerEvent) => {
     if (
       !(event.target instanceof Element) ||
-      event.target.closest("#lens,.map-label")
+      event.target.closest("#lens,.map-label,.stack-list")
     )
       return;
     if (event.pointerType === "touch") {

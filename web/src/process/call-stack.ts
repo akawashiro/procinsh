@@ -1,0 +1,177 @@
+import type { ThreadSample } from "../shared/api-types.js";
+import { parseAddress } from "../shared/memory-layout.js";
+import { rangeAt, type MemoryBand } from "./address-space.js";
+import { hex, mapName } from "./memory.js";
+
+type Frame = ThreadSample["call_stack"][number];
+
+function location(file: string | null, line: number | null, full: boolean) {
+  if (!file) return "";
+  return (
+    (full ? file : file.split("/").pop()) + (line == null ? "" : ":" + line)
+  );
+}
+
+// DWARF reports the innermost function and location first. The server
+// already promotes this entry to the physical frame's primary label.
+export function describeFrame(
+  frame: Frame,
+  bands: readonly MemoryBand[],
+  full = false,
+) {
+  const address = parseAddress(frame.address);
+  const band = address === null ? undefined : rangeAt(bands, address);
+  const module = band
+    ? (full ? band.map.pathname : mapName(band)) || "[anonymous]"
+    : "";
+  const fallback =
+    band && address !== null
+      ? module + " +" + hex(address - band.start)
+      : "Unknown frame";
+  const source = location(frame.source_file, frame.line, full);
+  const callers = (frame.inline_frames ?? [])
+    .slice(1)
+    .map((caller) =>
+      [caller.function, location(caller.file, caller.line, full)]
+        .filter(Boolean)
+        .join(" · "),
+    )
+    .filter(Boolean);
+  return {
+    label: frame.symbol || fallback,
+    offset:
+      frame.symbol && frame.symbol_offset && !callers.length
+        ? "+" + frame.symbol_offset
+        : "",
+    detail: [frame.symbol && module, source].filter(Boolean).join(" · "),
+    callers,
+    readable: !!band?.map.readable,
+    address,
+  };
+}
+
+function stackText(sample: ThreadSample, bands: readonly MemoryBand[]) {
+  const lines = sample.call_stack.map((frame, index) => {
+    const { label, offset, detail, callers } = describeFrame(
+      frame,
+      bands,
+      true,
+    );
+    return [
+      `#${index}  ${frame.address}  ${label}${offset}`,
+      detail && "    " + detail,
+      ...callers.map((c) => "    ↳ " + c),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  });
+  if (sample.unwind_stop) lines.push(sample.unwind_stop);
+  return lines.join("\n\n");
+}
+
+export function createCallStack(inspect: (address: bigint) => void) {
+  const element = document.createElement("section");
+  element.className = "thread-stack";
+  element.setAttribute("aria-label", "Call stack");
+  const heading = document.createElement("div");
+  heading.className = "stack-heading";
+  const count = document.createElement("strong");
+  const expand = document.createElement("button");
+  expand.textContent = "Full stack";
+  expand.setAttribute("aria-haspopup", "dialog");
+  heading.append(count, expand);
+  const list = document.createElement("ol");
+  list.className = "stack-list";
+  list.start = 0;
+  list.tabIndex = 0;
+  list.setAttribute("aria-label", "Stack frames, innermost first");
+  const stop = document.createElement("small");
+  element.append(heading, list, stop);
+  const dialog = document.querySelector<HTMLDialogElement>("#full-stack")!;
+  const text = dialog.querySelector("pre")!;
+  const title = dialog.querySelector("strong")!;
+  dialog.onclose = () => {
+    if (!dialog.open) text.textContent = "";
+  };
+
+  function update(
+    sample: ThreadSample | undefined,
+    bands: readonly MemoryBand[],
+    exited: boolean,
+  ) {
+    const frames = sample?.call_stack ?? [];
+    count.textContent = "Call stack · " + frames.length;
+    expand.hidden = list.hidden = !frames.length;
+    expand.onclick = () => {
+      if (!sample) return;
+      // A stable snapshot lets readers select/copy deep stacks while the
+      // underlying cards continue to follow new observations.
+      title.textContent = `Stack snapshot · TID ${sample.tid} · ${frames.length} frames`;
+      text.textContent = stackText(sample, bands);
+      dialog.showModal();
+      text.scrollTop = 0;
+    };
+    const message =
+      sample?.unwind_stop ||
+      (frames.length
+        ? ""
+        : sample || exited
+          ? "No stack captured"
+          : "Waiting for sample");
+    stop.hidden = !message;
+    if (stop.textContent !== message) stop.textContent = message;
+
+    // Preserve scroll, selection and keyboard focus across equal samples.
+    while (list.children.length > frames.length)
+      list.lastElementChild!.remove();
+    frames.forEach((frame, i) => {
+      const { label, offset, detail, callers, readable, address } =
+        describeFrame(frame, bands);
+      const previous = list.children[i];
+      const details = [detail, ...callers.map((c) => "↳ " + c)]
+        .filter(Boolean)
+        .join("\n");
+      const disabled = exited || !readable;
+      if (
+        previous &&
+        previous.querySelector("strong")!.textContent === label &&
+        previous.querySelector("em")!.textContent === offset &&
+        previous.querySelector("small")!.textContent === details &&
+        previous.querySelector("button")!.textContent === frame.address &&
+        previous.querySelector("button")!.disabled === disabled
+      )
+        return;
+      const row = document.createElement("li");
+      const index = document.createElement("span");
+      index.textContent = "#" + i;
+      const body = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = label;
+      const delta = document.createElement("em");
+      delta.textContent = offset;
+      const info = document.createElement("small");
+      info.textContent = details;
+      const link = document.createElement("button");
+      link.textContent = frame.address;
+      link.disabled = disabled;
+      link.setAttribute(
+        "aria-label",
+        "Inspect frame " + i + " at " + frame.address,
+      );
+      link.onclick = () => {
+        if (address !== null) void inspect(address);
+      };
+      body.append(name, delta, info);
+      row.append(index, body, link);
+      if (previous) previous.replaceWith(row);
+      else list.append(row);
+    });
+  }
+  function reset() {
+    if (dialog.open) dialog.close();
+    list.replaceChildren();
+    element.remove();
+    expand.onclick = null;
+  }
+  return { element, list, update, reset };
+}

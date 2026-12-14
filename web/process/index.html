@@ -46,6 +46,10 @@
         </aside>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
+      <dialog id="full-stack" aria-labelledby="stack-title">
+        <form method="dialog" class="lens-heading"><strong id="stack-title"></strong><button aria-label="Close stack snapshot">×</button></form>
+        <pre tabindex="0"></pre>
+      </dialog>
       <div id="tower-legend">
         <span>↓ Address</span><span>Height · log size</span><span aria-description="Depth beyond the base shows resident bytes divided by mapping size">Depth · RSS %</span>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>

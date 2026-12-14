@@ -1,9 +1,7 @@
 import type { Target } from "../shared/api-types.js";
-import { parseAddress } from "../shared/memory-layout.js";
-import { rangeAt, type MemoryBand } from "./address-space.js";
+import type { MemoryBand } from "./address-space.js";
+import { createCallStack } from "./call-stack.js";
 
-// Keep the sampled register faces on their threads. Only the selected
-// thread needs a stack with interactive frame addresses.
 export function createThreadColumn(
   focus: (tid: number) => void,
   inspect: (address: bigint) => void,
@@ -13,11 +11,7 @@ export function createThreadColumn(
   threadColumn.className = "instruction-threads";
   threadColumn.setAttribute("aria-label", "Threads");
   const cards = new Map<string, HTMLElement>();
-  const stack = document.createElement("section");
-  stack.className = "thread-stack";
-  stack.setAttribute("aria-label", "Call stack");
-  const list = document.createElement("pre");
-  stack.append(list, document.createElement("small"));
+  const stack = createCallStack(inspect);
   function placeCard(key: string, create: () => HTMLElement) {
     let panel = cards.get(key);
     if (!panel) {
@@ -52,7 +46,6 @@ export function createThreadColumn(
           document.createElement("strong"),
           document.createElement("small"),
           document.createElement("small"),
-          document.createElement("pre"),
         );
         panel.append(button);
         return panel;
@@ -78,25 +71,6 @@ export function createThreadColumn(
       texts.forEach((v, i) => {
         if (button.children[i].textContent !== v)
           button.children[i].textContent = v;
-      });
-      const regs = button.querySelector("pre")!;
-      const registers = s?.registers ?? [];
-      if (registers.length !== regs.children.length)
-        regs.replaceChildren(
-          ...registers.map(() => document.createElement("span")),
-        );
-      registers.forEach(({ name, value, role }, index) => {
-        const cell = regs.children[index];
-        const text = name.padEnd(7) + value;
-        if (cell.textContent !== text) {
-          const key = document.createElement("b");
-          key.textContent = name.padEnd(7);
-          cell.replaceChildren(key, value);
-        }
-        cell.classList.toggle(
-          "pointer-register",
-          role === "pc" || role === "sp",
-        );
       });
     }
     for (const [key, card] of cards)
@@ -131,58 +105,21 @@ export function createThreadColumn(
     }
     const panel = cards.get(String(tid));
     if (!panel || !target) {
-      stack.remove();
+      stack.element.remove();
       return;
     }
-    if (stack.parentElement !== panel) panel.append(stack);
-    const s = target.live_samples.find((s) => s.tid === tid);
-    const frames = s?.call_stack ?? [];
-    const [frameText, unwind] = stack.children;
-    // Only the address is interactive so symbols remain selectable.
-    while (frameText.children.length > frames.length)
-      frameText.lastElementChild!.remove();
-    frames.forEach(({ address, symbol }, index) => {
-      let line = frameText.children[index];
-      if (!line) {
-        line = document.createElement("span");
-        line.append(
-          "#" + index + " ",
-          document.createElement("button"),
-          document.createElement("span"),
-        );
-        frameText.append(line);
-      }
-      let link = line.querySelector("button")!;
-      if (link.textContent !== address) {
-        const next = document.createElement("button");
-        link.replaceWith(next);
-        link = next;
-        link.textContent = address;
-        link.setAttribute(
-          "aria-label",
-          "Inspect frame " + index + " at " + address,
-        );
-      }
-      const value = parseAddress(address);
-      link.disabled =
-        target.exited ||
-        value === null ||
-        !rangeAt(baseBands, value)?.map.readable;
-      link.onclick = () => {
-        if (value !== null) void inspect(value);
-      };
-      const name = symbol ? " " + symbol : "";
-      if (line.lastChild!.textContent !== name)
-        line.lastChild!.textContent = name;
-    });
-    const stop = s?.unwind_stop;
-    const stopText = stop && stop !== "end of stack" ? stop : "";
-    stack.hidden = !frames.length;
-    if (unwind.textContent !== stopText) unwind.textContent = stopText;
+    if (stack.element.parentElement !== panel) {
+      panel.append(stack.element);
+      stack.list.scrollTop = 0;
+    }
+    stack.update(
+      target.live_samples.find((s) => s.tid === tid),
+      baseBands,
+      target.exited,
+    );
   }
   function reset() {
-    stack.remove();
-    list.replaceChildren();
+    stack.reset();
     threadColumn.replaceChildren();
     chooser.replaceChildren();
     cards.clear();

@@ -285,8 +285,8 @@ try {
     otherPid: threads.pid!,
   });
   await waitFor(
-    "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
-    "3D scene with live registers",
+    "document.querySelector('#scene canvas') && document.querySelector('.selected .stack-list li strong')",
+    "3D scene with a live call stack",
   );
   await waitFor(
     `(() => {
@@ -331,7 +331,7 @@ try {
   );
   await evaluate(`(() => {
     document.querySelector('#close-lens').click();
-    const link = document.querySelector('.selected .thread-stack button:enabled');
+    const link = document.querySelector('.selected .stack-list button:enabled');
     if (!link) throw Error("Expected a readable stack frame");
     link.click();
     if (BigInt(document.querySelector('#read-address').value) !== BigInt(link.textContent))
@@ -378,6 +378,35 @@ try {
     send('observation', {...target, live_samples:[]});
     await paint();
     if(!document.querySelector('.thread-card').textContent.includes('Waiting for sample')) throw Error('Missing waiting state');
+    const deep = structuredClone(target);
+    deep.live_samples[0].call_stack = Array.from({length:64},(_,i)=>({
+      address:'0x10fd', symbol:'nested'+i, symbol_offset:'0x2',
+      source_file:'/src/worker.cc', line:10+i,
+      inline_frames:[
+        {function:'nested'+i,file:'/src/worker.cc',line:10+i},
+        {function:'caller',file:'/src/main.cc',line:7},
+      ],
+    }));
+    deep.live_samples[0].unwind_stop='capture limit';
+    send('observation',deep);
+    await paint();
+    const list=document.querySelector('.stack-list');
+    if (list.children.length!==64 || !list.textContent.includes('worker.cc:10') ||
+        !list.textContent.includes('caller · main.cc:7') || list.scrollHeight <= list.clientHeight)
+      throw Error('Deep stack missing source locations, inline callers or scrolling');
+    list.scrollTop=list.scrollHeight;
+    send('observation',deep);
+    await paint();
+    if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom+1)
+      throw Error('Live stack updates should preserve the position at the last frame');
+    document.querySelector('.stack-heading button').click();
+    const dialog=document.querySelector('#full-stack');
+    send('observation',target);
+    await paint();
+    if (!dialog.open || !dialog.textContent.includes('nested63') || !dialog.textContent.includes('/src/main.cc:7') ||
+        !dialog.textContent.includes('capture limit') || list.children.length)
+      throw Error('Full stack must retain the complete selected sample while live observations advance');
+    dialog.close();
     const sharedSample=target.live_samples[1];
     sharedSample.architecture='x86_64';
     sharedSample.disassembly.previous_instructions=[{address:'0x10fc',bytes:[144],text:'nop',current:false}];
@@ -541,8 +570,21 @@ try {
   );
 
   await waitFor(
-    "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
-    "register faces for every thread",
+    "document.querySelectorAll('.thread-stack').length === 1 && document.querySelector('.stack-list li')",
+    "call stack for the focused thread",
+  );
+  await evaluate(`(() => {
+    if(document.querySelector('.thread-card pre') || /RIP|RSP|RAX/.test(document.querySelector('.thread-card').textContent))
+      throw Error("Thread cards must omit the register dump");
+    const choose = document.querySelector('#thread-select');
+    choose.selectedIndex = 1;
+    choose.dispatchEvent(new Event('change'));
+    if(document.querySelector('.selected .thread-card').dataset.tid !== choose.value)
+      throw Error("Thread selector must switch the focused stack");
+  })()`);
+  await waitFor(
+    "document.querySelector('.selected .stack-list li')",
+    "second thread stack",
   );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1440,
