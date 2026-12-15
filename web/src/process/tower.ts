@@ -144,7 +144,6 @@ export function createTower(
           ? destination
           : null;
       const mid = dest ? (dest.x + b.x) / 2 : 0;
-      path.setAttribute("marker-end", dest ? "url(#trace-tip)" : "none");
       path.setAttribute(
         "d",
         `M ${a.x} ${a.y} L ${b.x} ${b.y}` +

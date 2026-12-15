@@ -176,7 +176,7 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 |---|---|
 | [process/index.html](web/process/index.html), [process/style.css](web/src/process/style.css), [process/app.ts](web/src/process/app.ts) | `/process/{pid}` HTML/CSS and startup; `app.ts` connects networking, rendering, and interactions; Vite bundles `process/app.ts` |
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
-| [process/scene.ts](web/src/process/scene.ts) | Focused instruction plane, thread selection, arrows and camera gestures |
+| [process/scene.ts](web/src/process/scene.ts) | Focused instruction plane, thread selection, connecting lines and camera gestures |
 | [process/instructions.ts](web/src/process/instructions.ts), [process/instruction-block.ts](web/src/process/instruction-block.ts) | Sample and memory window validation, selected instruction rows and mapping offsets |
 | [process/tower.ts](web/src/process/tower.ts) | Address overview, residency depth, mapping labels, picking and page fault pulses |
 | [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread selection, state, sample age and diagnostics |
@@ -208,7 +208,7 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Arrows connect the selected mapping, stack frame and instruction. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
+The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Curves connect the selected mapping, stack frame and instruction. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
 
 The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). The depth key opens a visual scale. Hovering over a slab shows the resident bytes and percentage. If RSS is unavailable the slab has only its base and the label omits the percentage.
 
