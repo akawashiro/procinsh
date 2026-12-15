@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>procinsh</title>
+  <link rel="icon" href="/icons/procinsh-192.png" type="image/png">
   <link rel="manifest" href="/procinsh.webmanifest">
   <link rel="stylesheet" href="/src/shared/style.css"><link rel="stylesheet" href="/src/process/style.css"><script type="module" src="/src/process/app.ts"></script>
 </head>
@@ -12,11 +13,70 @@
     <div id="error" role="alert" hidden></div>
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
-      <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span></div></div>
-      <div class="legend" id="tower-legend"><i></i> Minor fault <i></i> Major fault</div>
+      <div class="inspector-heading">
+        <div class="target-heading">
+          <div class="target-line"><h1 id="target-name"></h1><span id="identity"></span><span id="target-status" hidden></span></div>
+          <p class="muted command" id="command"></p>
+        </div>
+        <dl class="metrics">
+          <div><dt>CPU</dt><dd id="cpu"></dd></div>
+          <div><dt>Resident</dt><dd id="resident"></dd></div>
+          <div><dt>Virtual</dt><dd id="virtual"></dd></div>
+        </dl>
+      </div>
+      <div class="scene-tools">
+        <select id="mapping-select" aria-label="Inspect a memory mapping"></select>
+        <select id="thread-select" aria-label="Focus thread"></select>
+        <button id="inspect-stack" disabled aria-description="Read memory at the sampled stack pointer">Stack bytes</button>
+        <button id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
+      </div>
       <div id="scene" aria-label="Process address space">
-        <button type="button" id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
+        <svg id="trace" aria-hidden="true">
+          <defs>
+            <marker id="trace-tip" markerWidth="8" markerHeight="8" refX="8" refY="4" markerUnits="userSpaceOnUse" orient="auto">
+              <polygon points="0,0 8,4 0,8"/>
+            </marker>
+          </defs>
+          <path id="map-link"/><circle r="4"/>
+          <path id="code-link" marker-end="url(#trace-tip)"/>
+        </svg>
+        <div id="map-labels"></div>
+        <aside id="lens" aria-label="Memory snapshot" hidden>
+          <div class="lens-heading"><strong></strong><button id="close-lens" aria-label="Close memory snapshot">×</button></div>
+          <div id="mapping-info"></div>
+          <form id="read-form">
+            <input id="read-address" aria-label="Hexadecimal address" autocomplete="off" spellcheck="false" required>
+            <button>Read</button>
+          </form>
+          <div id="read-status" role="status"></div>
+          <pre id="snapshot"></pre>
+        </aside>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
+      </div>
+      <dialog id="full-stack" aria-labelledby="stack-title">
+        <form method="dialog" class="lens-heading"><strong id="stack-title"></strong><button aria-label="Close stack snapshot">×</button></form>
+        <pre tabindex="0"></pre>
+      </dialog>
+      <div id="tower-legend">
+        <span>↓ Address</span><span>Height · log size</span>
+        <button id="depth-key" popovertarget="depth-guide">Depth · RSS / mapping size</button>
+        <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
+        <span class="key heap">Heap</span><span class="key stack">Stack</span>
+        <span class="key minor">Minor fault</span><span class="key major">Major fault</span>
+        <span class="gestures">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
+      </div>
+      <div id="depth-guide" popover>
+        <strong>How much of this mapping is in RAM?</strong>
+        <p>Depth shows the resident fraction. For example, 50 MiB of RSS in a 100 MiB mapping adds half the maximum depth.</p>
+        <svg viewBox="0 0 312 64" aria-hidden="true">
+          <path fill="#5ddad4" d="M14 24l56 6 5-3-56-6z M112 24l56 6 20-12-56-6z M210 24l56 6 35-21-56-6z"/>
+          <path fill="#27767c" d="M70 30l5-3v9l-5 3z M168 30l20-12v9l-20 12z M266 30l35-21v9l-35 21z"/>
+          <path fill="#1b4d5e" d="M14 24l56 6v9l-56-6z M112 24l56 6v9l-56-6z M210 24l56 6v9l-56-6z"/>
+          <g fill="currentColor" text-anchor="middle">
+            <text x="44" y="58">0%</text><text x="150" y="58">50%</text><text x="256" y="58">100%</text>
+          </g>
+        </svg>
+        <p>A thin base keeps every mapping visible. If RSS is unavailable, the label omits the percentage.</p>
       </div>
     </section>
   </main>

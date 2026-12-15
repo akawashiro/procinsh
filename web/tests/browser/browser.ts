@@ -285,8 +285,8 @@ try {
     otherPid: threads.pid!,
   });
   await waitFor(
-    "document.querySelector('#scene canvas') && /RIP|PC/.test(document.querySelector('.thread-card pre')?.textContent)",
-    "3D scene with live registers",
+    "document.querySelector('#scene canvas') && document.querySelector('.selected .stack-list li strong')",
+    "3D scene with a live call stack",
   );
   await waitFor(
     `(() => {
@@ -298,6 +298,107 @@ try {
     })()`,
     "multiple lightweight PC samples between consecutive full observations",
   );
+  await waitFor(
+    "!document.querySelector('#inspect-stack').disabled && document.querySelector('.map-label.active')",
+    "sampled stack pointer and PC mapping",
+  );
+  await evaluate(`(() => {
+    const reads = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?'));
+    if (reads().length) throw Error("Initial rendering must use only the observation stream");
+    const tid = Number(document.querySelector('#thread-select').value);
+    const sample = window.lastObservation.live_samples.find(s => s.tid === tid);
+    const sp = sample.registers.find(r => r.role === 'sp').value;
+    document.querySelector('#inspect-stack').click();
+    if (reads().length !== 1 || BigInt(new URL(reads()[0], location.href).searchParams.get('address')) !== BigInt(sp))
+      throw Error('Stack bytes must read just the selected thread’s SP');
+  })()`);
+  await waitFor(
+    "document.querySelector('#snapshot').textContent.length > 0 && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
+    "live stack bytes at the selected address",
+  );
+  await evaluate("document.querySelector('#depth-key').click()");
+  await waitFor(
+    "document.querySelector('#depth-guide:popover-open')?.textContent.includes('50%')",
+    "mapping depth scale with resident percentages",
+  );
+  for (const type of ["keyDown", "keyUp"] as const) {
+    await cdp("Input.dispatchKeyEvent", {
+      type,
+      key: "Escape",
+      code: "Escape",
+      windowsVirtualKeyCode: 27,
+    });
+  }
+  await waitFor(
+    "!document.querySelector('#depth-guide:popover-open') && !document.querySelector('#lens').hidden",
+    "dismissing the legend should preserve the memory snapshot",
+  );
+  await evaluate(`(() => {
+    document.querySelector('#close-lens').click();
+    if (document.querySelector('#snapshot').textContent) throw Error("Closed snapshot retained bytes");
+  })()`);
+  await waitFor(
+    "document.querySelector('.map-label.active strong')?.textContent.startsWith('PC')",
+    "restore the sampled mapping after closing a snapshot",
+  );
+  await evaluate("document.querySelector('.map-label.active').click()");
+  await waitFor(
+    "document.querySelector('#snapshot').textContent.includes('\\n\\n')",
+    "instructions and hex dump for a selected executable address",
+  );
+  await evaluate(`(() => {
+    document.querySelector('#close-lens').click();
+    const row = document.querySelector('.selected .stack-list li:nth-child(2)');
+    if (!row?.querySelector('button:enabled')) throw Error("Expected a readable caller");
+    row.querySelector('strong').click();
+    if (!document.querySelector('#lens').hidden)
+      throw Error('A caller should open in the instruction column');
+  })()`);
+  await waitFor(
+    `(() => {
+      const current = document.querySelector('.instruction-current');
+      const frame = document.querySelector('.selected .stack-list li:nth-child(2)[aria-current] button');
+      return frame && current && BigInt(current.dataset.address) === BigInt(frame.dataset.address)
+        && document.querySelector('#code-link').hasAttribute('d');
+    })()`,
+    "disassemble a caller at its return address",
+  );
+  await evaluate(`(async () => {
+    const scene = document.querySelector('#scene');
+    const map = document.querySelector('#map-link');
+    const code = document.querySelector('#code-link');
+    const second = document.querySelector('.selected .stack-list li:nth-child(2)');
+    const reads = () => window.pageRequests.filter(p => p.startsWith('/api/processes/memory?')).length;
+    const count = reads();
+    for(const width of ['', '390px']) {
+      scene.style.width=width;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const bounds = scene.getBoundingClientRect();
+      const frame = second.getBoundingClientRect();
+      const left = map.getPointAtLength(map.getTotalLength());
+      const right = code.getPointAtLength(0);
+      const end = code.getPointAtLength(code.getTotalLength());
+      const row = document.querySelector('.instruction-current').getBoundingClientRect();
+      const mid = frame.top + frame.height/2 - bounds.top;
+      if (!second.matches('[aria-current]') || Math.abs(left.x + bounds.left - frame.left)>2 ||
+          Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + bounds.left - frame.right)>2 ||
+          Math.abs(end.x + bounds.left - row.left)>2 || Math.abs(end.y + bounds.top - row.top-row.height/2)>2 ||
+          !map.getAttribute('marker-end').includes('trace-tip') || !code.getAttribute('marker-end').includes('trace-tip') ||
+          frame.right >= row.left || row.right > bounds.right || !document.querySelector('#lens').hidden)
+        throw Error('Map and disassembly arrows must follow the selected caller at width '+bounds.width);
+    }
+    document.querySelector('.code-heading button').click();
+    if (document.querySelector('#lens').hidden || !document.querySelector('#snapshot').textContent ||
+        BigInt(document.querySelector('#read-address').value) !== BigInt(second.querySelector('button').dataset.address))
+      throw Error("Bytes should reveal the selected caller's snapshot");
+    document.querySelector('#close-lens').click();
+    if (count !== reads() || !second.matches('[aria-current]'))
+      throw Error('Resizing and revealing bytes should retain the caller without re-reading it');
+    document.querySelector('.stack-list li:first-child button').click();
+    if (!document.querySelector('.stack-list li:first-child[aria-current]') || count !== reads())
+      throw Error('Frame zero must resume live instructions without an extra memory request');
+    scene.style.width='';
+  })()`);
   await evaluate(`(async () => {
     const source = window.targetSources.at(-1);
     source.close();
@@ -328,7 +429,7 @@ try {
     ];
     const send = (name, data) => source.dispatchEvent(new MessageEvent(name, {data:JSON.stringify(data)}));
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const row = pc => document.querySelector('.instruction-current[data-sampled-pc="'+pc+'"]');
+    const row = pc => document.querySelector('.instruction-current[data-address="'+pc+'"]');
     const viewport = document.querySelector('#scene');
     const button = document.querySelector('#pc-instructions');
     const requests = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length;
@@ -337,24 +438,87 @@ try {
     send('observation', {...target, live_samples:[]});
     await paint();
     if(!document.querySelector('.thread-card').textContent.includes('Waiting for sample')) throw Error('Missing waiting state');
+    const deep = structuredClone(target);
+    deep.live_samples[0].call_stack = Array.from({length:64},(_,i)=>({
+      address:'0x10fd', symbol:'nested'+i, symbol_offset:'0x2',
+      source_file:'/src/worker.cc', line:10+i,
+      inline_frames:[
+        {function:'nested'+i,file:'/src/worker.cc',line:10+i},
+        {function:'caller',file:'/src/main.cc',line:7},
+      ],
+    }));
+    deep.live_samples[0].unwind_stop='capture limit';
+    send('observation',deep);
+    await paint();
+    const list=document.querySelector('.stack-list');
+    if (list.children.length!==64 || !list.textContent.includes('worker.cc:10') ||
+        !list.textContent.includes('caller · main.cc:7') || list.scrollHeight <= list.clientHeight)
+      throw Error('Deep stack missing source locations, inline callers or scrolling');
+    const firstFrame=list.firstElementChild.getBoundingClientRect();
+    const code=row('0x10fd').getBoundingClientRect();
+    const trace=viewport.querySelector('#trace path');
+    const tip=trace.getPointAtLength(trace.getTotalLength());
+    const bounds=viewport.getBoundingClientRect();
+    if(firstFrame.left <= bounds.left + Number(viewport.querySelector('#trace circle').getAttribute('cx')) ||
+       firstFrame.right >= code.left || code.right > bounds.right ||
+       Math.abs(tip.x + bounds.left - firstFrame.left)>2 ||
+       Math.abs(tip.y + bounds.top - firstFrame.top - firstFrame.height/2)>2)
+      throw Error('The highlighted mapping should point at the first frame with disassembly to its right');
+    const caller = list.children[2].querySelector("button");
+    const changed = structuredClone(deep);
+    changed.live_samples[0].call_stack[2].address = "0x1100";
+    const touch = {bubbles:true,pointerId:3,isPrimary:true,pointerType:'touch',button:0};
+    caller.dispatchEvent(new PointerEvent("pointerdown",touch));
+    send('observation',changed);
+    await paint();
+    if(!caller.isConnected || caller.dataset.address !== "0x10fd")
+      throw Error('A new sample must not replace a frame under a finger');
+    caller.dispatchEvent(new PointerEvent("pointercancel",touch));
+    send('observation',changed);
+    await paint();
+    if(!caller.isConnected || caller.dataset.address !== "0x1100")
+      throw Error('After a canceled tap the same button should follow new samples again');
+    list.scrollTop=list.scrollHeight;
+    send('observation',deep);
+    await paint();
+    if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom+1)
+      throw Error('Live stack updates should preserve the position at the last frame');
+    document.querySelector('.stack-heading button').click();
+    const dialog=document.querySelector('#full-stack');
+    send('observation',target);
+    await paint();
+    if (!dialog.open || !dialog.textContent.includes('nested63') || !dialog.textContent.includes('/src/main.cc:7') ||
+        !dialog.textContent.includes('capture limit') || list.children.length)
+      throw Error('Full stack must retain the complete selected sample while live observations advance');
+    dialog.close();
     const sharedSample=target.live_samples[1];
     sharedSample.architecture='x86_64';
     sharedSample.disassembly.previous_instructions=[{address:'0x10fc',bytes:[144],text:'nop',current:false}];
     send('observation', target);
     await paint();
-    if (document.querySelectorAll('.instruction-current[data-sampled-pc="0x10fd"]').length !== 1 ||
-        !row('0x10fd')?.textContent.includes('latest shared decode') ||
-        !row('0x10fe')?.textContent.includes('overlapping decode') ||
-        !row('0x1100')?.textContent.includes('other mapping'))
-      throw Error('PCs should share one block per address across mappings');
-    const shared = [...document.querySelectorAll('.instruction-connectors [data-pc="0x10fd"]')];
-    if (shared.length !== 2 || shared[0].style.top !== shared[1].style.top)
-      throw Error('Shared PCs should connect to the same row');
-    if (!document.querySelector('.thread-card[data-tid="987654"]').textContent.includes('Sample read failed'))
-      throw Error('A failed decode should be visible on its thread');
+    const chooseThread = async tid => {
+      document.querySelector('.thread-card[data-tid="'+tid+'"]').click();
+      await paint();
+    };
+    const only = (pc,text) => document.querySelectorAll('.instruction-current').length === 1 &&
+      row(pc)?.textContent.includes(text);
+    if(!only('0x10fd','older shared decode') || viewport.querySelectorAll('.instruction-row').length !== 1)
+      throw Error('Other threads must not contribute disassembly even at the same PC');
+    await chooseThread(987651);
+    if(!only('0x10fd','latest shared decode'))
+      throw Error('Switching to a thread with the same PC should use its own sample');
     const prior = document.querySelector('[data-address="0x10fc"]');
     if(prior?.textContent !== 'nop' || prior.getBoundingClientRect().top >= row('0x10fd').getBoundingClientRect().top)
       throw Error('Previous instruction should precede current PC');
+    await chooseThread(987652);
+    if(!only('0x10fe','overlapping decode') || document.querySelector('[data-address="0x10fc"]'))
+      throw Error('The old instruction block must be removed when the focus changes');
+    await chooseThread(987654);
+    if (viewport.querySelector('.instruction-row') || !document.querySelector('#no-code').textContent.includes('Sample read failed'))
+      throw Error('A failed decode must not display a different thread’s instructions');
+    if (!document.querySelector('.thread-card[data-tid="987654"]').textContent.includes('Sample read failed'))
+      throw Error('A failed decode should be visible on its thread');
+    await chooseThread(main);
     const face = row('0x10fd').getBoundingClientRect();
     if(Math.abs(face.top + face.height/2 - viewport.getBoundingClientRect().top - viewport.clientHeight/2)>1) throw Error('PC should be centered');
     const y = row('0x10fd').getBoundingClientRect().top;
@@ -363,15 +527,15 @@ try {
     target.live_samples[3] = makeSample(987653, '0x1101', 'updated sample');
     send('observation', target);
     await paint();
-    if (row('0x1100') || !row('0x1101') || Math.abs(row('0x10fd').getBoundingClientRect().top - y) > 1 ||
-        document.querySelector('.instruction-connectors [data-tid="'+main+'"]')?.dataset.pc !== '0x10fd')
-      throw Error('Only a full sample should move an instruction block or its PC connector');
-    target.observation.threads = target.observation.threads.filter(t => t.tid !== 987652);
-    send('observation', target);
+    if (!only('0x10fd','older shared decode') || Math.abs(row('0x10fd').getBoundingClientRect().top-y)>1)
+      throw Error('Unrelated samples must leave the selected disassembly in place');
+    await chooseThread(987653);
+    if (!only('0x1101','updated sample')) throw Error('Missing updated code for newly focused thread');
+    target.observation.threads = target.observation.threads.filter(t => t.tid !== 987653);
+    send('observation',target);
     await paint();
-    if (row('0x10fe') || requests() !== before || document.querySelector('#memory-window'))
-      throw Error('Automatic rows should follow live threads and use only SSE');
-    const scrollTarget = '0x11d0';
+    if(!only('0x10fd','older shared decode') || requests() !== before)
+      throw Error('Focus must fall back to the main thread after a thread exits');
     const extraTids = Array.from({length: 48}, (_, index) => 988000 + index);
     for (const [index, tid] of extraTids.entries()) {
       const pc = '0x' + (0x1114 + index * 4).toString(16);
@@ -380,25 +544,21 @@ try {
     }
     send('observation', target);
     await paint();
-    if (row(scrollTarget)) throw Error('Off-screen PCs should wait to render');
-    for (let page = 0; page < 5 && !row(scrollTarget); page++) {
-      viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
-      await paint();
-    }
-    if (!row(scrollTarget) || requests() !== before)
-      throw Error('Keyboard scrolling should show more sampled PCs without a memory read');
-    document.querySelector('.thread-card[data-tid="'+main+'"]').click();
+    viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
     await paint();
-    if(!row('0x10fd')) throw Error('Thread card must jump to PC');
-    document.querySelector('.thread-card[data-tid="988047"]').click();
-    await paint();
+    if (!only('0x10fd','older shared decode') || viewport.querySelectorAll('.instruction-row').length !== 1)
+      throw Error('Panning must not expose unselected instruction blocks');
+    await chooseThread(988047);
     viewport.style.width = '390px';
     await paint();
-    const lastRow = row(scrollTarget)?.getBoundingClientRect();
+    const lastRow = row('0x11d0')?.getBoundingClientRect();
     const scene = viewport.getBoundingClientRect();
     const cards = document.querySelector('.instruction-threads').getBoundingClientRect();
-    if (!lastRow || lastRow.height < 20 || lastRow.left < scene.left || lastRow.right >= cards.left)
+    if (!only('0x11d0','more sampled code') || !document.querySelector('#code-link').hasAttribute('d') || requests() !== before)
+      throw Error('Selecting a thread should show only its sampled code without a memory request');
+    if (!lastRow || lastRow.height < 20 || cards.left <= scene.left || cards.right >= lastRow.left || lastRow.right > scene.right)
       throw Error('Sampled instructions and thread cards should have room at narrow widths');
+    await chooseThread(main);
     viewport.style.width = '';
     const context = makeSample(main, '0x1080', 'nop');
     const instructions = Array.from({length: 12}, (_, i) => ({
@@ -409,7 +569,7 @@ try {
     context.disassembly.bytes = Array(8).fill(144);
     send('observation', {...target, live_samples:[context]});
     await paint();
-    const block = [...viewport.querySelectorAll('[data-sampled-pc="0x1080"]')]
+    const block = [...viewport.querySelectorAll('.instruction-row')]
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     if (block.length !== 9 || block[4] !== row('0x1080'))
       throw Error('Expected four instructions on either side of the current PC');
@@ -445,17 +605,14 @@ try {
   await waitFor(
     `(() => {
     const r=document.querySelector('.instruction-current').getBoundingClientRect();
-    const line=document.querySelector('.instruction-connectors span');
+    const line=document.querySelector('#code-link');
     const card=document.querySelector('.thread-panel').getBoundingClientRect();
-    if(!line)return false;
-    const marker=document.createElement('i');
-    marker.style.cssText='position:absolute;left:0;top:0;width:0;height:0';
-    line.append(marker);
-    const start=marker.getBoundingClientRect();
-    marker.remove();
+    if(!line.hasAttribute('d'))return false;
+    const tip=line.getPointAtLength(line.getTotalLength());
+    const scene=document.querySelector('#scene').getBoundingClientRect();
     return r.width < ${face.width} * 0.85 &&
       Math.abs(card.width/${face.cardWidth}-r.width/${face.width})<0.01 &&
-      Math.abs(start.left-r.right)<2 && Math.abs(start.top-(r.bottom-11))<2;
+      Math.abs(tip.x+scene.left-r.left)<2 && Math.abs(tip.y+scene.top-(r.top+11))<2;
   })()`,
     "drag rotates the instruction surface, cards and PC connector together",
   );
@@ -496,8 +653,21 @@ try {
   );
 
   await waitFor(
-    "Array.from(document.querySelectorAll('.thread-card pre')).filter(p=>/RIP|PC/.test(p.textContent)).length >= 6",
-    "register faces for every thread",
+    "document.querySelectorAll('.thread-stack').length === 1 && document.querySelector('.stack-list li')",
+    "call stack for the focused thread",
+  );
+  await evaluate(`(() => {
+    if(document.querySelector('.thread-card pre') || /RIP|RSP|RAX/.test(document.querySelector('.thread-card').textContent))
+      throw Error("Thread cards must omit the register dump");
+    const choose = document.querySelector('#thread-select');
+    choose.selectedIndex = 1;
+    choose.dispatchEvent(new Event('change'));
+    if(document.querySelector('.selected .thread-card').dataset.tid !== choose.value)
+      throw Error("Thread selector must switch the focused stack");
+  })()`);
+  await waitFor(
+    "document.querySelector('.selected .stack-list li')",
+    "second thread stack",
   );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1440,
