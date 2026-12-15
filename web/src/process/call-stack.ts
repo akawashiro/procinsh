@@ -5,34 +5,26 @@ import { hex, mapName } from "./memory.js";
 
 type Frame = ThreadSample["call_stack"][number];
 
-function location(file: string | null, line: number | null, full: boolean) {
+function location(file: string | null, line: number | null) {
   if (!file) return "";
-  return (
-    (full ? file : file.split("/").pop()) + (line == null ? "" : ":" + line)
-  );
+  return file.split("/").pop() + (line == null ? "" : ":" + line);
 }
 
 // DWARF reports the innermost function and location first. The server
 // already promotes this entry to the physical frame's primary label.
-export function describeFrame(
-  frame: Frame,
-  bands: readonly MemoryBand[],
-  full = false,
-) {
+function describeFrame(frame: Frame, bands: readonly MemoryBand[]) {
   const address = parseAddress(frame.address);
   const band = address === null ? undefined : rangeAt(bands, address);
-  const module = band
-    ? (full ? band.map.pathname : mapName(band)) || "[anonymous]"
-    : "";
+  const module = band ? mapName(band) : "";
   const fallback =
     band && address !== null
       ? module + " +" + hex(address - band.start)
       : "Unknown frame";
-  const source = location(frame.source_file, frame.line, full);
+  const source = location(frame.source_file, frame.line);
   const callers = (frame.inline_frames ?? [])
     .slice(1)
     .map((caller) =>
-      [caller.function, location(caller.file, caller.line, full)]
+      [caller.function, location(caller.file, caller.line)]
         .filter(Boolean)
         .join(" · "),
     )
@@ -46,27 +38,7 @@ export function describeFrame(
     detail: [frame.symbol && module, source].filter(Boolean).join(" · "),
     callers,
     readable: !!band?.map.readable,
-    address,
   };
-}
-
-function stackText(sample: ThreadSample, bands: readonly MemoryBand[]) {
-  const lines = sample.call_stack.map((frame, index) => {
-    const { label, offset, detail, callers } = describeFrame(
-      frame,
-      bands,
-      true,
-    );
-    return [
-      `#${index}  ${frame.address}  ${label}${offset}`,
-      detail && "    " + detail,
-      ...callers.map((c) => "    ↳ " + c),
-    ]
-      .filter(Boolean)
-      .join("\n");
-  });
-  if (sample.unwind_stop) lines.push(sample.unwind_stop);
-  return lines.join("\n\n");
 }
 
 export function createCallStack(
@@ -76,32 +48,20 @@ export function createCallStack(
   const element = document.createElement("section");
   element.className = "thread-stack";
   element.setAttribute("aria-label", "Call stack");
-  const heading = document.createElement("div");
-  heading.className = "stack-heading";
-  const count = document.createElement("strong");
-  const expand = document.createElement("button");
-  expand.textContent = "Full stack";
-  expand.setAttribute("aria-haspopup", "dialog");
   const live = document.createElement("button");
   live.className = "resume-stack";
   live.textContent = "Live";
   live.setAttribute("aria-label", "Resume live stack");
   live.hidden = true;
   live.onclick = resume;
-  heading.append(count, expand, live);
   const list = document.createElement("ol");
   list.className = "stack-list";
   list.start = 0;
   list.tabIndex = 0;
   list.setAttribute("aria-label", "Stack frames, innermost first");
-  const stop = document.createElement("small");
-  element.append(heading, list, stop);
-  const dialog = document.querySelector<HTMLDialogElement>("#full-stack")!;
-  const text = dialog.querySelector("pre")!;
-  const title = dialog.querySelector("strong")!;
-  dialog.onclose = () => {
-    if (!dialog.open) text.textContent = "";
-  };
+  const empty = document.createElement("small");
+  empty.textContent = "No stack captured";
+  element.append(list, empty);
 
   // Keep the tap target and keyboard focus stable across samples at the
   // same stack depth. The current address belongs to the displayed row.
@@ -135,25 +95,8 @@ export function createCallStack(
     exited: boolean,
   ) {
     const frames = sample?.call_stack ?? [];
-    expand.hidden = list.hidden = !frames.length;
-    expand.onclick = () => {
-      if (!sample) return;
-      // A stable snapshot lets readers select/copy deep stacks while the
-      // underlying cards continue to follow new observations.
-      title.textContent = `Stack snapshot · TID ${sample.tid} · ${frames.length} frames`;
-      text.textContent = stackText(sample, bands);
-      dialog.showModal();
-      text.scrollTop = 0;
-    };
-    const message =
-      sample?.unwind_stop ||
-      (frames.length
-        ? ""
-        : sample || exited
-          ? "No stack captured"
-          : "Waiting for sample");
-    stop.hidden = !message;
-    if (stop.textContent !== message) stop.textContent = message;
+    list.hidden = !frames.length;
+    empty.hidden = !!frames.length || (!sample && !exited);
 
     // Preserve scroll, selection and keyboard focus across equal samples.
     while (list.children.length > frames.length)
@@ -193,9 +136,6 @@ export function createCallStack(
   function select(index: number | undefined) {
     if (!live.hidden && index === undefined) list.scrollTop = 0;
     live.hidden = index === undefined;
-    count.textContent =
-      (live.hidden ? "Call stack · " : "Pinned · #") +
-      (index ?? list.children.length);
     const row = list.children[index ?? 0];
     const previous = list.querySelector("[aria-current]");
     if (previous !== row) {
@@ -210,10 +150,9 @@ export function createCallStack(
     }
   }
   function reset() {
-    if (dialog.open) dialog.close();
+    live.remove();
     list.replaceChildren();
     element.remove();
-    expand.onclick = null;
   }
-  return { element, list, update, select, reset };
+  return { element, live, list, update, select, reset };
 }

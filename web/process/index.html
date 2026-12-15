@@ -23,12 +23,12 @@
           <div><dt>Resident</dt><dd id="resident"></dd></div>
           <div><dt>Virtual</dt><dd id="virtual"></dd></div>
         </dl>
-      </div>
-      <div class="scene-tools">
-        <select id="mapping-select" aria-label="Inspect a memory mapping"></select>
-        <select id="thread-select" aria-label="Focus thread"></select>
-        <button id="inspect-stack" disabled aria-description="Read memory at the sampled stack pointer">Stack bytes</button>
-        <button id="reset-camera" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">Reset view</button>
+        <button id="reset-camera" aria-label="Reset view" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4v6h6 M3 10a9 9 0 1 1 2 8"/>
+          </svg>
+          <span>Reset view</span>
+        </button>
       </div>
       <div id="scene" aria-label="Process address space">
         <svg id="trace" aria-hidden="true">
@@ -53,10 +53,6 @@
         </aside>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
-      <dialog id="full-stack" aria-labelledby="stack-title">
-        <form method="dialog" class="lens-heading"><strong id="stack-title"></strong><button aria-label="Close stack snapshot">×</button></form>
-        <pre tabindex="0"></pre>
-      </dialog>
       <div id="tower-legend">
         <span>↓ Address</span><span>Height · log size</span>
         <button id="depth-key" popovertarget="depth-guide">Depth · RSS / mapping size</button>

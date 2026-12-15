@@ -3,17 +3,12 @@ import { hex, mapName } from "./memory.js";
 import type { InstructionFocus } from "./instructions.js";
 
 // Both a sampled PC and a caller's return address use the same code column.
-export function createInstructionBlock(showBytes: (address: bigint) => void) {
+export function createInstructionBlock() {
   const element = document.createElement("section");
   element.className = "instruction-block";
   element.setAttribute("aria-label", "Disassembly");
-  const heading = document.createElement("div");
+  const heading = document.createElement("strong");
   heading.className = "code-heading";
-  const name = document.createElement("strong");
-  const bytes = document.createElement("button");
-  bytes.textContent = "Bytes";
-  bytes.setAttribute("aria-label", "Inspect bytes at this instruction");
-  heading.append(name, bytes);
   const rows = document.createElement("div");
   const message = document.createElement("div");
   message.id = "no-code";
@@ -23,7 +18,6 @@ export function createInstructionBlock(showBytes: (address: bigint) => void) {
   function update(
     focus: InstructionFocus,
     bands: readonly MemoryBand[],
-    exited: boolean,
     frameIndex?: number,
   ) {
     const { address, message: error } = focus;
@@ -32,10 +26,8 @@ export function createInstructionBlock(showBytes: (address: bigint) => void) {
       band && address !== undefined
         ? mapName(band) + "  +" + hex(address - band.start)
         : "Disassembly";
-    name.textContent = "#" + (frameIndex ?? 0) + " · " + label;
-    name.title = name.textContent;
-    bytes.hidden = exited || !band?.map.readable;
-    bytes.onclick = address === undefined ? null : () => showBytes(address);
+    heading.textContent = "#" + (frameIndex ?? 0) + " · " + label;
+    heading.title = heading.textContent;
     message.hidden = !error;
     if (message.textContent !== error) message.textContent = error;
     current = 0;

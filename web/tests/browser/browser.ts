@@ -299,22 +299,22 @@ try {
     "multiple lightweight PC samples between consecutive full observations",
   );
   await waitFor(
-    "!document.querySelector('#inspect-stack').disabled && document.querySelector('.map-label.active')",
-    "sampled stack pointer and PC mapping",
+    "document.querySelector('.instruction-current') && document.querySelector('.map-label.active')",
+    "sampled instruction and PC mapping",
   );
   await evaluate(`(() => {
     const reads = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?'));
     if (reads().length) throw Error("Initial rendering must use only the observation stream");
-    const tid = Number(document.querySelector('#thread-select').value);
-    const sample = window.lastObservation.live_samples.find(s => s.tid === tid);
-    const sp = sample.registers.find(r => r.role === 'sp').value;
-    document.querySelector('#inspect-stack').click();
-    if (reads().length !== 1 || BigInt(new URL(reads()[0], location.href).searchParams.get('address')) !== BigInt(sp))
-      throw Error('Stack bytes must read just the selected thread’s SP');
+    if (document.querySelector('.scene-tools,#mapping-select,#thread-select,#inspect-stack,.stack-heading,#full-stack,.instruction-block button'))
+      throw Error("The scene and frames must follow their headings directly");
+    const pc = document.querySelector('.instruction-current').dataset.address;
+    document.querySelector('.map-label.active').click();
+    if (reads().length !== 1 || BigInt(new URL(reads()[0], location.href).searchParams.get('address')) !== BigInt(pc))
+      throw Error('The active mapping label must read just the highlighted instruction address');
   })()`);
   await waitFor(
-    "document.querySelector('#snapshot').textContent.length > 0 && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
-    "live stack bytes at the selected address",
+    "document.querySelector('#snapshot').textContent.includes('\\n\\n') && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
+    "instructions and hex dump at the selected address",
   );
   await evaluate("document.querySelector('#depth-key').click()");
   await waitFor(
@@ -341,16 +341,15 @@ try {
     "document.querySelector('.map-label.active strong')?.textContent.startsWith('PC')",
     "restore the sampled mapping after closing a snapshot",
   );
-  await evaluate("document.querySelector('.map-label.active').click()");
-  await waitFor(
-    "document.querySelector('#snapshot').textContent.includes('\\n\\n')",
-    "instructions and hex dump for a selected executable address",
-  );
-  await evaluate(`(() => {
-    document.querySelector('#close-lens').click();
+  await evaluate(`(async () => {
+    document.querySelector('#scene').style.width = '390px';
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const row = document.querySelector('.selected .stack-list li:nth-child(2)');
     if (!row?.querySelector('button:enabled')) throw Error("Expected a readable caller");
+    const top = row.getBoundingClientRect().top;
     row.querySelector('strong').click();
+    if (document.querySelector('.resume-stack').hidden || Math.abs(row.getBoundingClientRect().top-top)>1)
+      throw Error('Showing Live should keep the tapped frame in place');
     if (!document.querySelector('#lens').hidden)
       throw Error('A caller should open in the instruction column');
   })()`);
@@ -370,7 +369,7 @@ try {
     const second = document.querySelector('.selected .stack-list li:nth-child(2)');
     const reads = () => window.pageRequests.filter(p => p.startsWith('/api/processes/memory?')).length;
     const count = reads();
-    for(const width of ['', '390px']) {
+    for(const width of ['390px', '']) {
       scene.style.width=width;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const bounds = scene.getBoundingClientRect();
@@ -387,17 +386,16 @@ try {
           frame.right >= row.left || row.right > bounds.right || !document.querySelector('#lens').hidden)
         throw Error('Map and disassembly arrows must follow the selected caller at width '+bounds.width);
     }
-    document.querySelector('.code-heading button').click();
+    document.querySelector('.map-label.active').click();
     if (document.querySelector('#lens').hidden || !document.querySelector('#snapshot').textContent ||
         BigInt(document.querySelector('#read-address').value) !== BigInt(second.querySelector('button').dataset.address))
-      throw Error("Bytes should reveal the selected caller's snapshot");
+      throw Error("The active mapping label should reveal the selected caller's snapshot");
     document.querySelector('#close-lens').click();
     if (count !== reads() || !second.matches('[aria-current]'))
       throw Error('Resizing and revealing bytes should retain the caller without re-reading it');
     document.querySelector('.stack-list li:first-child button').click();
     if (!document.querySelector('.stack-list li:first-child[aria-current]') || count !== reads())
       throw Error('Frame zero must resume live instructions without an extra memory request');
-    scene.style.width='';
   })()`);
   await evaluate(`(async () => {
     const source = window.targetSources.at(-1);
@@ -451,6 +449,10 @@ try {
     send('observation',deep);
     await paint();
     const list=document.querySelector('.stack-list');
+    if (list.parentElement.textContent.includes('capture limit') ||
+        !document.querySelector('.resume-stack').hidden ||
+        Math.abs(list.getBoundingClientRect().top - document.querySelector('.selected .thread-card').getBoundingClientRect().bottom) > 1)
+      throw Error('Frames must start directly under the thread and omit the unwind footer');
     if (list.children.length!==64 || !list.textContent.includes('worker.cc:10') ||
         !list.textContent.includes('caller · main.cc:7') || list.scrollHeight <= list.clientHeight)
       throw Error('Deep stack missing source locations, inline callers or scrolling');
@@ -483,14 +485,10 @@ try {
     await paint();
     if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom+1)
       throw Error('Live stack updates should preserve the position at the last frame');
-    document.querySelector('.stack-heading button').click();
-    const dialog=document.querySelector('#full-stack');
     send('observation',target);
     await paint();
-    if (!dialog.open || !dialog.textContent.includes('nested63') || !dialog.textContent.includes('/src/main.cc:7') ||
-        !dialog.textContent.includes('capture limit') || list.children.length)
-      throw Error('Full stack must retain the complete selected sample while live observations advance');
-    dialog.close();
+    if (list.children.length || !list.hidden || !document.querySelector('.thread-stack').textContent.includes('No stack captured'))
+      throw Error('An empty sample should replace stale frames with the empty state');
     const sharedSample=target.live_samples[1];
     sharedSample.architecture='x86_64';
     sharedSample.disassembly.previous_instructions=[{address:'0x10fc',bytes:[144],text:'nop',current:false}];
@@ -644,6 +642,12 @@ try {
   assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
   await evaluate("document.getElementById('space-link').click()");
   await waitFor("document.querySelector('#world') !== null", "return to Space");
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
   await cdp("Page.navigate", {
     url: url + "/process/" + threads.pid + "?view=floor",
   });
@@ -656,14 +660,22 @@ try {
     "document.querySelectorAll('.thread-stack').length === 1 && document.querySelector('.stack-list li')",
     "call stack for the focused thread",
   );
-  await evaluate(`(() => {
+  await evaluate(`(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const header = document.querySelector('.inspector-heading').getBoundingClientRect();
+    const scene = document.querySelector('#scene').getBoundingClientRect();
+    const reset = document.querySelector('#reset-camera').getBoundingClientRect();
+    if (scene.top !== header.bottom || reset.bottom > header.bottom || !reset.width || reset.right > innerWidth ||
+        document.body.scrollWidth > innerWidth)
+      throw Error('The scene should begin directly below the process heading with reset in reach');
     if(document.querySelector('.thread-card pre') || /RIP|RSP|RAX/.test(document.querySelector('.thread-card').textContent))
       throw Error("Thread cards must omit the register dump");
-    const choose = document.querySelector('#thread-select');
-    choose.selectedIndex = 1;
-    choose.dispatchEvent(new Event('change'));
-    if(document.querySelector('.selected .thread-card').dataset.tid !== choose.value)
-      throw Error("Thread selector must switch the focused stack");
+    const card = document.querySelector('.thread-panel:not(.selected) .thread-card');
+    if (card.getBoundingClientRect().top >= scene.bottom)
+      throw Error('The focused stack must leave room for the next thread');
+    card.click();
+    if(document.querySelector('.selected .thread-card') !== card)
+      throw Error("Selecting a thread card must switch the focused stack");
   })()`);
   await waitFor(
     "document.querySelector('.selected .stack-list li')",

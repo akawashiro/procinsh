@@ -61,8 +61,6 @@ export function createMemoryInspector(
   const status = panel.querySelector<HTMLElement>("#read-status")!;
   const snapshot = panel.querySelector("pre")!;
   const closeButton = panel.querySelector<HTMLButtonElement>("#close-lens")!;
-  const select = document.querySelector<HTMLSelectElement>("#mapping-select")!;
-  const stack = document.querySelector<HTMLButtonElement>("#inspect-stack")!;
   let controller: AbortController | undefined;
   let target: Target | undefined;
   let maps: readonly MemoryBand[] = [];
@@ -184,24 +182,13 @@ export function createMemoryInspector(
     void inspect(value);
   };
   function escape(event: KeyboardEvent) {
-    if (
-      event.key !== "Escape" ||
-      document.querySelector("dialog[open], :popover-open")
-    )
+    if (event.key !== "Escape" || document.querySelector(":popover-open"))
       return;
     if (!panel.hidden) closeBytes();
     else if (frame) close();
   }
   document.addEventListener("keydown", escape);
   closeButton.onclick = closeBytes;
-  stack.onclick = () => {
-    if (sp !== null) void inspect(sp);
-  };
-  select.onchange = () => {
-    const value = parseAddress(select.value);
-    select.selectedIndex = 0;
-    if (value !== null) void inspect(value);
-  };
   function update(
     next: Target | undefined,
     bands: readonly MemoryBand[],
@@ -211,37 +198,19 @@ export function createMemoryInspector(
       close();
     target = next;
     if (maps !== bands) {
-      const changedMappings =
-        maps.length !== bands.length ||
-        maps.some((b, i) => !sameMapping(b, bands[i]));
       maps = bands;
       if (selected) {
         const band = rangeAt(maps, selected.start);
         if (!band || !sameMapping(band, selected)) close();
         else info.textContent = mappingDescription(band);
       }
-      if (changedMappings || !select.options.length) {
-        const options = document.createDocumentFragment();
-        options.append(new Option(`Memory map · ${maps.length}`, ""));
-        for (const b of maps)
-          options.append(
-            new Option(
-              `${hex(b.start)}  ${Display.permissions(b.map)}  ${mapName(b)}  ${bytes(Number(b.end - b.start))}`,
-              hex(b.start),
-            ),
-          );
-        select.replaceChildren(options);
-      }
     }
     if (!target || target.exited) close();
-    select.disabled = !maps.length || !target || target.exited;
     sp = parseAddress(
       target?.live_samples
         .find((s) => s.tid === tid)
         ?.registers.find((r) => r.role === "sp")?.value,
     );
-    stack.disabled =
-      select.disabled || sp === null || !rangeAt(maps, sp)?.map.readable;
   }
   return {
     inspect,
@@ -263,9 +232,7 @@ export function createMemoryInspector(
     dispose() {
       close();
       document.removeEventListener("keydown", escape);
-      stack.onclick = null;
       closeButton.onclick = null;
-      select.onchange = null;
       form.onsubmit = null;
     },
   };
