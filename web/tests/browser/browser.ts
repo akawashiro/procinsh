@@ -381,16 +381,18 @@ try {
       await paint();
       const bounds = scene.getBoundingClientRect();
       const frame = second.getBoundingClientRect();
+      // A scrollbar can narrow the row. The curves meet the outer panel edges at the frame's height.
+      const panel = second.closest('.thread-panel').getBoundingClientRect();
       const left = map.getPointAtLength(map.getTotalLength());
       const right = code.getPointAtLength(0);
       const end = code.getPointAtLength(code.getTotalLength());
       const row = document.querySelector('.instruction-current').getBoundingClientRect();
       const mid = frame.top + frame.height/2 - bounds.top;
-      if (!second.matches('[aria-current]') || Math.abs(left.x + bounds.left - frame.left)>2 ||
-          Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + bounds.left - frame.right)>2 ||
+      if (!second.matches('[aria-current]') || Math.abs(left.x + bounds.left - panel.left)>2 ||
+          Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + bounds.left - panel.right)>2 ||
           Math.abs(end.x + bounds.left - row.left)>2 || Math.abs(end.y + bounds.top - row.top-row.height/2)>2 ||
           getComputedStyle(map).markerEnd !== 'none' || getComputedStyle(code).markerEnd !== 'none' ||
-          frame.right >= row.left || row.right > bounds.right || row.top < bounds.top || row.bottom > bounds.bottom ||
+          panel.right >= row.left || row.right > bounds.right || row.top < bounds.top || row.bottom > bounds.bottom ||
           !document.querySelector('#lens').hidden)
         throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
       if (width === '320px') {
