@@ -382,9 +382,9 @@ try {
       if (!second.matches('[aria-current]') || Math.abs(left.x + bounds.left - frame.left)>2 ||
           Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + bounds.left - frame.right)>2 ||
           Math.abs(end.x + bounds.left - row.left)>2 || Math.abs(end.y + bounds.top - row.top-row.height/2)>2 ||
-          !map.getAttribute('marker-end').includes('trace-tip') || !code.getAttribute('marker-end').includes('trace-tip') ||
+          getComputedStyle(map).markerEnd !== 'none' || getComputedStyle(code).markerEnd !== 'none' ||
           frame.right >= row.left || row.right > bounds.right || !document.querySelector('#lens').hidden)
-        throw Error('Map and disassembly arrows must follow the selected caller at width '+bounds.width);
+        throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
     }
     document.querySelector('.map-label.active').click();
     if (document.querySelector('#lens').hidden || !document.querySelector('#snapshot').textContent ||
@@ -465,7 +465,7 @@ try {
        firstFrame.right >= code.left || code.right > bounds.right ||
        Math.abs(tip.x + bounds.left - firstFrame.left)>2 ||
        Math.abs(tip.y + bounds.top - firstFrame.top - firstFrame.height/2)>2)
-      throw Error('The highlighted mapping should point at the first frame with disassembly to its right');
+      throw Error('The highlighted mapping should connect to the first frame with disassembly to its right');
     const caller = list.children[2].querySelector("button");
     const changed = structuredClone(deep);
     changed.live_samples[0].call_stack[2].address = "0x1100";

@@ -57,7 +57,7 @@ export function createInstructionBlock() {
   }
   function position(y: number, height: number) {
     // Wrapped operands change the row height on narrow displays. Position
-    // the arrow at the measured center and keep the heading in view.
+    // the connector at the measured center and keep the heading in view.
     const row = (rows.children[current] as HTMLElement | undefined) ?? message;
     const middle = row.offsetTop + row.offsetHeight / 2;
     const top = Math.max(
