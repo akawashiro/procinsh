@@ -14,8 +14,8 @@ import { sampledInstructions, type InstructionFocus } from "./instructions.js";
 
 export function createProcessScene(host: HTMLElement, remote: string | null) {
   const inspector = createMemoryInspector(host, remote, refreshFocus);
-  const tower = createTower(host, inspector.inspect);
-  const code = createInstructionBlock(inspector.showBytes);
+  const tower = createTower(host, inspector.showBytes);
+  const code = createInstructionBlock();
   let selectedTid: number | undefined;
   let pressedFrame: number | undefined;
   let live: InstructionFocus = { rows: [], message: "" };
@@ -61,7 +61,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (target) {
       const frame = inspector.frame;
       threadsView.select(selectedTid, target, bands, frame?.index);
-      code.update(frame ?? live, bands, target.exited, frame?.index);
+      code.update(frame ?? live, bands, frame?.index);
     }
     dirty = true;
   }
@@ -85,8 +85,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     inspector.update(latestTarget, bands, tid);
     refreshFocus();
   }
-  function focus(tid: number) {
-    if (!cards.has(String(tid))) return;
+  function focus(tid = selectedTid) {
+    if (tid === undefined || !cards.has(String(tid))) return;
     inspector.close();
     selectThread(tid);
     panX = 0;
@@ -108,7 +108,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     host.style.setProperty("--code-width", codeWidth + "px");
     threadColumn.style.left = -(stackWidth + gap) + "px";
     threadColumn.style.width = stackWidth + "px";
-    threadColumn.style.top = -height / 2 + 36 + "px";
     camera.left = (-36 * width) / height;
     camera.right = -camera.left;
     camera.top = 36;
@@ -363,7 +362,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     }
     if (
       !(event.target instanceof Element) ||
-      event.target.closest("#lens,.map-label,.stack-list,.code-heading button")
+      event.target.closest("#lens,.map-label,.stack-list")
     )
       return;
     if (event.pointerType === "touch") {
@@ -409,7 +408,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const element = document.elementFromPoint(event.clientX, event.clientY);
     pinned = element === canvas ? tower.hit(event) : undefined;
     if (pinned?.address !== undefined) {
-      void inspector.inspect(pinned.address);
+      inspector.showBytes(pinned.address);
       pinned = undefined;
     } else if (!pinned && inspector.showingBytes) inspector.close();
     showPick(pinned);
@@ -492,7 +491,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function reset() {
     latestTarget = undefined;
     live = { rows: [], message: "" };
-    code.update(live, [], true);
+    code.update(live, []);
     touches.clear();
     clearPress();
     cancelDrag();
@@ -520,7 +519,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       cancelAnimationFrame(frame);
       resize.disconnect();
       inspector.dispose();
-      threadsView.dispose();
       stackList.onscroll = null;
       tower.dispose();
       labels.domElement.remove();

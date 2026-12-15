@@ -124,7 +124,8 @@ afterEach(() => {
 test("the snapshot follows the selected recursive frame only on the original thread", () => {
   const { lens, fetch } = setup();
   fetch.mockResolvedValueOnce(Response.json(sample));
-  const column = createThreadColumn(vi.fn(), lens.inspect);
+  const focus = vi.fn();
+  const column = createThreadColumn(focus, lens.inspect);
   const frame = {
     address: "0x1000",
     symbol: "recursive",
@@ -139,11 +140,19 @@ test("the snapshot follows the selected recursive frame only on the original thr
       threads: tids.map((tid) => threadObservation({ tid })),
     }),
     live_samples: tids.map((tid) =>
-      threadSample({ tid, call_stack: [frame, frame] }),
+      threadSample({
+        tid,
+        call_stack: [frame, frame],
+        unwind_stop: "end of stack",
+      }),
     ),
   });
   column.update(data, new Set(tids));
   column.select(1, data, bands);
+  const live =
+    column.threadColumn.querySelector<HTMLButtonElement>(".resume-stack")!;
+  expect(live.hidden).toBe(true);
+  expect(column.threadColumn.textContent).not.toContain("end of stack");
   const second = column.stackList.children[1];
   second.querySelector("strong")!.click();
   expect(lens.frame?.index).toBe(1);
@@ -151,16 +160,20 @@ test("the snapshot follows the selected recursive frame only on the original thr
   column.select(1, data, bands, lens.frame?.index);
   expect(column.stackList.querySelector("[aria-current]")).toBe(second);
   expect(column.stackList.textContent).not.toContain("next sample");
+  expect(live.hidden).toBe(false);
+  live.click();
+  expect(focus).toHaveBeenCalledOnce();
   lens.close();
   column.select(1, data, bands);
   expect(column.stackList.textContent).toContain("next sample");
+  expect(live.hidden).toBe(true);
   column.select(2, data, bands);
   expect(column.stackList.querySelector("[aria-current]")).toBe(
     column.stackList.firstElementChild,
   );
   expect(fetch).toHaveBeenCalledTimes(1);
   lens.dispose();
-  column.dispose();
+  column.reset();
 });
 
 test("late caller reads cannot replace a newer selection or the live block", async () => {
