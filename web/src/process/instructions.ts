@@ -38,7 +38,7 @@ export function sampledInstructions(
     };
   const rows =
     code && parseAddress(code.address) === pc
-      ? instructionRows(code, band.end, 5)
+      ? focusedInstructionRows(code, band, 4)
       : [];
   if (!rows.length)
     return {
@@ -46,8 +46,23 @@ export function sampledInstructions(
       rows,
       message: code?.error || "No instructions available at the sampled PC",
     };
-  for (const instruction of (code?.previous_instructions ?? [])
-    .slice(-4)
+  return { address: pc, rows, message: "" };
+}
+
+// Keep the focus at the exact sampled PC or return address. Only a contiguous
+// suffix ending there can extend the block backwards.
+export function focusedInstructionRows(
+  code: Pick<
+    ProcessMemoryWindow,
+    "address" | "bytes" | "instructions" | "previous_instructions"
+  >,
+  band: MemoryBand,
+  context: number,
+): InstructionRow[] {
+  const rows = instructionRows(code, band.end, context + 1);
+  if (!rows.length) return rows;
+  for (const instruction of (code.previous_instructions ?? [])
+    .slice(-context)
     .reverse()) {
     const start = parseAddress(instruction.address);
     const end = rows[0].start;
@@ -60,7 +75,7 @@ export function sampledInstructions(
       break;
     rows.unshift({ start, end, text: instruction.text });
   }
-  return { address: pc, rows, message: "" };
+  return rows;
 }
 
 export function instructionRows(

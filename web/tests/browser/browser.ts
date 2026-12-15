@@ -369,9 +369,16 @@ try {
     const second = document.querySelector('.selected .stack-list li:nth-child(2)');
     const reads = () => window.pageRequests.filter(p => p.startsWith('/api/processes/memory?')).length;
     const count = reads();
-    for(const width of ['390px', '']) {
+    const rows = [...scene.querySelectorAll('.instruction-row')];
+    const selected = rows.indexOf(scene.querySelector('.instruction-current'));
+    if (selected < 1 || selected > 8 || selected === rows.length - 1 || rows.length > selected + 9 ||
+        rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
+      throw Error('The selected return address should have instructions on both sides');
+    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      scene.style.maxHeight = width === '320px' ? '300px' : '';
+      await paint();
       const bounds = scene.getBoundingClientRect();
       const frame = second.getBoundingClientRect();
       const left = map.getPointAtLength(map.getTotalLength());
@@ -383,8 +390,21 @@ try {
           Math.abs(left.y-mid)>2 || Math.abs(right.y-mid)>2 || Math.abs(right.x + bounds.left - frame.right)>2 ||
           Math.abs(end.x + bounds.left - row.left)>2 || Math.abs(end.y + bounds.top - row.top-row.height/2)>2 ||
           getComputedStyle(map).markerEnd !== 'none' || getComputedStyle(code).markerEnd !== 'none' ||
-          frame.right >= row.left || row.right > bounds.right || !document.querySelector('#lens').hidden)
+          frame.right >= row.left || row.right > bounds.right || row.top < bounds.top || row.bottom > bounds.bottom ||
+          !document.querySelector('#lens').hidden)
         throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
+      if (width === '320px') {
+        const list = scene.querySelector('.instruction-rows');
+        const rect = list.getBoundingClientRect();
+        if (!list.scrollTop || Math.abs(rect.top + rect.height/2 - row.top - row.height/2) > 2)
+          throw Error('A long disassembly should start centered on the caller');
+        list.scrollTop += 22;
+        await paint();
+        const tip = code.getPointAtLength(code.getTotalLength());
+        const moved = rows[selected].getBoundingClientRect();
+        if (moved.top >= row.top || Math.abs(tip.y + bounds.top - moved.top - moved.height/2)>2)
+          throw Error('The connector must follow the selected instruction while scrolling');
+      }
     }
     document.querySelector('.map-label.active').click();
     if (document.querySelector('#lens').hidden || !document.querySelector('#snapshot').textContent ||
@@ -449,6 +469,9 @@ try {
     send('observation',deep);
     await paint();
     const list=document.querySelector('.stack-list');
+    const heading = document.querySelector('.selected .thread-card');
+    if (list.textContent.includes('0x10fd') || heading.textContent !== thread.name + ' · ' + main)
+      throw Error('Thread headings and frames should omit per-thread metrics and absolute addresses');
     if (list.parentElement.textContent.includes('capture limit') ||
         !document.querySelector('.resume-stack').hidden ||
         Math.abs(list.getBoundingClientRect().top - document.querySelector('.selected .thread-card').getBoundingClientRect().bottom) > 1)

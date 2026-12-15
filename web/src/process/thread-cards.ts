@@ -36,7 +36,6 @@ export function createThreadColumn(
         button.append(
           document.createElement("strong"),
           document.createElement("small"),
-          document.createElement("small"),
         );
         panel.append(button);
         return panel;
@@ -48,16 +47,8 @@ export function createThreadColumn(
       );
       const texts = [
         t.name + " · " + t.tid,
-        `State ${t.state} · ${t.cpu_percent == null ? "—" : t.cpu_percent.toFixed(1) + "%"} CPU`,
-        [
-          s?.sample_age_ms != null
-            ? `${(s.sample_age_ms / 1000).toFixed(1)}s`
-            : "Waiting for sample",
-          s?.error,
-          s?.disassembly?.error,
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        [s?.error, s?.disassembly?.error].filter(Boolean).join(" · ") ||
+          (s?.sampled_at == null ? "Waiting for sample" : ""),
       ];
       texts.forEach((v, i) => {
         if (button.children[i].textContent !== v)

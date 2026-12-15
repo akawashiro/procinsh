@@ -136,8 +136,15 @@ pub(super) fn dispatch_helper_ipc_service(
             mapping_start,
             mapping_end,
             address,
+            instruction_context,
         } => Ok(MonitorResponse::MemoryWindow(
-            process::acquire_memory_window(id, mapping_start, mapping_end, address)?,
+            process::acquire_memory_window(
+                id,
+                mapping_start,
+                mapping_end,
+                address,
+                instruction_context,
+            )?,
         )),
         MonitorRequest::Processes => Ok(MonitorResponse::Data(AcquiredData::Processes(
             process::collect_processes()?,

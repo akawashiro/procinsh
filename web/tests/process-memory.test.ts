@@ -142,6 +142,8 @@ test("the snapshot follows the selected recursive frame only on the original thr
     live_samples: tids.map((tid) =>
       threadSample({
         tid,
+        sampled_at: 100,
+        sample_age_ms: 625,
         call_stack: [frame, frame],
         unwind_stop: "end of stack",
       }),
@@ -152,10 +154,16 @@ test("the snapshot follows the selected recursive frame only on the original thr
   const live =
     column.threadColumn.querySelector<HTMLButtonElement>(".resume-stack")!;
   expect(live.hidden).toBe(true);
+  expect(
+    column.threadColumn.querySelector(".selected .thread-card")?.textContent,
+  ).toBe("thread · 1");
   expect(column.threadColumn.textContent).not.toContain("end of stack");
+  expect(column.stackList.textContent).not.toContain(frame.address);
   const second = column.stackList.children[1];
+  expect(second.querySelector("button")!.dataset.address).toBe(frame.address);
   second.querySelector("strong")!.click();
   expect(lens.frame?.index).toBe(1);
+  expect(lens.frame?.address).toBe(0x1000n);
   data.live_samples[0].call_stack = [{ ...frame, symbol: "next sample" }];
   column.select(1, data, bands, lens.frame?.index);
   expect(column.stackList.querySelector("[aria-current]")).toBe(second);
@@ -174,6 +182,53 @@ test("the snapshot follows the selected recursive frame only on the original thr
   expect(fetch).toHaveBeenCalledTimes(1);
   lens.dispose();
   column.reset();
+});
+
+test("a pinned caller has context on both sides and its dump still starts at the return address", async () => {
+  const { lens, fetch, output } = setup();
+  const nop = (start: number) => ({
+    address: "0x" + start.toString(16),
+    bytes: [0x90],
+    text: "nop",
+  });
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      ...sample,
+      address: "0x1010",
+      executable: true,
+      bytes: [0xc9, ...Array(10).fill(0x90)],
+      previous_instructions: [
+        ...Array.from({ length: 10 }, (_, i) => nop(0x1001 + i)),
+        { address: "0x100b", bytes: [0xe8, 0, 0, 0, 0], text: "call 0x1010" },
+      ],
+      instructions: [
+        { address: "0x1010", bytes: [0xc9], text: "leave" },
+        ...Array.from({ length: 10 }, (_, i) => nop(0x1011 + i)),
+      ],
+    }),
+  );
+  await lens.inspect(0x1010n, 1);
+  const query = new URL(String(fetch.mock.calls[0][0]), "http://localhost")
+    .searchParams;
+  expect(query.get("instruction_context")).toBe("true");
+  expect(query.get("address")).toBe("0x1010");
+  expect(lens.frame?.rows).toHaveLength(17);
+  expect(lens.frame?.rows[7]).toEqual({
+    start: 0x100bn,
+    end: 0x1010n,
+    text: "call 0x1010",
+  });
+  expect(lens.frame?.rows[8]).toEqual({
+    start: 0x1010n,
+    end: 0x1011n,
+    text: "leave",
+  });
+  expect(lens.frame?.rows.at(-1)?.start).toBe(0x1018n);
+  lens.showBytes(0x1010n);
+  expect(output.textContent).toMatch(/^0x1010  leave/);
+  expect(output.textContent).not.toContain("call");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  lens.dispose();
 });
 
 test("late caller reads cannot replace a newer selection or the live block", async () => {

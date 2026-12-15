@@ -8,7 +8,7 @@
 //!
 //! [`InstructionBytes`], defined in the shared acquisition module.
 
-use crate::ipc::schema::ProcessId;
+use crate::ipc::schema::{LIVE_CONTEXT_INSTRUCTIONS, ProcessId};
 use crate::{ipc::model::memory::MemoryMap, privileged_helper::process::memory};
 
 const MAX_BYTES: usize = 256;
@@ -52,14 +52,8 @@ pub(super) fn capture_instruction_bytes(
         }
         Err(error) => result.error = Some(format!("Could not read instruction bytes: {error:#}")),
     }
-    // A partial prefix lacks the bytes adjacent to the PC.
-    let length = (rip - map.start).min(60);
-    if length > 0
-        && let Ok(bytes) = memory::read_process_memory(pid, rip - length, length as usize)
-        && bytes.len() == length as usize
-    {
-        result.preceding = bytes;
-    }
+    result.preceding =
+        memory::read_preceding_instruction_bytes(pid, map.start, rip, LIVE_CONTEXT_INSTRUCTIONS);
     result
 }
 

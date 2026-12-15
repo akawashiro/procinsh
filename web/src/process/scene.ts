@@ -30,7 +30,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const annotations = new THREE.Scene();
   const threadsView = createThreadColumn(focus, inspector.inspect);
   const { threadColumn, cards, stackList } = threadsView;
-  stackList.onscroll = () => {
+  stackList.onscroll = code.rows.onscroll = () => {
     dirty = true;
   };
   const codeLink = host.querySelector<SVGPathElement>("#code-link")!;
@@ -235,7 +235,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       frame?.index,
     );
     codeLink.removeAttribute("d");
-    if (attached && (frame ?? live).rows.length) {
+    if (attached && codeY !== undefined && (frame ?? live).rows.length) {
       const start = project(-gap, anchor);
       const end = project(0, codeY);
       const mid = (start.x + end.x) / 2;
@@ -261,7 +261,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function wheelInstructions(event: WheelEvent) {
     if (
       event.target instanceof Element &&
-      event.target.closest("#lens,.stack-list")
+      event.target.closest("#lens,.stack-list,.instruction-rows.scrollable")
     )
       return;
     event.preventDefault();
@@ -362,7 +362,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     }
     if (
       !(event.target instanceof Element) ||
-      event.target.closest("#lens,.map-label,.stack-list")
+      event.target.closest(
+        "#lens,.map-label,.stack-list,.instruction-rows.scrollable",
+      )
     )
       return;
     if (event.pointerType === "touch") {

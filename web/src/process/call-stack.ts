@@ -76,14 +76,12 @@ export function createCallStack(
       document.createElement("small"),
     );
     const link = document.createElement("button");
-    const address = document.createElement("span");
-    address.className = "frame-address";
     link.onclick = () => {
       if (i === 0) return resume();
       const at = parseAddress(link.dataset.address);
       if (at !== null) void inspect(at, i);
     };
-    link.append(index, body, address);
+    link.append(index, body);
     row.append(link);
     list.append(row);
     return row;
@@ -118,19 +116,14 @@ export function createCallStack(
       if (link.disabled !== disabled) link.disabled = disabled;
       if (info.textContent !== details) info.textContent = details;
       if (delta.textContent !== offset) delta.textContent = offset;
-      if (name.textContent === label && link.dataset.address === frame.address)
-        return;
-      name.textContent = label;
-      link.dataset.address = frame.address;
-      link.querySelector(".frame-address")!.textContent = frame.address;
-      link.setAttribute(
-        "aria-label",
-        (i === 0 ? "Follow current instruction" : "Disassemble frame " + i) +
-          ", " +
-          label +
-          " at " +
-          frame.address,
-      );
+      if (name.textContent !== label) name.textContent = label;
+      if (link.dataset.address !== frame.address)
+        link.dataset.address = frame.address;
+      const action =
+        i === 0 ? "Follow current instruction" : "Disassemble frame " + i;
+      const description = action + ", " + label + offset;
+      if (link.getAttribute("aria-label") !== description)
+        link.setAttribute("aria-label", description);
     });
   }
   function select(index: number | undefined) {

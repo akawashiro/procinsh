@@ -47,6 +47,8 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 #pick{left:14px;bottom:32px;padding:8px 12px;border:1px solid #487585;border-radius:6px;background:#101e2bf5;max-width:calc(100% - 28px);overflow-wrap:anywhere;white-space:pre-line}
 #no-code{padding:14px;font:12px/1.5 var(--mono);color:#abc2d6;overflow-wrap:anywhere}
 .instruction-block{position:absolute;left:0;width:var(--code-width);pointer-events:auto;background:#112434;border-radius:0 0 6px 6px}
+.instruction-rows{max-height:calc(100cqh - 48px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#48697d transparent}
+.instruction-rows.scrollable .instruction-row{touch-action:pan-y;cursor:auto}
 .code-heading{
   position:absolute;bottom:100%;left:0;right:0;padding:0 12px;background:#21394c;border-radius:6px 6px 0 0;
   color:#abd1e8;overflow:hidden;text-overflow:ellipsis;white-space:pre;font:11px/27px var(--mono);
@@ -68,7 +70,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 }
 .thread-panel{position:relative;font:12px/1.4 var(--mono);background:#0f1e2dec;color:#dceced;border:1px solid #304a5d;border-radius:7px;pointer-events:auto;min-width:0;overflow:hidden}
 .thread-panel.selected{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);
+  display:grid;grid-template-columns:minmax(0,1fr) 52px;grid-template-rows:auto minmax(0,1fr);
   max-height:max(210px,calc(100cqh - var(--inset) - 76px));
   border-color:#4ba79d;order:-1;box-shadow:0 6px 32px #0004;
 }
@@ -78,7 +80,6 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .thread-card strong{color:#c8dbeb;display:block;font-size:13px}
 .selected .thread-card strong{color:var(--mint)}
 .thread-panel small{color:#a4baca;font-size:11px}
-.thread-card small+small::before{content:"  /  ";white-space:pre;color:#66859b}
 .resume-stack{align-self:center;padding:5px 7px;margin-right:6px;font:11px var(--mono);color:var(--mint);border-color:#4ba79d;background:#142c40}
 .resume-stack:hover{border-color:var(--mint)}
 .thread-stack{display:flex;flex-direction:column;grid-column:1/-1;min-height:0;user-select:text;overflow-wrap:anywhere;container-type:inline-size}
@@ -91,31 +92,27 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 }
 .stack-list li{border-top:1px solid #253848}
 .stack-list button{
-  width:100%;display:grid;grid-template-columns:3.5ch minmax(0,1fr) auto;gap:6px;padding:8px 12px;
+  width:100%;display:grid;grid-template-columns:3.5ch minmax(0,1fr);gap:6px;padding:8px 12px;
   background:none;border:0;border-radius:0;color:inherit;text-align:left;outline-offset:-2px;overflow-wrap:anywhere;
 }
 .stack-list button:disabled{cursor:default}
 .stack-list button:enabled:hover{background:#1a3446}
 .stack-list button>span:first-child{color:#89abbf;font-size:11px}
 #scene:has(#lens[hidden]) .stack-list [aria-current] button{background:#123939;box-shadow:inset 3px 0 var(--mint)}
-#scene:has(#lens[hidden]) .stack-list [aria-current] :is(strong,button>span:first-child,.frame-address){color:var(--mint)}
+#scene:has(#lens[hidden]) .stack-list [aria-current] :is(strong,button>span:first-child){color:var(--mint)}
 .stack-list strong{font-weight:600;color:#e4eef7}
 .stack-list em:not(:empty){display:inline-block;margin-left:4px;color:#93b2c6;font:11px var(--mono)}
 .stack-list small{display:block;white-space:pre-line}
-.frame-address{color:#9fc8ee;font:11px/1.6 var(--mono)}
 @container (max-width:350px){
   .stack-list button{grid-template-columns:3ch minmax(0,1fr);padding:7px 8px;gap:2px 4px}
-  .frame-address{grid-column:2}
 }
 @container (max-width:225px){
   .stack-list button{display:block;padding:6px}
   .stack-list button>span:first-child{margin-right:.8ch}
   .stack-list small{font-size:10px}
-  .frame-address{display:block;font-size:10px}
 }
 @container (max-width:132px){
   .stack-list button{padding:6px 4px}
-  .frame-address{font-size:9px}
 }
 .instruction-row span{min-width:0;overflow-wrap:anywhere}
 #lens{
@@ -175,11 +172,8 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   #snapshot{font-size:clamp(10px,2.78cqw,12px);padding:5px}
   .thread-card{padding:6px}
   .thread-card strong{font-size:11px}
-  .thread-card small{display:block}
-  .thread-card small+small::before{content:none}
-  .selected .thread-card,.resume-stack{grid-area:1/1/2/-1}
-  .thread-card:has(+ .resume-stack:not([hidden])) small+small{padding-right:44px}
-  .resume-stack{place-self:end;padding:2px 5px;margin:0 5px 2px 0}
+  .thread-panel.selected{grid-template-columns:minmax(0,1fr) 46px}
+  .resume-stack{padding:2px 5px;margin-right:5px}
   .instruction-row{padding-inline:5px;font-size:11px}
   .instruction-row::before{display:none}
   .instruction-row b{min-width:0}
