@@ -135,6 +135,7 @@ export interface ProcessMemoryWindow {
   executable: boolean;
   architecture: "x86_64" | "aarch64" | null;
   instructions: { address: string; bytes: number[]; text: string }[];
+  previous_instructions?: ProcessMemoryWindow["instructions"];
   read_error: string | null;
   decode_error: string | null;
 }

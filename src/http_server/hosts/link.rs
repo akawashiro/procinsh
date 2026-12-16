@@ -71,17 +71,25 @@ pub(in crate::http_server) async fn request_agent_link(
         }
         pending.insert(id, reply);
     }
-    // Older agents ignore the optional flag and continue serving full observations.
+    // Older agents ignore the flags and serve full observations and forward-only windows.
     let (request, process_scene) = match request {
         MonitorRequest::ObserveProcessScene { id } => (MonitorRequest::ObserveProcess { id }, true),
         request => (request, false),
     };
+    let instruction_context = matches!(
+        &request,
+        MonitorRequest::ProcessMemory {
+            instruction_context: true,
+            ..
+        }
+    );
     if state
         .outgoing
         .try_send(Message::Request {
             id,
             request,
             process_scene,
+            instruction_context,
         })
         .is_err()
     {
@@ -105,6 +113,7 @@ pub(in crate::http_server) fn close_session_agent_link(state: &AgentLink, sessio
         id,
         request: MonitorRequest::Close { session },
         process_scene: false,
+        instruction_context: false,
     });
 }
 
@@ -157,6 +166,7 @@ mod tests {
                 mapping_start: 0x1000,
                 mapping_end: 0x2000,
                 address: 0x1000,
+                instruction_context: true,
             },
         )
         .await
@@ -181,6 +191,7 @@ mod tests {
             id,
             request: MonitorRequest::Processes,
             process_scene: false,
+            instruction_context: false,
         }) = outgoing.recv().await
         else {
             panic!("request expected");

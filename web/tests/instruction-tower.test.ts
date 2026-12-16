@@ -7,6 +7,7 @@ import {
 } from "../src/process/address-space.js";
 import { threadSample } from "./support/fixtures.js";
 import {
+  focusedInstructionRows,
   instructionRows,
   sampledInstructions,
 } from "../src/process/instructions.js";
@@ -75,6 +76,18 @@ test("overlapping decodes keep the requested start and stay inside their mapping
     assert.equal(addressAtHeight(maps[at < 0x1100n ? 0 : 1], y), at);
   }
   assert.equal(addressHeight(maps, 0x1200n), null);
+});
+
+test("caller context requires a decoded focus and never crosses a mapping boundary", () => {
+  const [band] = layoutMemory([mapping("0x1000", "0x1100")]);
+  const code = memoryWindow("0x1002", [1, 2]);
+  code.previous_instructions = memoryWindow("0xffe", [2, 2]).instructions;
+  assert.deepEqual(
+    focusedInstructionRows(code, band, 8).map((row) => row.start),
+    [0x1000n, 0x1002n, 0x1003n],
+  );
+  code.instructions = [];
+  assert.deepEqual(focusedInstructionRows(code, band, 8), []);
 });
 
 test("a live block uses only the selected sample and contiguous preceding instructions", () => {

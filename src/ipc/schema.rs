@@ -19,6 +19,8 @@
 //! | [`MAX_RESPONSE`] | `pub(crate)` | `const MAX_RESPONSE: usize` |
 //! | [`TIMEOUT`] | `pub(crate)` | `const TIMEOUT: Duration` |
 //! | [`SESSION_LEASE`] | `pub(crate)` | `const SESSION_LEASE: Duration` |
+//! | [`LIVE_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const LIVE_CONTEXT_INSTRUCTIONS: usize` |
+//! | [`CALLER_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const CALLER_CONTEXT_INSTRUCTIONS: usize` |
 //! | [`ProcessResource`] | `pub(crate)` | `enum ProcessResource` |
 //! | [`MonitorRequest`] | `pub(crate)` | `enum MonitorRequest` |
 //! | [`MonitorEvent`] | `pub(crate)` | `enum MonitorEvent` |
@@ -37,6 +39,8 @@ pub(crate) const MAX_REQUEST: usize = 1024;
 pub(crate) const MAX_RESPONSE: usize = 1024 * 1024 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(15);
+pub(crate) const LIVE_CONTEXT_INSTRUCTIONS: usize = 4;
+pub(crate) const CALLER_CONTEXT_INSTRUCTIONS: usize = 8;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProcessResource {
@@ -70,6 +74,7 @@ pub(crate) enum MonitorRequest {
         mapping_start: u64,
         mapping_end: u64,
         address: u64,
+        instruction_context: bool,
     },
     ObserveSystem,
     Poll {
@@ -126,6 +131,8 @@ pub(crate) struct MemoryWindow {
     pub(crate) requested_length: u16,
     pub(crate) executable: bool,
     pub(crate) executable_header: Option<[u8; 20]>,
+    /// Optional contiguous bytes ending immediately before a caller's return address.
+    pub(crate) preceding: Vec<u8>,
     pub(crate) bytes: Vec<u8>,
 }
 crate::ipc::codec::wire_struct!(MemoryWindow {
@@ -134,6 +141,7 @@ crate::ipc::codec::wire_struct!(MemoryWindow {
     requested_length,
     executable,
     executable_header,
+    preceding,
     bytes
 });
 
@@ -149,7 +157,7 @@ crate::ipc::codec::wire_struct!(ProcessId {
 });
 crate::ipc::codec::wire_struct!(HelperIdentity { pid, capabilities });
 crate::ipc::codec::wire_enum!(ProcessResource {0=>Observation,1=>Threads,2=>Maps,3=>Environment,4=>Auxv,5=>Fds});
-crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session},7=>ObserveProcessScene{id},8=>ProcessMemory{id,mapping_start,mapping_end,address}});
+crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session},7=>ObserveProcessScene{id},8=>ProcessMemory{id,mapping_start,mapping_end,address,instruction_context}});
 crate::ipc::codec::wire_enum!(MonitorEvent {0=>Observation(value),1=>AcquiredSnapshot(value),2=>AcquisitionGap{dropped,snapshot},3=>Activity(value),4=>ProcessScene(value)});
 crate::ipc::codec::wire_enum!(MonitorResponse {0=>Data(value),1=>MappedFile(value),3=>Started{session,initial},4=>Event{event,closed},5=>Closed,6=>MemoryWindow(value)});
 pub(crate) enum AcquiredData {

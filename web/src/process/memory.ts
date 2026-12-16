@@ -8,7 +8,11 @@ import {
   rangeAt,
   type MemoryBand,
 } from "./address-space.js";
-import { instructionRows, type InstructionFocus } from "./instructions.js";
+import {
+  focusedInstructionRows,
+  instructionRows,
+  type InstructionFocus,
+} from "./instructions.js";
 
 export const hex = (address: bigint) => "0x" + address.toString(16);
 export const mapName = ({ map }: MemoryBand) =>
@@ -123,6 +127,7 @@ export function createMemoryInspector(
       mapping_end: hex(band.end),
       address: hex(value),
     });
+    if (frame) params.set("instruction_context", "true");
     controller = new AbortController();
     const { signal } = controller;
     status.textContent = "Reading memory…";
@@ -141,7 +146,7 @@ export function createMemoryInspector(
       snapshot.textContent = formatWindow(result, band.end);
       if (frame) {
         frame.rows = result.executable
-          ? instructionRows(result, band.end, 9)
+          ? focusedInstructionRows(result, band, 8)
           : [];
         frame.message = frame.rows.length
           ? ""

@@ -62,6 +62,8 @@ pub(super) enum Message {
         request: MonitorRequest,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         process_scene: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        instruction_context: bool,
     },
     Response {
         id: u64,
@@ -162,6 +164,7 @@ mod tests {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
                 process_scene: false,
+                instruction_context: false,
             },
         )
         .await
@@ -172,6 +175,7 @@ mod tests {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
                 process_scene: false,
+                instruction_context: false,
             }
         ));
         let large = json!({"processes": vec!["x".repeat(100); 100]});

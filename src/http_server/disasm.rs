@@ -13,7 +13,7 @@ use crate::http_server::analysis::snapshot::architecture::{
     Architecture, architecture_from_elf_header,
 };
 use crate::http_server::protocol::{MonitorEvent, MonitorResponse};
-use crate::ipc::schema::MemoryWindow;
+use crate::ipc::schema::{CALLER_CONTEXT_INSTRUCTIONS, LIVE_CONTEXT_INSTRUCTIONS, MemoryWindow};
 use anyhow::Result;
 use capstone::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -66,43 +66,41 @@ fn format_instruction(instruction: &capstone::Insn<'_>, current: bool) -> Instru
     }
 }
 
-/// Prefer the most instructions, then the longest span ending exactly at PC.
-/// x86 instruction boundaries inferred this way are estimates.
+/// Decode the longest available run through the byte before the focus, then
+/// keep the last few instructions. Starting earlier helps the x86 decoder
+/// recover instruction boundaries before the visible rows.
 fn decode_previous(
     decoder: &Capstone,
     architecture: Architecture,
     pc: u64,
     prefix: &[u8],
+    max_instructions: usize,
 ) -> Vec<Instruction> {
-    let step = match architecture {
-        Architecture::X86_64 => 1,
-        Architecture::Aarch64 => 4,
+    let (step, max_bytes) = match architecture {
+        Architecture::X86_64 => (1, 15 * max_instructions),
+        Architecture::Aarch64 => (4, 4 * max_instructions),
     };
-    let limit = if step == 4 { 16 } else { 60 };
-    let mut best = Vec::new();
-    for count in (1..=limit / step).rev() {
+    for count in (1..=prefix.len().min(max_bytes) / step).rev() {
         let size = count * step;
-        if size > prefix.len() || size as u64 > pc {
+        if size as u64 > pc {
             continue;
         }
-        let Ok(decoded) = decoder.disasm_count(&prefix[prefix.len() - size..], pc - size as u64, 4)
+        let Ok(decoded) = decoder.disasm_all(&prefix[prefix.len() - size..], pc - size as u64)
         else {
             continue;
         };
-        if decoded.len() <= best.len()
-            || decoded.iter().map(|i| i.bytes().len()).sum::<usize>() != size
-        {
+        let Some(last) = decoded.last() else {
+            continue;
+        };
+        if last.address() + last.len() as u64 != pc {
             continue;
         }
-        best = decoded
+        return decoded[decoded.len().saturating_sub(max_instructions)..]
             .iter()
             .map(|instruction| format_instruction(instruction, false))
             .collect();
-        if best.len() == 4 {
-            break;
-        }
     }
-    best
+    Vec::new()
 }
 
 /// Decode from the sampled PC, a known instruction boundary. Invalid bytes
@@ -119,6 +117,7 @@ fn decode_instructions(
 ) -> Result<()> {
     let address = u64::from_str_radix(state.address.trim_start_matches("0x"), 16)?;
     state.instructions.clear();
+    state.previous_instructions.clear();
     let Some(architecture) = architecture else {
         append_error_disassembly(
             state,
@@ -141,10 +140,6 @@ fn decode_instructions(
             .mode(arch::arm64::ArchMode::Arm)
             .build()?,
     };
-    if mark_current {
-        state.previous_instructions =
-            decode_previous(&decoder, architecture, address, &state.preceding);
-    }
     let bytes = &state.bytes[..state.bytes.len().min(MAX_BYTES)];
     let decoded = decoder.disasm_count(bytes, address, max_instructions)?;
     let mut used = 0;
@@ -154,6 +149,15 @@ fn decode_instructions(
             instruction,
             mark_current && state.instructions.is_empty(),
         ));
+    }
+    if !state.instructions.is_empty() && !state.preceding.is_empty() {
+        let context = if mark_current {
+            LIVE_CONTEXT_INSTRUCTIONS
+        } else {
+            CALLER_CONTEXT_INSTRUCTIONS
+        };
+        state.previous_instructions =
+            decode_previous(&decoder, architecture, address, &state.preceding, context);
     }
     if state.instructions.len() < max_instructions && used < bytes.len() {
         // Capstone does not distinguish invalid x86 encodings from an
@@ -185,7 +189,7 @@ pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
         )
     });
     let mut code = Disassembly {
-        preceding: Vec::new(),
+        preceding: window.preceding,
         previous_instructions: Vec::new(),
         address: format!("0x{:016x}", window.address),
         bytes: window.bytes,
@@ -202,6 +206,7 @@ pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
         "requested_length": window.requested_length,
         "executable": window.executable,
         "architecture": architecture,
+        "previous_instructions": code.previous_instructions,
         "instructions": code.instructions,
         "read_error": read_error,
         "decode_error": code.error,
@@ -264,14 +269,67 @@ mod tests {
                 requested_length: 256,
                 executable: true,
                 executable_header: Some(header),
+                preceding: bytes.repeat(12),
                 bytes: bytes.clone(),
             })
             .unwrap();
             assert_eq!(result["bytes"], serde_json::json!(bytes));
+            assert_eq!(result["address"], "0x0000000000001000");
+            assert!(result.get("preceding").is_none());
+            let previous = result["previous_instructions"].as_array().unwrap();
+            assert_eq!(previous.len(), 8);
+            assert_eq!(
+                previous[7]["address"],
+                format!("0x{:016x}", 0x1000 - bytes.len())
+            );
+            assert!(
+                previous
+                    .iter()
+                    .all(|row| row["current"] == false && row["text"] == text)
+            );
             assert_eq!(result["instructions"][0]["text"], text);
             assert_eq!(result["instructions"][0]["current"], false);
             assert!(result["read_error"].is_string());
             assert!(result["decode_error"].is_null());
+        }
+    }
+
+    #[test]
+    fn preceding_x86_rows_do_not_start_in_an_already_decoded_immediate() {
+        let mut code = empty_disassembly(0x1000);
+        // The last byte of movabs's immediate could also start a push imm8.
+        code.preceding = vec![0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0x6a];
+        code.preceding.extend([0x90; 8]);
+        code.bytes = vec![0xc3];
+        decode_instructions(&mut code, Some(Architecture::X86_64), MAX_BYTES, false).unwrap();
+        assert_eq!(code.previous_instructions.len(), 8);
+        assert!(
+            code.previous_instructions
+                .iter()
+                .all(|row| row.text == "nop")
+        );
+    }
+
+    #[test]
+    fn caller_context_ends_with_the_call_and_keeps_the_return_address() {
+        let mut code = empty_disassembly(0x1000);
+        code.bytes = vec![0xc9, 0xc3];
+        for (prefix, count) in [
+            (vec![0x55, 0x48, 0x89, 0xe5, 0xe8, 0x10, 0, 0, 0], 3),
+            (vec![0xe8, 0x10, 0, 0, 0], 1),
+            (vec![0x0f], 0),
+            (vec![], 0),
+        ] {
+            code.preceding = prefix;
+            decode_instructions(&mut code, Some(Architecture::X86_64), MAX_BYTES, false).unwrap();
+            assert_eq!(code.previous_instructions.len(), count);
+            if let Some(last) = code.previous_instructions.last() {
+                assert_eq!(last.address, "0x0000000000000ffb");
+                assert_eq!(last.text, "call 0x1010");
+            }
+            assert_eq!(code.instructions[0].address, code.address);
+            assert_eq!(code.instructions[0].text, "leave");
+            assert_eq!(code.instructions[1].text, "ret");
         }
     }
 

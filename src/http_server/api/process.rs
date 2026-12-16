@@ -137,6 +137,8 @@ pub(super) struct MemoryQuery {
     mapping_start: String,
     mapping_end: String,
     address: String,
+    #[serde(default)]
+    instruction_context: bool,
 }
 
 fn parse_memory_address(value: &str) -> Result<u64, ApiError> {
@@ -175,6 +177,7 @@ pub(super) async fn get_process_memory(
         mapping_start,
         mapping_end,
         address,
+        instruction_context: query.instruction_context,
     };
     let client = resolve_host_client(&s, query.host.as_deref())?;
     match crate::http_server::client::request_monitor_client(&client, request).await? {

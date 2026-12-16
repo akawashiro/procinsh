@@ -101,14 +101,28 @@ fn scripted_helper(
                         ))),
                     })
                 }
-                MonitorRequest::ProcessMemory { id, address, .. } => {
+                MonitorRequest::ProcessMemory {
+                    id,
+                    address,
+                    instruction_context,
+                    ..
+                } => {
+                    let mut header = [0; 20];
+                    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+                    header[18..].copy_from_slice(&62u16.to_le_bytes());
+                    let bytes = if instruction_context {
+                        vec![0xc9, 0xc3]
+                    } else {
+                        host.as_bytes().to_vec()
+                    };
                     Ok(MonitorResponse::MemoryWindow(MemoryWindow {
                         process_id: id,
                         address,
-                        requested_length: host.len() as u16,
-                        executable: false,
-                        executable_header: None,
-                        bytes: host.as_bytes().to_vec(),
+                        requested_length: bytes.len() as u16,
+                        executable: instruction_context,
+                        executable_header: instruction_context.then_some(header),
+                        preceding: vec![0x90; usize::from(instruction_context)],
+                        bytes,
                     }))
                 }
                 MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::MappedFile(None)),
@@ -323,13 +337,22 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     );
 
     for (host, expected) in [("hub", b"hub".as_slice()), ("agent-a", b"agent".as_slice())] {
-        let (status, memory) = decode_sse_json(
-            &app,
-            &format!("/api/processes/memory?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"),
-        ).await;
+        let path = format!(
+            "/api/processes/memory?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"
+        );
+        let (status, memory) = decode_sse_json(&app, &path).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(memory["bytes"], json!(expected));
         assert_eq!(memory["address"], "0x0000000000001234");
+        assert_eq!(memory["previous_instructions"], json!([]));
+        let (status, context) =
+            decode_sse_json(&app, &format!("{path}&instruction_context=true")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            context["previous_instructions"][0]["address"],
+            "0x0000000000001233"
+        );
+        assert_eq!(context["instructions"][0]["text"], "leave");
     }
 
     // Process events stream from the agent; leaving closes the agent's session.
