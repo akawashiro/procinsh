@@ -10,7 +10,11 @@ import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
 import { layoutMemory, type MemoryBand } from "./address-space.js";
-import { sampledInstructions, type InstructionFocus } from "./instructions.js";
+import {
+  sampledInstructions,
+  sampledPC,
+  type InstructionFocus,
+} from "./instructions.js";
 
 export function createProcessScene(host: HTMLElement, remote: string | null) {
   const inspector = createMemoryInspector(host, remote, refreshFocus);
@@ -219,13 +223,32 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
         panel.offsetTop + panel.offsetHeight + "px",
       );
     }
+    const top = threadColumn.offsetTop;
+    const threads = [];
+    for (const sample of latestTarget?.live_samples ?? []) {
+      if (sample.tid === selectedTid) continue;
+      const card = cards.get(String(sample.tid));
+      if (!card) continue;
+      const point = project(
+        -stackWidth - gap,
+        top + card.offsetTop + card.offsetHeight / 2,
+      );
+      if (
+        point.y <= 0 ||
+        point.y >= host.clientHeight ||
+        point.x >= host.clientWidth
+      )
+        continue;
+      const pc = sampledPC(sample);
+      if (pc !== null) threads.push({ ...point, pc });
+    }
     const row = stackList.querySelector<HTMLElement>("[aria-current]");
     const rowY =
       row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;
     const visible = rowY != null && rowY >= 0 && rowY <= stackList.clientHeight;
     const anchor =
       panel && (visible || !frame)
-        ? threadColumn.offsetTop +
+        ? top +
           panel.offsetTop +
           (visible ? panel.clientTop + stackList.offsetTop + rowY : 20)
         : undefined;
@@ -234,15 +257,14 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const destination = attached
       ? project(-stackWidth - gap, anchor)
       : undefined;
-    tower.annotate(
-      yaw,
-      pitch,
-      live.address,
-      inspector.stackPointer,
-      inspector.address,
+    tower.annotate(yaw, pitch, {
+      pc: live.address,
+      sp: inspector.stackPointer,
+      selection: inspector.address,
       destination,
-      frame?.index,
-    );
+      frameIndex: frame?.index,
+      threads,
+    });
     codeLink.removeAttribute("d");
     if (attached && codeY !== undefined && (frame ?? live).rows.length) {
       const start = project(-gap, anchor);

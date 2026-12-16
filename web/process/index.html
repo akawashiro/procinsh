@@ -32,8 +32,11 @@
       </div>
       <div id="scene" aria-label="Process address space">
         <svg id="trace" aria-hidden="true">
-          <path id="map-link"/><circle r="4"/>
-          <path id="code-link"/>
+          <path id="thread-links"/>
+          <g id="focus-trace">
+            <path id="map-link"/><circle r="4"/>
+            <path id="code-link"/>
+          </g>
         </svg>
         <div id="map-labels"></div>
         <aside id="lens" aria-label="Memory snapshot" hidden>
