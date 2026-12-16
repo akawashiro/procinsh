@@ -348,7 +348,7 @@ async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
             }
         }
     });
-    let client = create_monitor_client(application).unwrap();
+    let client = create_monitor_client(application, false).unwrap();
     let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
     let app = router(
         Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),

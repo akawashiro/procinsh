@@ -22,7 +22,7 @@ fn create_http_fixture() -> HttpFixture {
         hosts::{create_host_registry, local_host_info},
     };
     let helper = start_helper_process();
-    let client = create_monitor_client(helper.socket.try_clone().unwrap()).unwrap();
+    let client = create_monitor_client(helper.socket.try_clone().unwrap(), false).unwrap();
     let hosts = Arc::new(create_host_registry(local_host_info(None)));
     let state = Arc::new(remote_app_state(Duration::from_millis(100), client, hosts));
     let app = router(state.clone(), "127.0.0.1:8080".parse().unwrap(), None);

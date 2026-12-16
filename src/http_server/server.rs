@@ -28,6 +28,8 @@ pub(crate) struct ServerConfig {
     /// The name shown by a hub; the kernel host name by default.
     pub(crate) host_name: Option<String>,
     pub(crate) agent_token: Option<String>,
+    /// Allow Build ID queries for missing frame names on this host.
+    pub(crate) debuginfod: bool,
     /// Privacy mode's logblur level (1–4), or `None` when it is off.
     pub(crate) privacy_level: Option<u8>,
 }

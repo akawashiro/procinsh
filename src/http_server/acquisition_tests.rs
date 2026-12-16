@@ -124,7 +124,7 @@ async fn live_samples_are_interpreted_by_main() {
         else {
             panic!("expected mappings")
         };
-        let client = create_monitor_client(helper.socket.try_clone().unwrap()).unwrap();
+        let client = create_monitor_client(helper.socket.try_clone().unwrap(), false).unwrap();
         let mut session =
             observe_monitor_client(&client, MonitorRequest::ObserveProcess { id: target.id })
                 .await

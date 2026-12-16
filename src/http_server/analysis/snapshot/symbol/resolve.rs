@@ -72,9 +72,13 @@ fn demangle_function_name(name: Cow<'_, str>, language: Option<gimli::DwLang>) -
 /// Returns `None` only when no symbol, source location, or inline frame is found.
 /// DWARF reads only bounded in-memory sections under the ELF's private lock.
 pub(crate) fn resolve_frame(address: u64, elf: &ElfSymbols) -> Option<SymbolInfo> {
-    let symbol = elf.symbols.iter().rev().find(|(start, size, _)| {
-        *start <= address && (*size == 0 || address < start.saturating_add(*size))
-    });
+    let end = elf
+        .symbols
+        .partition_point(|(start, _, _)| *start <= address);
+    let symbol = elf.symbols[..end]
+        .iter()
+        .rev()
+        .find(|(start, size, _)| *size == 0 || address < start.saturating_add(*size));
     let mut info = SymbolInfo {
         offset: symbol.map(|(start, _, _)| address - start),
         ..Default::default()

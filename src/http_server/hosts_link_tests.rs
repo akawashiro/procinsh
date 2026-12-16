@@ -149,7 +149,7 @@ fn scripted_helper(
             }
         }
     });
-    create_monitor_client(application).unwrap()
+    create_monitor_client(application, false).unwrap()
 }
 
 fn build_http_request(path: &str) -> Request<Body> {
