@@ -212,9 +212,9 @@ The memory map stays on the left while the call stack in the center and disassem
 
 The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). The depth key opens a visual scale. Hovering over a slab shows the resident bytes and percentage. If RSS is unavailable the slab has only its base and the label omits the percentage.
 
-The main thread is selected initially when present. Thread cards stay in the order they first appear. Selecting a card follows its PC and expands its stack in place. The column shifts up if the expanded card would extend below the scene. In live view, only that thread’s sample provides the highlighted instruction and up to four instructions on each side. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom. Shift-wheel and arrow keys pan vertically. Reset view restores the camera and resumes live updates.
+The main thread is selected initially when present. Thread cards stay in the order they first appear. Selecting a card follows its PC and expands its stack in place. The column shifts up if the expanded card would extend below the scene. In live view, only the selected thread’s sample supplies instructions. The highlighted address and up to eight instructions on each side appear for both the live PC and pinned callers. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom. Shift-wheel and arrow keys pan vertically. With the scene focused, press `0` to restore the camera and resume live updates.
 
-The stack scrolls independently, with the innermost frame first. Each entry shows its frame number, function, relative offset, mapping, source location and inline callers when known. An unresolved frame uses the mapping name and offset from the mapping start when available. Selecting a caller pins the displayed stack and highlights the instruction at its return address, with up to eight instructions on each side. If the block is too tall for the scene, it scrolls independently and opens centered on the highlight. Frame #0, Live or Escape resumes the latest sample.
+The stack scrolls independently, with the innermost frame first. Each entry shows its frame number, function, relative offset, mapping, source location and inline callers when known. An unresolved frame uses the mapping name and offset from the mapping start when available. Selecting a caller pins the displayed stack and highlights the instruction at its return address. If the block is too tall for the scene, it scrolls independently and opens centered on the highlight. Frame #0, Live or Escape resumes the latest sample.
 
 Automatic instruction rows use only the observation stream. Selecting a slab reads from the address at the hit point. Labels use the start unless marked with a specific address (PC, SP, frame number or Read). Selecting the label for a pinned caller reuses its snapshot. Each read requests up to 256 bytes starting at the selected address on the pinned process and host. Only caller selections also request preceding instructions. The snapshot shows a hex dump and linear disassembly for executable mappings when available. Read accepts a mapped hex address. Escape or the close button dismisses the dump. Changing selections cancels pending reads. Exit, identity changes and mapping replacement invalidate the snapshot.
 
@@ -456,12 +456,30 @@ Targets use `{pid, start_time_ticks}`, not PID alone. Every request verifies the
 
 Main first reads the ELF header and file identity. A previously cached identity
 requires no further data transfer. Otherwise, main reads the program/section
-headers and section-name table, then selects symbol/string tables, DWARF and
-unwind sections. Executable code and unrelated sections are omitted. A sparse
-reader lets the parser access only those captured ranges. Each reply must retain
-the same file identity throughout acquisition. Parsing, decompression limits,
-caching and source lookup all run in main. Unsupported or changed files retain
-raw stack addresses.
+headers and section-name table, then selects symbol and string tables, unwind
+sections, build ID notes and DWARF. A sparse reader exposes only the selected
+ranges, with a 64 MiB budget per image. Each reply must retain the same file
+identity throughout acquisition. The parser limits expanded sections to 32 MiB
+each and 64 MiB in total. Missing, oversized or unsupported DWARF leaves usable
+symbols and unwind information intact. Only executable segments determine the
+load bias of instruction mappings.
+
+For frames without embedded debug information or a function name, main looks up
+`/usr/lib/debug/.build-id/xx/rest.debug` using the module's GNU build ID. A local
+miss can trigger an HTTP(S) `GET /buildid/<hex>/debuginfo` for a missing name.
+The configured server prefix comes from `DEBUGINFOD_URLS` (an empty value disables
+requests), then the distribution's `/etc/debuginfod/*.urls` files, with
+`https://debuginfod.elfutils.org` as the default when neither is configured.
+`--no-debuginfod` and `--privacy` disable the client. Each agent resolves its own
+frames. Requests never follow redirects. A response must fit in 64 MiB and match
+the mapped ELF's build ID, architecture, class and byte order. A companion can
+supply symbols and DWARF. The mapped file remains the source of unwind rules.
+
+Two local lookups and two downloads can run concurrently outside the observation
+lock. Subsequent observations pick up the results without a mapping change.
+The in-memory mapped ELF and debug file caches each retain up to 64 files and
+budget 128 MiB for section bytes, names and tables. Failed lookups are cached for
+five minutes. There is no on-disk download cache.
 
 Main owns per-session rates, histories, CPU deltas and analysis caches. Closing an
 observation releases that session's state. Mapping epochs travel with captured
@@ -577,8 +595,9 @@ A mapped-file request selects a process identity, the start address of a current
 executable mapping and up to 60 file ranges. It cannot select a pathname or an
 arbitrary process-memory range. The helper pins and verifies a regular file against
 the mapping's device/inode, checks the ranges against the file length, reads at
-most 64 MiB per request, and rechecks the file metadata before replying. Source
-files are limited to 128 MiB. Descriptors remain inside the helper.
+most 64 MiB per request, and rechecks the file metadata before replying.
+The read limit applies to the selected ranges regardless of the backing file's
+size. Descriptors remain inside the helper.
 
 <a id="privileged-helper-boundary"></a>
 
@@ -599,7 +618,8 @@ before exec would suppress the helper's file capabilities. Both disable dumps.
 
 During startup, the launcher locates and executes the sibling helper. After its
 handshake, the HTTP process sets `no_new_privs` before starting its worker threads.
-Embedded web assets, IPC data and in-memory analysis require no file reads.
+Web assets are embedded. Main can read debuginfod configuration and local
+build ID companions using the launching user's permissions.
 Logs continue through inherited stderr; inherited descriptors other than stdio
 are closed at startup.
 The helper reads `/etc/passwd` for account names. The HTTP process uses
@@ -693,13 +713,13 @@ x86-64 keeps its 24-slot `PERF_REG_X86_*` layout and exposes 18 registers in the
 
 When available, `NT_ARM_PAC_MASK` identifies instruction-pointer authentication bits. The helper retains this metadata per thread for perf analysis, and TID reuse creates a new thread state. An unavailable mask does not fail register capture. The AArch64 unwinder starts with PC, SP, X29 and X30 and strips only bits identified by the kernel; it does not infer an address width or guess a mask.
 
-Registers and stack come from the same perf sample or ptrace stop. Framehop unwinds up to 256 frames using only sampled PC/SP/FP (plus LR on AArch64) and captured bytes. Main retains module and rule caches, rebuilding them when executable mappings change. ELF retrieval uses helper-side device/inode validation and main-side caching, correcting load bias for PIE, non-PIE, and shared libraries. It reads `.eh_frame`/`.eh_frame_hdr` (a CFI index if the header is missing) and `.debug_frame`; when metadata is unavailable, framehop falls back to frame pointers. ELF files with `.debug_frame` prefer it to avoid application CFI being hidden by CRT-only `.eh_frame`. Existing symbol, source, and inline-frame resolution is reused.
+Registers and stack come from the same perf sample or ptrace stop. Framehop unwinds up to 256 frames using only sampled PC/SP/FP (plus LR on AArch64) and captured bytes. Main retains module and rule caches, rebuilding them when executable mappings change. ELF retrieval uses helper-side device/inode validation and main-side caching, correcting load bias for PIE, non-PIE, and shared libraries. It reads `.eh_frame`/`.eh_frame_hdr` (a CFI index if the header is missing) and `.debug_frame`; when metadata is unavailable, framehop falls back to frame pointers. ELF files with `.debug_frame` prefer it to avoid application CFI being hidden by CRT-only `.eh_frame`. Symbol, source and inline-frame resolution runs after unwinding.
 
 `unwind_stop` reports normal completion, the 256-frame limit, insufficient stack snapshot coverage, out-of-range addresses, failed module retrieval, or missing module metadata. The last two note fallback use. Even with a section present, missing/unsupported CFI for a particular PC can trigger framehop's internal fallback, which cannot be distinguished in that detail. Unwinding does not read additional live stack data or stop the target with ptrace. ELF acquisition is retried when the captured maps epoch changes; unwinder modules are rebuilt when executable mappings change.
 
 SSE `live_samples` includes TID, `sampled_at` (Unix ms), `sample_age_ms` (monotonic clock), CPU, `lost_samples`, registers, call_stack, disassembly, unwind_stop, and error. Thread cards show the name, TID and any sampling or decoding error. Before capture, the card shows Waiting for sample when there is no error. Sleeping/blocked threads attempt updates through ptrace every 10 seconds, retaining the last values otherwise. These are saved user-space states, not the current values of sleeping threads. Threads sleeping before observation can be captured in the initial delivery if ptrace is allowed. An initial failure waits for the next execution/switch-out or a ptrace retry after 10 seconds. Capture source and voluntary/preempted distinctions remain internal and are not exposed through the GUI or HTTP API. Simultaneous state across all threads is not guaranteed. Insufficient perf permissions appear on the corresponding thread card. Collector errors are retained in API `sampling_error` while ordinary observations continue.
 
-The helper independently reads up to 60 preceding bytes within the same mapping. The server adds up to four `previous_instructions` to the sampled disassembly. For both samples and pinned callers, the decoder keeps the final instructions of the longest continuous decode ending exactly at the selected address. On x86-64 the inferred instruction boundaries are estimates. Disassembly is best effort, reading after sampling from the sampled PC using `process_vm_readv`. From the PC the helper captures up to 256 bytes; the unprivileged HTTP process uses Capstone to decode up to 32 native x86-64 or AArch64 instructions. The build enables only the x86 and ARM64 engines and statically links the bundled C library. x86-64 uses Intel syntax; AArch64 requires aligned four-byte A64 instructions. The decoder uses runtime addresses for relative references and stops on invalid or unsupported bytes without skipping data. Capstone cannot reliably distinguish invalid x86 encodings from truncated instructions, so the diagnostic names both possibilities. Capture errors are retained alongside decode errors. JIT/self-modifying code bytes may not match the sampled PC's state.
+The helper independently reads up to 120 preceding bytes within the same mapping. The server adds up to eight `previous_instructions` to the sampled disassembly. For both samples and pinned callers, the decoder keeps the final instructions of the longest continuous decode ending exactly at the selected address. On x86-64 the inferred instruction boundaries are estimates. Disassembly is best effort, reading after sampling from the sampled PC using `process_vm_readv`. From the PC the helper captures up to 256 bytes; the unprivileged HTTP process uses Capstone to decode up to 32 native x86-64 or AArch64 instructions. The build enables only the x86 and ARM64 engines and statically links the bundled C library. x86-64 uses Intel syntax; AArch64 requires aligned four-byte A64 instructions. The decoder uses runtime addresses for relative references and stops on invalid or unsupported bytes without skipping data. Capstone cannot reliably distinguish invalid x86 encodings from truncated instructions, so the diagnostic names both possibilities. Capture errors are retained alongside decode errors. JIT/self-modifying code bytes may not match the sampled PC's state.
 
 PERF_RECORD_LOST, ring overruns, and invalid records count as loss. RAII releases FDs/mmap mappings on thread exit, target exit, SSE disconnection, and server shutdown. CAP_SYS_PTRACE and process_vm_readv are used for ptrace snapshots, auxv, and live disassembly.
 

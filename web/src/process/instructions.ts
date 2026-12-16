@@ -42,7 +42,7 @@ export function sampledInstructions(
     };
   const rows =
     code && parseAddress(code.address) === pc
-      ? focusedInstructionRows(code, band, 4)
+      ? focusedInstructionRows(code, band)
       : [];
   if (!rows.length)
     return {
@@ -61,8 +61,8 @@ export function focusedInstructionRows(
     "address" | "bytes" | "instructions" | "previous_instructions"
   >,
   band: MemoryBand,
-  context: number,
 ): InstructionRow[] {
+  const context = 8;
   const rows = instructionRows(code, band.end, context + 1);
   if (!rows.length) return rows;
   for (const instruction of (code.previous_instructions ?? [])

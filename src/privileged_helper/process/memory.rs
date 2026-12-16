@@ -8,14 +8,14 @@
 //! | [`enable_privacy`] | `pub(in crate::privileged_helper)` | `fn enable_privacy()` |
 //! | [`privacy_enabled`] | `pub(in crate::privileged_helper)` | `fn privacy_enabled() -> bool` |
 //! | [`read_process_memory`] | `pub(super)` | `fn read_process_memory(pid: i32, address: u64, length: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
-//! | [`read_preceding_instruction_bytes`] | `pub(super)` | `fn read_preceding_instruction_bytes(pid: i32, mapping_start: u64, address: u64, instructions: usize) -> `[`Vec`]`<u8>` |
+//! | [`read_preceding_instruction_bytes`] | `pub(super)` | `fn read_preceding_instruction_bytes(pid: i32, mapping_start: u64, address: u64) -> `[`Vec`]`<u8>` |
 
 use super::{
     maps::read_maps, permission_help, procfs::read_executable_header, validate_process_id,
 };
 use crate::ipc::{
     model::memory::memory_map_contains,
-    schema::{CALLER_CONTEXT_INSTRUCTIONS, MemoryWindow, ProcessId},
+    schema::{FRAME_CONTEXT_INSTRUCTIONS, MemoryWindow, ProcessId},
 };
 use anyhow::{Result, bail, ensure};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,10 +75,9 @@ pub(super) fn read_preceding_instruction_bytes(
     pid: i32,
     mapping_start: u64,
     address: u64,
-    instructions: usize,
 ) -> Vec<u8> {
     // The longest supported instruction is 15 bytes on x86-64.
-    let length = (address - mapping_start).min(15 * instructions as u64);
+    let length = (address - mapping_start).min(15 * FRAME_CONTEXT_INSTRUCTIONS as u64);
     if length > 0
         && let Ok(bytes) = read_process_memory(pid, address - length, length as usize)
         && bytes.len() == length as usize
@@ -115,7 +114,7 @@ pub(in crate::privileged_helper) fn acquire_memory_window(
     let executable_header = map.executable.then(|| read_executable_header(id)).flatten();
     let bytes = read_process_memory(id.pid, address, usize::from(requested_length));
     let preceding = if instruction_context && executable_header.is_some() && bytes.is_ok() {
-        read_preceding_instruction_bytes(id.pid, map.start, address, CALLER_CONTEXT_INSTRUCTIONS)
+        read_preceding_instruction_bytes(id.pid, map.start, address)
     } else {
         Vec::new()
     };

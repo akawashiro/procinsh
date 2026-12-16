@@ -8,7 +8,7 @@
 //!
 //! [`InstructionBytes`], defined in the shared acquisition module.
 
-use crate::ipc::schema::{LIVE_CONTEXT_INSTRUCTIONS, ProcessId};
+use crate::ipc::schema::ProcessId;
 use crate::{ipc::model::memory::MemoryMap, privileged_helper::process::memory};
 
 const MAX_BYTES: usize = 256;
@@ -52,13 +52,28 @@ pub(super) fn capture_instruction_bytes(
         }
         Err(error) => result.error = Some(format!("Could not read instruction bytes: {error:#}")),
     }
-    result.preceding =
-        memory::read_preceding_instruction_bytes(pid, map.start, rip, LIVE_CONTEXT_INSTRUCTIONS);
+    result.preceding = memory::read_preceding_instruction_bytes(pid, map.start, rip);
     result
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn live_pc_captures_the_full_frame_context() {
+        let bytes = [0x90u8; 256];
+        let base = bytes.as_ptr() as u64;
+        let map = crate::ipc::model::memory::parse_map(&format!(
+            "{base:x}-{:x} r-xp 0 00:00 0",
+            base + bytes.len() as u64
+        ))
+        .unwrap();
+        let id =
+            crate::privileged_helper::process::read_process_id(std::process::id() as i32).unwrap();
+        let code = super::capture_instruction_bytes(id, base + 128, &[map]);
+        assert_eq!(code.preceding, bytes[8..128]);
+        assert_eq!(code.bytes, bytes[128..]);
+    }
 
     #[test]
     fn reads_mapping_boundary_and_retains_captured_bytes_after_memory_changes() {

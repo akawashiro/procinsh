@@ -14,23 +14,10 @@
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
       <div class="inspector-heading">
-        <div class="target-heading">
-          <div class="target-line"><h1 id="target-name"></h1><span id="identity"></span><span id="target-status" hidden></span></div>
-          <p class="muted command" id="command"></p>
-        </div>
-        <dl class="metrics">
-          <div><dt>CPU</dt><dd id="cpu"></dd></div>
-          <div><dt>Resident</dt><dd id="resident"></dd></div>
-          <div><dt>Virtual</dt><dd id="virtual"></dd></div>
-        </dl>
-        <button id="reset-camera" aria-label="Reset view" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 4v6h6 M3 10a9 9 0 1 1 2 8"/>
-          </svg>
-          <span>Reset view</span>
-        </button>
+        <div class="target-line"><h1 id="target-name"></h1><span id="identity"></span><span id="target-status" hidden></span></div>
+        <p class="muted command" id="command"></p>
       </div>
-      <div id="scene" aria-label="Process address space">
+      <div id="scene" aria-label="Process address space" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">
         <svg id="trace" aria-hidden="true">
           <path id="thread-links"/>
           <g id="focus-trace">

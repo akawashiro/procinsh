@@ -13,7 +13,7 @@ use crate::http_server::analysis::snapshot::architecture::{
     Architecture, architecture_from_elf_header,
 };
 use crate::http_server::protocol::{MonitorEvent, MonitorResponse};
-use crate::ipc::schema::{CALLER_CONTEXT_INSTRUCTIONS, LIVE_CONTEXT_INSTRUCTIONS, MemoryWindow};
+use crate::ipc::schema::{FRAME_CONTEXT_INSTRUCTIONS, MemoryWindow};
 use anyhow::Result;
 use capstone::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -74,11 +74,10 @@ fn decode_previous(
     architecture: Architecture,
     pc: u64,
     prefix: &[u8],
-    max_instructions: usize,
 ) -> Vec<Instruction> {
     let (step, max_bytes) = match architecture {
-        Architecture::X86_64 => (1, 15 * max_instructions),
-        Architecture::Aarch64 => (4, 4 * max_instructions),
+        Architecture::X86_64 => (1, 15 * FRAME_CONTEXT_INSTRUCTIONS),
+        Architecture::Aarch64 => (4, 4 * FRAME_CONTEXT_INSTRUCTIONS),
     };
     for count in (1..=prefix.len().min(max_bytes) / step).rev() {
         let size = count * step;
@@ -95,7 +94,7 @@ fn decode_previous(
         if last.address() + last.len() as u64 != pc {
             continue;
         }
-        return decoded[decoded.len().saturating_sub(max_instructions)..]
+        return decoded[decoded.len().saturating_sub(FRAME_CONTEXT_INSTRUCTIONS)..]
             .iter()
             .map(|instruction| format_instruction(instruction, false))
             .collect();
@@ -151,13 +150,8 @@ fn decode_instructions(
         ));
     }
     if !state.instructions.is_empty() && !state.preceding.is_empty() {
-        let context = if mark_current {
-            LIVE_CONTEXT_INSTRUCTIONS
-        } else {
-            CALLER_CONTEXT_INSTRUCTIONS
-        };
         state.previous_instructions =
-            decode_previous(&decoder, architecture, address, &state.preceding, context);
+            decode_previous(&decoder, architecture, address, &state.preceding);
     }
     if state.instructions.len() < max_instructions && used < bytes.len() {
         // Capstone does not distinguish invalid x86 encodings from an
@@ -336,17 +330,21 @@ mod tests {
     #[test]
     fn context_ends_at_pc_and_preserves_current_instruction() {
         for (arch, bytes, size) in [
-            (Architecture::X86_64, vec![0x90; 8], 1),
-            (Architecture::Aarch64, [0x1f, 0x20, 0x03, 0xd5].repeat(6), 4),
+            (Architecture::X86_64, vec![0x90; 12], 1),
+            (
+                Architecture::Aarch64,
+                [0x1f, 0x20, 0x03, 0xd5].repeat(12),
+                4,
+            ),
         ] {
             let mut code = empty_disassembly(0x1000);
             code.preceding = bytes.clone();
             code.bytes = bytes;
             decode_disassembly(&mut code, Some(arch)).unwrap();
-            assert_eq!(code.previous_instructions.len(), 4);
+            assert_eq!(code.previous_instructions.len(), 8);
             assert_eq!(
                 code.previous_instructions[0].address,
-                format!("0x{:016x}", 0x1000 - 4 * size)
+                format!("0x{:016x}", 0x1000 - 8 * size)
             );
             assert!(code.instructions[0].current);
             assert!(code.previous_instructions.iter().all(|row| !row.current));
