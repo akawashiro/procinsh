@@ -210,6 +210,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function paintInstructionView() {
     const { frame, showingBytes } = inspector;
     const panel = cards.get(String(selectedTid));
+    // Keep the cards in arrival order. Shift the whole column only as far
+    // as needed to fit the expanded panel before projecting the links.
+    threadColumn.style.setProperty(
+      "--selected-bottom",
+      (panel ? panel.offsetTop + panel.offsetHeight : 0) + "px",
+    );
     const row = stackList.querySelector<HTMLElement>("[aria-current]");
     const rowY =
       row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;

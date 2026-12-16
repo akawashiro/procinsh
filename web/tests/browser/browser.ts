@@ -519,9 +519,15 @@ try {
     sharedSample.disassembly.previous_instructions=[{address:'0x10fc',bytes:[144],text:'nop',current:false}];
     send('observation', target);
     await paint();
+    const threadOrder = () => [...viewport.querySelectorAll('.thread-card')]
+      .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .map(card => card.dataset.tid).join(',');
     const chooseThread = async tid => {
+      const order = threadOrder();
       document.querySelector('.thread-card[data-tid="'+tid+'"]').click();
       await paint();
+      if (threadOrder() !== order || document.querySelector('.selected .thread-card').dataset.tid !== String(tid))
+        throw Error('Selecting a thread should expand it in place and preserve the visual thread order');
     };
     const only = (pc,text) => document.querySelectorAll('.instruction-current').length === 1 &&
       row(pc)?.textContent.includes(text);
@@ -565,6 +571,7 @@ try {
       target.observation.threads.push({...thread, tid});
       target.live_samples.push(makeSample(tid, pc, 'more sampled code'));
     }
+    target.live_samples.at(-1).call_stack = deep.live_samples[0].call_stack.map(frame => ({...frame, address:'0x11d0'}));
     send('observation', target);
     await paint();
     viewport.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true}));
@@ -572,11 +579,19 @@ try {
     if (!only('0x10fd','older shared decode') || viewport.querySelectorAll('.instruction-row').length !== 1)
       throw Error('Panning must not expose unselected instruction blocks');
     await chooseThread(988047);
+    const order = threadOrder();
     viewport.style.width = '390px';
+    send('observation', {...target, observation:{...target.observation, threads:[...target.observation.threads].reverse()}});
     await paint();
     const lastRow = row('0x11d0')?.getBoundingClientRect();
     const scene = viewport.getBoundingClientRect();
     const cards = document.querySelector('.instruction-threads').getBoundingClientRect();
+    const selectedPanel = viewport.querySelector('.thread-panel.selected').getBoundingClientRect();
+    const selectedFrame = list.querySelector('[aria-current]').getBoundingClientRect();
+    const linkStart = viewport.querySelector('#code-link').getPointAtLength(0);
+    if (threadOrder() !== order || selectedPanel.top < scene.top || selectedPanel.bottom > scene.bottom + 1 ||
+        Math.abs(linkStart.y + scene.top - selectedFrame.top - selectedFrame.height/2) > 2)
+      throw Error('The last stack must stay visible and connected without reordering on resize or refresh');
     if (!only('0x11d0','more sampled code') || !document.querySelector('#code-link').hasAttribute('d') || requests() !== before)
       throw Error('Selecting a thread should show only its sampled code without a memory request');
     if (!lastRow || lastRow.height < 20 || cards.left <= scene.left || cards.right >= lastRow.left || lastRow.right > scene.right)
