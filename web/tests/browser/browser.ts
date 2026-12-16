@@ -454,6 +454,19 @@ try {
     const button = document.querySelector('#pc-instructions');
     const requests = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length;
     const before = requests();
+    const links = viewport.querySelector('#thread-links');
+    const linkCount = () => (links.getAttribute('d') || '').split('M').length - 1;
+    const checkSingleLink = (tid, origin) => {
+      const panel = viewport.querySelector('.thread-card[data-tid="'+tid+'"]').closest('.thread-panel');
+      const rect = panel.getBoundingClientRect();
+      const scene = viewport.getBoundingClientRect();
+      const start = links.getPointAtLength(0);
+      const end = links.getPointAtLength(links.getTotalLength());
+      if (linkCount() !== 1 || !links.getClientRects().length || panel.classList.contains('selected') ||
+          Math.hypot(start.x-origin.x,start.y-origin.y)>1 ||
+          Math.hypot(end.x+scene.left-rect.left,end.y+scene.top-rect.top-rect.height/2)>2)
+        throw Error('A faint curve must join the sampled PC to the unselected thread header');
+    };
     if(button || document.querySelector('#floor,#memory-window,#fit,#front,.process-views')) throw Error('Unexpected view selector');
     send('observation', {...target, live_samples:[]});
     await paint();
@@ -483,7 +496,7 @@ try {
       throw Error('Deep stack missing source locations, inline callers or scrolling');
     const firstFrame=list.firstElementChild.getBoundingClientRect();
     const code=row('0x10fd').getBoundingClientRect();
-    const trace=viewport.querySelector('#trace path');
+    const trace=viewport.querySelector('#map-link');
     const tip=trace.getPointAtLength(trace.getTotalLength());
     const bounds=viewport.getBoundingClientRect();
     if(firstFrame.left <= bounds.left + Number(viewport.querySelector('#trace circle').getAttribute('cx')) ||
@@ -517,6 +530,7 @@ try {
     viewport.style.maxHeight = '420px';
     send('observation',compact);
     await paint();
+    if (linkCount() !== 2) throw Error('Link both visible unselected threads on narrow screens');
     const bottom = viewport.getBoundingClientRect().bottom;
     if ([...viewport.querySelectorAll('.thread-card')].some(card => card.getBoundingClientRect().bottom > bottom))
       throw Error('Leave room for the other two thread headers when their names wrap');
@@ -544,7 +558,33 @@ try {
       row(pc)?.textContent.includes(text);
     if(!only('0x10fd','older shared decode') || viewport.querySelectorAll('.instruction-row').length !== 1)
       throw Error('Other threads must not contribute disassembly even at the same PC');
+    const dot = viewport.querySelector('#focus-trace circle');
+    const origin = {x:dot.cx.baseVal.value,y:dot.cy.baseVal.value};
+    const faint = getComputedStyle(links);
+    if (linkCount() !== 4 || !(+faint.opacity > 0 && +faint.opacity < 0.5) ||
+        parseFloat(faint.strokeWidth) >= parseFloat(getComputedStyle(trace).strokeWidth))
+      throw Error('Unselected threads should have thinner, fainter links even if decoding failed');
+    send('observation', {...target, live_samples:[
+      target.live_samples[0], sharedSample,
+      makeSample(987652, '0x10fe', '', null),
+      makeSample(987653, '0x1200', ''),
+      {...target.live_samples[4], registers:[]},
+    ]});
+    await paint();
+    checkSingleLink(987651, origin);
     await chooseThread(987651);
+    checkSingleLink(main, origin);
+    send('observation', {...target, live_samples:[target.live_samples[0], makeSample(987651, '0x1180', 'moved')]});
+    await paint();
+    if (Math.abs(dot.cy.baseVal.value-origin.y)<10) throw Error('The selected PC must move to the second mapping');
+    checkSingleLink(main, origin);
+    send('observation', {...target, live_samples:[target.live_samples[0]]});
+    await paint();
+    checkSingleLink(main, origin);
+    if (getComputedStyle(viewport.querySelector('#focus-trace')).display !== 'none')
+      throw Error('Hide only the focused trace while its thread is waiting for a sample');
+    send('observation', target);
+    await paint();
     if(!only('0x10fd','latest shared decode'))
       throw Error('Switching to a thread with the same PC should use its own sample');
     const prior = document.querySelector('[data-address="0x10fc"]');
@@ -574,6 +614,7 @@ try {
     target.observation.threads = target.observation.threads.filter(t => t.tid !== 987653);
     send('observation',target);
     await paint();
+    if (linkCount() !== 3) throw Error('A stale sample must not link a departed thread');
     if(!only('0x10fd','older shared decode') || requests() !== before)
       throw Error('Focus must fall back to the main thread after a thread exits');
     const extraTids = Array.from({length: 48}, (_, index) => 988000 + index);
@@ -618,6 +659,7 @@ try {
     context.disassembly.bytes = Array(8).fill(144);
     send('observation', {...target, live_samples:[context]});
     await paint();
+    if (linkCount()) throw Error('Remove stale thread links when samples disappear');
     const block = [...viewport.querySelectorAll('.instruction-row')]
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     if (block.length !== 9 || block[4] !== row('0x1080'))

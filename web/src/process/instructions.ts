@@ -14,17 +14,21 @@ export interface InstructionFocus {
   message: string;
 }
 
+export function sampledPC(sample: ThreadSample | undefined) {
+  return sample?.sampled_at == null
+    ? null
+    : parseAddress(sample.registers.find((r) => r.role === "pc")?.value);
+}
+
 // Only the selected thread supplies the live block. Even identical PCs can
 // have different bytes if code changed between two samples.
 export function sampledInstructions(
   bands: readonly MemoryBand[],
   sample: ThreadSample | undefined,
 ): InstructionFocus {
-  const pc = parseAddress(
-    sample?.registers.find((r) => r.role === "pc")?.value,
-  );
+  const pc = sampledPC(sample);
   const code = sample?.disassembly;
-  if (pc === null || sample?.sampled_at == null)
+  if (pc === null)
     return {
       rows: [],
       message: sample?.error || "Waiting for sampled instructions",

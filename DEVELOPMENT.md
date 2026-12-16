@@ -208,7 +208,7 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Curves connect the selected mapping, stack frame and instruction. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
+The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Bright curves connect the selected mapping, stack frame and instruction. A faint curve links each visible unselected thread header to its sampled PC on the map when the address is known and mapped. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
 
 The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). The depth key opens a visual scale. Hovering over a slab shows the resident bytes and percentage. If RSS is unavailable the slab has only its base and the label omits the percentage.
 

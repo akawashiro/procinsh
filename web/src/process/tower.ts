@@ -42,6 +42,24 @@ interface FaultPulse {
   threads: Map<number, { end: number; count: number; observedAt: number }>;
 }
 
+/** CSS pixel coordinates relative to the top-left of the process scene. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+/** Addresses and projected endpoints for the memory map overlay. */
+export interface TowerAnnotations {
+  pc?: bigint;
+  sp: bigint | null;
+  /** A pinned frame or memory read overrides the selected thread's live PC. */
+  selection?: bigint;
+  destination?: ScreenPoint;
+  frameIndex?: number;
+  /** Left edge of each visible unselected thread header and its sampled PC. */
+  threads: readonly (ScreenPoint & { pc: bigint })[];
+}
+
 export function createTower(
   host: HTMLElement,
   inspect: (address: bigint) => void,
@@ -68,7 +86,8 @@ export function createTower(
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
   const labels = host.querySelector<HTMLElement>("#map-labels")!;
-  const trace = host.querySelector<SVGElement>("#trace")!;
+  const threadLinks = host.querySelector<SVGPathElement>("#thread-links")!;
+  const trace = host.querySelector<SVGGElement>("#focus-trace")!;
   const path = trace.querySelector("#map-link")!;
   const dot = trace.querySelector("circle")!;
   let mesh: THREE.InstancedMesh | undefined;
@@ -118,36 +137,40 @@ export function createTower(
     const p = new THREE.Vector3(x, y, 0).project(camera);
     return { x: ((p.x + 1) * width) / 2, y: ((1 - p.y) * height) / 2 };
   }
+  function curve(from: ScreenPoint, to?: ScreenPoint) {
+    if (!to || to.x <= from.x || to.y <= 0 || to.y >= height) return "";
+    const mid = (from.x + to.x) / 2;
+    return ` C ${mid} ${from.y} ${mid} ${to.y} ${to.x} ${to.y}`;
+  }
   function annotate(
     yaw: number,
     pitch: number,
-    pc: bigint | undefined,
-    sp: bigint | null,
-    selection: bigint | undefined,
-    destination?: { x: number; y: number },
-    frameIndex?: number,
+    { pc, sp, selection, destination, frameIndex, threads }: TowerAnnotations,
   ) {
     camera.rotation.set(-pitch - 0.25, yaw + 0.54, 0, "YXZ");
     camera.position.set(0, 0, 2000).applyQuaternion(camera.quaternion);
     camera.updateMatrixWorld();
+    // Paint all background curves in one stroke so shared PCs stay faint.
+    let links = "";
+    for (const thread of threads) {
+      const y = addressHeight(bands, thread.pc);
+      if (y === null) continue;
+      const start = project(side / 2, y);
+      const segment = curve(start, thread);
+      if (segment) links += `M ${start.x} ${start.y}${segment}`;
+    }
+    if (links) threadLinks.setAttribute("d", links);
+    else threadLinks.removeAttribute("d");
+
     const active = selection ?? pc;
     const y = addressHeight(bands, active);
     trace.style.display = y === null ? "none" : "";
     if (y !== null) {
       const a = project(-side / 2, y),
         b = project(side / 2, y);
-      const dest =
-        destination &&
-        destination.x > b.x &&
-        destination.y > 0 &&
-        destination.y < height
-          ? destination
-          : null;
-      const mid = dest ? (dest.x + b.x) / 2 : 0;
       path.setAttribute(
         "d",
-        `M ${a.x} ${a.y} L ${b.x} ${b.y}` +
-          (dest ? ` C ${mid} ${b.y} ${mid} ${dest.y} ${dest.x} ${dest.y}` : ""),
+        `M ${a.x} ${a.y} L ${b.x} ${b.y}${curve(b, destination)}`,
       );
       dot.setAttribute("cx", String(b.x));
       dot.setAttribute("cy", String(b.y));
@@ -337,6 +360,7 @@ export function createTower(
     },
     reset() {
       labels.replaceChildren();
+      threadLinks.removeAttribute("d");
       trace.style.display = "none";
       pulses.clear();
       layout([]);
