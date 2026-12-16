@@ -6,6 +6,21 @@ const pcColor = 0xffd781;
 const loadColor = 0x267cff;
 const storeColor = 0xff235d;
 
+/** Upload only the visible instances, including when a busy burst subsides. */
+export function updateActivityInstances(
+  mesh: THREE.InstancedMesh,
+  count: number,
+) {
+  mesh.count = count;
+  if (!count) return;
+  mesh.instanceMatrix.addUpdateRange(0, count * 16);
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) {
+    mesh.instanceColor.addUpdateRange(0, count * 3);
+    mesh.instanceColor.needsUpdate = true;
+  }
+}
+
 // A bright center with a soft falloff keeps thin mappings visible even
 // when the projected face is shorter than a pixel.
 function stripTexture() {
@@ -97,14 +112,7 @@ export function createActivityMesh(
         );
       }
     }
-    mesh.count = index;
-    if (!index) return;
-    mesh.instanceMatrix.addUpdateRange(0, index * 16);
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) {
-      mesh.instanceColor.addUpdateRange(0, index * 3);
-      mesh.instanceColor.needsUpdate = true;
-    }
+    updateActivityInstances(mesh, index);
   }
 
   return {

@@ -699,6 +699,17 @@ try {
     if (!label().includes('Load ×7 · Store ×3') ||
         !document.querySelector('#activity-coverage').textContent.includes('Store events open on 1 of 3'))
       throw Error('Count only fresh samples for the mapped region');
+    const canvas = viewport.querySelector('canvas');
+    const line = viewport.querySelector('#map-face');
+    const point = line.getPointAtLength(line.getTotalLength()/2);
+    const box = viewport.getBoundingClientRect();
+    const clientX = point.x + box.left, clientY = point.y + box.top;
+    if (canvas.clientWidth >= viewport.clientWidth/3 ||
+        document.elementFromPoint(clientX,clientY) !== canvas)
+      throw Error('The activity canvas should cover the map and leave the other columns clear');
+    canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX,clientY}));
+    if (!viewport.querySelector('#pick').textContent.includes('Load ×7 · Store ×3'))
+      throw Error('Hover should pick the same mapping as the projected PC');
     send('process_scene',{...packet, captured_at:time+5000});
     await paint();
     send('observation',next);

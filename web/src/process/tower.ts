@@ -2,7 +2,10 @@ import * as THREE from "three";
 import type { MemoryActivity, PageFaultBatch } from "../shared/api-types.js";
 import { bytes, Display } from "../shared/display.js";
 import { parseAddress, regionColor } from "../shared/memory-layout.js";
-import { createActivityMesh } from "./activity-mesh.js";
+import {
+  createActivityMesh,
+  updateActivityInstances,
+} from "./activity-mesh.js";
 import { historyPosition } from "./activity.js";
 import {
   addressAtHeight,
@@ -18,6 +21,8 @@ import {
   type MemoryBand,
 } from "./address-space.js";
 import { hex, mapName } from "./memory.js";
+
+const baseDepth = 0.18;
 
 // Keep small mappings visible next to large reservations. Gaps separate VMAs,
 // they do not measure the unmapped address range.
@@ -92,7 +97,8 @@ export function createTower(
   let hostOffset = -Infinity;
   let renderedAt = -Infinity;
   const pulseMaterial = new THREE.MeshBasicMaterial();
-  const pulseGeometry = new THREE.SphereGeometry(1, 10, 6);
+  // Camera-facing discs give even small dots a circular hit area at every angle.
+  const pulseGeometry = new THREE.CircleGeometry(1, 10);
   const pulseMesh = new THREE.InstancedMesh(pulseGeometry, pulseMaterial, 2048);
   pulseMesh.count = 0;
   pulseMesh.frustumCulled = false;
@@ -111,7 +117,8 @@ export function createTower(
   let changing: number[] = [];
   let changedAt = 0,
     progress = 1;
-  let width = 0,
+  let narrow = false,
+    width = 0,
     height = 0,
     side = 0;
   const transform = new THREE.Matrix4();
@@ -120,7 +127,8 @@ export function createTower(
     const delta = (band.rssDelta ?? 0) / Number(band.end - band.start);
     return (
       side *
-      (0.18 + THREE.MathUtils.clamp(fraction - delta * (1 - progress), 0, 1))
+      (baseDepth +
+        THREE.MathUtils.clamp(fraction - delta * (1 - progress), 0, 1))
     );
   }
   function setBand(index: number) {
@@ -134,16 +142,19 @@ export function createTower(
     );
   }
   function layout(maps: readonly MemoryBand[]) {
-    width = host.clientWidth;
+    const hostWidth = host.clientWidth;
     height = host.clientHeight;
+    narrow = hostWidth < 760;
+    side = Math.min(hostWidth * (narrow ? 0.064 : 0.088), height * 0.21);
+    const x = hostWidth * (narrow ? 0.052 : 0.165);
+    // Cover the furthest corner at any rotation, plus room for the fault
+    // dots. The rest of the scene is rendered by CSS and SVG.
+    width = Math.ceil(x + side * Math.hypot(0.5, 1 + baseDepth) + 4);
     if (
       width !== renderer.domElement.clientWidth ||
       height !== renderer.domElement.clientHeight
     )
       renderer.setSize(width, height);
-    const narrow = width < 760;
-    side = Math.min(width * (narrow ? 0.064 : 0.088), height * 0.21);
-    const x = width * (narrow ? 0.052 : 0.165);
     camera.left = -x;
     camera.right = width - x;
     camera.top = height / 2;
@@ -226,7 +237,7 @@ export function createTower(
       dot.setAttribute("cy", String(b.y));
     }
     axis.style.display = "none";
-    if (width < 760) {
+    if (narrow) {
       labels.replaceChildren();
       return;
     }
@@ -374,7 +385,10 @@ export function createTower(
     }
   }
 
-  let visible: FaultPulse[] = [];
+  const visible: FaultPulse[] = [];
+  const position = new THREE.Vector3(),
+    scale = new THREE.Vector3(),
+    color = new THREE.Color();
   function render() {
     renderedAt = performance.now();
     const now = frozenAt ?? renderedAt;
@@ -396,8 +410,7 @@ export function createTower(
       (Math.sign(camera.position.x) * side) / 2,
       depth,
     );
-    visible = [];
-    const color = new THREE.Color();
+    visible.length = 0;
     for (const [key, pulse] of pulses) {
       let end = 0;
       for (const [tid, observation] of pulse.threads) {
@@ -416,7 +429,11 @@ export function createTower(
       const x = historyPosition(remaining, side, 2 * radius);
       pulseMesh.setMatrixAt(
         visible.length,
-        transform.makeScale(radius, radius, radius).setPosition(x, pulse.y, 1),
+        transform.compose(
+          position.set(x, pulse.y, 1),
+          camera.quaternion,
+          scale.setScalar(radius),
+        ),
       );
       pulseMesh.setColorAt(
         visible.length,
@@ -424,10 +441,7 @@ export function createTower(
       );
       visible.push(pulse);
     }
-    pulseMesh.count = visible.length;
-
-    pulseMesh.instanceMatrix.needsUpdate = true;
-    if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
+    updateActivityInstances(pulseMesh, visible.length);
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
   }
