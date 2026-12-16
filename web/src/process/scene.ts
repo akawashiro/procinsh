@@ -210,6 +210,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function paintInstructionView() {
     const { frame, showingBytes } = inspector;
     const panel = cards.get(String(selectedTid));
+    if (panel) {
+      // Allow for wrapped headings before measuring the expanded stack.
+      const others = threadColumn.offsetHeight - panel.offsetHeight;
+      threadColumn.style.setProperty("--other-threads", others + "px");
+      threadColumn.style.setProperty(
+        "--selected-bottom",
+        panel.offsetTop + panel.offsetHeight + "px",
+      );
+    }
     const row = stackList.querySelector<HTMLElement>("[aria-current]");
     const rowY =
       row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;
