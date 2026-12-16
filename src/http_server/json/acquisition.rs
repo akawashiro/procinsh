@@ -8,6 +8,37 @@
 
 use crate::ipc::acquisition::*;
 
+impl serde::Serialize for MemorySample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("MemorySample", 5)?;
+        let kind = match self.kind {
+            MemorySampleKind::Pc => "pc",
+            MemorySampleKind::Load => "load",
+            MemorySampleKind::Store => "store",
+        };
+        s.serialize_field("tid", &self.tid)?;
+        s.serialize_field("page", &format!("{:#x}", self.page))?;
+        s.serialize_field("kind", kind)?;
+        s.serialize_field("count", &self.count)?;
+        s.serialize_field("observed_at", &self.observed_at)?;
+        s.end()
+    }
+}
+
+impl serde::Serialize for MemoryActivity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("MemoryActivity", 5)?;
+        s.serialize_field("samples", &self.samples)?;
+        s.serialize_field("threads", &self.threads)?;
+        s.serialize_field("load_threads", &self.load_threads)?;
+        s.serialize_field("store_threads", &self.store_threads)?;
+        s.serialize_field("lost", &self.lost)?;
+        s.end()
+    }
+}
+
 impl serde::Serialize for PageFaultSample {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;

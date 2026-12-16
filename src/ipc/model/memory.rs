@@ -42,13 +42,14 @@ pub(crate) struct MemoryMap {
     pub(crate) pathname: Option<String>,
 }
 
-/// A mapping with optional resident/proportional usage measured from smaps.
+/// A mapping with optional resident, proportional and swap usage measured from smaps.
 /// The structural mapping and optional usage measurements are distinct fields.
 #[derive(Clone, Debug)]
 pub(crate) struct SmapsEntry {
     pub(crate) mapping: MemoryMap,
     pub(crate) rss_bytes: Option<u64>,
     pub(crate) pss_bytes: Option<u64>,
+    pub(crate) swap_bytes: Option<u64>,
 }
 impl From<MemoryMap> for SmapsEntry {
     fn from(mapping: MemoryMap) -> Self {
@@ -56,6 +57,7 @@ impl From<MemoryMap> for SmapsEntry {
             mapping,
             rss_bytes: None,
             pss_bytes: None,
+            swap_bytes: None,
         }
     }
 }
@@ -131,6 +133,7 @@ pub(crate) fn parse_smaps(text: &str) -> Result<Vec<SmapsEntry>> {
             match key {
                 "Rss" => map.rss_bytes = bytes,
                 "Pss" => map.pss_bytes = bytes,
+                "Swap" => map.swap_bytes = bytes,
                 _ => {}
             }
         }
@@ -163,7 +166,8 @@ crate::ipc::codec::wire_struct!(MemoryMap {
 crate::ipc::codec::wire_struct!(SmapsEntry {
     mapping,
     rss_bytes,
-    pss_bytes
+    pss_bytes,
+    swap_bytes
 });
 
 crate::ipc::codec::wire_struct!(MappingSnapshot { epoch, maps });

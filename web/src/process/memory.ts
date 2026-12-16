@@ -1,11 +1,12 @@
 import type { ProcessMemoryWindow, Target } from "../shared/api-types.js";
 import { api, errorMessage } from "../shared/api.js";
-import { Display, bytes } from "../shared/display.js";
+import { bytes } from "../shared/display.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { query, same } from "../shared/navigation.js";
 import {
   mappingDescription,
   rangeAt,
+  sameMapping,
   type MemoryBand,
 } from "./address-space.js";
 import {
@@ -35,19 +36,6 @@ export function formatWindow(data: ProcessMemoryWindow, end: bigint) {
     );
   }
   return lines.join("\n");
-}
-
-function sameMapping(a: MemoryBand, b: MemoryBand) {
-  return (
-    a.start === b.start &&
-    a.end === b.end &&
-    a.map.pathname === b.map.pathname &&
-    a.map.inode === b.map.inode &&
-    a.map.device.major === b.map.device.major &&
-    a.map.device.minor === b.map.device.minor &&
-    a.map.file_offset === b.map.file_offset &&
-    Display.permissions(a.map) === Display.permissions(b.map)
-  );
 }
 
 // A snapshot belongs to one explicit selection. Scene ticks and camera

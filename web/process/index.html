@@ -19,9 +19,10 @@
       </div>
       <div id="scene" aria-label="Process address space" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">
         <svg id="trace" aria-hidden="true">
+          <g id="time-axis"><text>−4s</text><path/><text text-anchor="end">now</text></g>
           <path id="thread-links"/>
           <g id="focus-trace">
-            <path id="map-link"/><circle r="4"/>
+            <path id="map-face"/><path id="map-link"/><circle r="4"/>
             <path id="code-link"/>
           </g>
         </svg>
@@ -43,8 +44,18 @@
         <button id="depth-key" popovertarget="depth-guide">Depth · RSS / mapping size</button>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
         <span class="key heap">Heap</span><span class="key stack">Stack</span>
+        <button id="activity-key" popovertarget="activity-guide">Last 4 s</button>
+        <span class="key pc">PC</span><span class="key load">Load</span><span class="key store">Store</span>
         <span class="key minor">Minor fault</span><span class="key major">Major fault</span>
         <span class="gestures">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
+      </div>
+      <div id="activity-guide" popover>
+        <strong>Activity on each mapping</strong>
+        <p>The right edge shows the latest samples. They move left over four seconds. The side lights up when a new sample arrives.</p>
+        <p><span class="key pc">PC</span> marks a fresh instruction pointer from a CPU or context switch sample.</p>
+        <p><span class="key load">Load</span> and <span class="key store">Store</span> mark sampled reads and writes. Brighter marks mean more samples. Hardware captures only a fraction of all accesses.</p>
+        <p><span class="key minor">Minor</span> and <span class="key major">Major</span> dots show page faults. Major faults can involve files or swap.</p>
+        <p id="activity-coverage"></p>
       </div>
       <div id="depth-guide" popover>
         <strong>How much of this mapping is in RAM?</strong>
@@ -58,6 +69,7 @@
           </g>
         </svg>
         <p>A thin base keeps every mapping visible. If RSS is unavailable, the label omits the percentage.</p>
+        <p>RSS and Swap changes compare two readings of the same mapping about five seconds apart. A drop in RSS can have many causes, including reclaiming file-backed pages.</p>
       </div>
     </section>
   </main>

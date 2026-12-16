@@ -18,17 +18,20 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 #scene{
   position:relative;flex:1;min-height:260px;overflow:hidden;isolation:isolate;
   background:radial-gradient(ellipse at 20% 50%,#193f5255,transparent 60%),radial-gradient(#23313e 0.7px,transparent 1px) 0 0/19px 19px,#07101b;
-  touch-action:none;container-type:size;
+  touch-action:none;container-type:size;cursor:grab;
 }
 #scene canvas,#scene .labels,#trace{position:absolute;inset:0}
 #scene .labels{clip-path:inset(0 0 0 26%)}
 #scene canvas,.instruction-row{touch-action:none;cursor:grab;user-select:none}
-#scene.rotating canvas,#scene.rotating .instruction-row{cursor:grabbing}
+#scene.rotating,#scene.rotating canvas,#scene.rotating .instruction-row{cursor:grabbing}
 #scene .labels,#trace,.card-plane{pointer-events:none!important}
 #trace{width:100%;height:100%;fill:var(--mint)}
+#time-axis{fill:#a1bbd0;font:10px var(--mono);dominant-baseline:central}
+#time-axis path{fill:none;stroke:#638199;stroke-dasharray:1 3}
 #thread-links{stroke:#88d4e0;fill:none;stroke-width:1.1;opacity:.38}
 #focus-trace{filter:drop-shadow(0 0 5px #36ffe1a6)}
 #focus-trace path{stroke:var(--mint);fill:none;stroke-width:1.6}
+#map-face{opacity:.52}
 .map-label{
   position:absolute;transform:translateY(-50%);padding:2px 10px 2px 6px;
   background:transparent;border:0;text-align:right;color:#c1d3e4;font:12px/1.5 var(--mono);
@@ -36,6 +39,7 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .map-label::after{content:"";position:absolute;right:-20px;top:50%;width:24px;height:1px;background:var(--tint)}
 .map-label strong,.map-label small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .map-label small{font-size:10px;color:#95acbf}
+.map-label.changed small{color:#fbe6ad}
 .map-label:hover,.map-label.active{color:var(--mint);background:#17413f88}
 #scene-status,#pick{position:absolute;z-index:2;pointer-events:none;font:12px/1.5 var(--mono)}
 #scene-status{left:14px;bottom:0;margin:0;color:#ebc38c;max-width:85%;background:#0b131be6}
@@ -128,28 +132,33 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 #snapshot:empty{display:none}
 #scene:has(#lens:not([hidden])) .instruction-block{visibility:hidden}
 #tower-legend{border-block:1px solid var(--rule);background:#0d1a27;flex-wrap:wrap;gap:8px 16px;color:#abc2d6;font:11px var(--mono);padding:12px 20px}
-#depth-key{padding:0;background:none;border:0;color:var(--mint);text-decoration:underline dotted;text-underline-offset:3px}
-#depth-key:hover{text-decoration-style:solid}
-#depth-guide{
+#depth-key,#activity-key{padding:0;background:none;border:0;color:var(--mint);text-decoration:underline dotted;text-underline-offset:3px}
+#depth-key:hover,#activity-key:hover{text-decoration-style:solid}
+#depth-guide,#activity-guide{
   position:fixed;inset:auto auto 60px min(14vw,210px);margin:0;padding:16px;
   width:min(356px,calc(100vw - 24px));max-height:76dvh;overflow:auto;
   color:#bfd3e3;background:#102131;border:1px solid #4ba79d;border-radius:9px;
   box-shadow:0 12px 44px #0009;font-size:13px;line-height:1.5;
 }
-#depth-guide strong{color:var(--mint)}
-#depth-guide p{margin:7px 0 0}
+#activity-guide{left:min(43vw,calc(100vw - 380px))}
+#depth-guide strong,#activity-guide strong{color:var(--mint)}
+#depth-guide p,#activity-guide p{margin:7px 0 0}
+#activity-coverage{color:#9ebccf;border-top:1px solid #345266;padding-top:8px}
 #depth-guide svg{display:block;width:100%;margin-top:10px;font:12px var(--mono)}
 .key::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;background:var(--color);border-radius:2px}
 .code{--color:#5ddad4}.data{--color:#347d91}.other{--color:#244b5e}.heap{--color:#6cda92}.stack{--color:#ab8add}.minor{--color:#5cf4ee}.major{--color:#ffb352}
 .minor::before,.major::before{border-radius:50%}
+.pc{--color:#ffedbb}.load{--color:#459dff}.store{--color:#ff4778}
+.pc::before,.load::before,.store::before{width:4px;height:9px;border-radius:1px}
+#tower-legend .unavailable{opacity:.55}
 .gestures{margin-left:auto}
 @media(max-width:1320px){#tower-legend{column-gap:10px}}
-@media(max-width:1250px){.gestures{display:none}}
+@media(max-width:1480px){.gestures{display:none}}
 @media(max-width:759px){
   .inspector-heading{padding:10px 12px}
   .target-line{flex-wrap:wrap;gap:6px 10px}
   #tower-legend{padding:8px 10px;font-size:10px;gap:6px 10px}
-  #depth-guide{left:12px;bottom:84px}
+  #depth-guide,#activity-guide{left:12px;bottom:84px}
 }
 @container (max-width:1150px){
   .instruction-row::before{font-size:10px;min-width:16ch}

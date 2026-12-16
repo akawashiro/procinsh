@@ -133,6 +133,18 @@ fn scripted_helper(
                             captured_at: 101,
                             executable_header: None,
                             pcs: vec![],
+                            memory_activity: crate::ipc::acquisition::MemoryActivity {
+                                threads: 1,
+                                load_threads: 1,
+                                samples: vec![crate::ipc::acquisition::MemorySample {
+                                    tid: 7,
+                                    page: 0x20_0000_0000_1000,
+                                    kind: crate::ipc::acquisition::MemorySampleKind::Load,
+                                    count: 2,
+                                    observed_at: 100,
+                                }],
+                                ..Default::default()
+                            },
                             page_faults: Default::default(),
                         })
                     }),
@@ -369,6 +381,13 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     assert_eq!(name, "process_scene");
     assert_eq!(scene["process_id"], observation["summary"]["identity"]);
     assert_eq!(scene["captured_at"], 101);
+    assert_eq!(scene["memory_activity"]["load_threads"], 1);
+    assert_eq!(
+        scene["memory_activity"]["samples"][0],
+        serde_json::json!({
+            "tid":7, "page":"0x20000000001000", "kind":"load", "count":2, "observed_at":100
+        })
+    );
     drop(body);
     wait_until("agent session closed", || {
         agent_closed.lock().unwrap().contains(&1)

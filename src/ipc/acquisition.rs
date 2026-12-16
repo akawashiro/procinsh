@@ -11,6 +11,9 @@
 //! | [`LiveSample`] | `pub(crate)` | `struct LiveSample` |
 //! | [`PageFaultSample`] | `pub(crate)` | `struct PageFaultSample` |
 //! | [`PageFaultBatch`] | `pub(crate)` | `struct PageFaultBatch` |
+//! | [`MemorySampleKind`] | `pub(crate)` | `enum MemorySampleKind` |
+//! | [`MemorySample`] | `pub(crate)` | `struct MemorySample` |
+//! | [`MemoryActivity`] | `pub(crate)` | `struct MemoryActivity` |
 //! | [`ProcessSceneSample`] | `pub(crate)` | `struct ProcessSceneSample` |
 //! | [`ProcessDetailSnapshot`] | `pub(crate)` | `struct ProcessDetailSnapshot` |
 //! | [`SystemActivity`] | `pub(crate)` | `struct SystemActivity` |
@@ -124,6 +127,49 @@ crate::ipc::codec::wire_struct!(PageFaultBatch {
     unavailable_threads
 });
 
+/// PCs are fresh instruction samples. Only data PMU events produce loads and stores.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum MemorySampleKind {
+    Pc,
+    Load,
+    Store,
+}
+crate::ipc::codec::wire_enum!(MemorySampleKind {0=>Pc, 1=>Load, 2=>Store});
+
+/// A virtual page and the number of samples seen on it during one interval.
+#[derive(Clone, Debug)]
+pub(crate) struct MemorySample {
+    pub(crate) tid: i32,
+    pub(crate) page: u64,
+    pub(crate) kind: MemorySampleKind,
+    pub(crate) count: u64,
+    pub(crate) observed_at: u64,
+}
+crate::ipc::codec::wire_struct!(MemorySample {
+    tid,
+    page,
+    kind,
+    count,
+    observed_at
+});
+
+/// Coverage counts threads with open events, including those idle in this interval.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MemoryActivity {
+    pub(crate) samples: Vec<MemorySample>,
+    pub(crate) threads: u32,
+    pub(crate) load_threads: u32,
+    pub(crate) store_threads: u32,
+    pub(crate) lost: u64,
+}
+crate::ipc::codec::wire_struct!(MemoryActivity {
+    samples,
+    threads,
+    load_threads,
+    store_threads,
+    lost
+});
+
 /// Lightweight activity for the process address-space scene.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessSceneSample {
@@ -131,6 +177,7 @@ pub(crate) struct ProcessSceneSample {
     pub(crate) captured_at: u64,
     pub(crate) executable_header: Option<[u8; 20]>,
     pub(crate) pcs: Vec<(i32, u64)>,
+    pub(crate) memory_activity: MemoryActivity,
     pub(crate) page_faults: PageFaultBatch,
 }
 crate::ipc::codec::wire_struct!(ProcessSceneSample {
@@ -138,11 +185,12 @@ crate::ipc::codec::wire_struct!(ProcessSceneSample {
     captured_at,
     executable_header,
     pcs,
+    memory_activity,
     page_faults
 });
 
 /// SSE observation state with detailed maps and independently aged live samples.
-/// Map entries flatten structural mappings with optional RSS/PSS measurements.
+/// Map entries flatten structural mappings with optional RSS, PSS and swap measurements.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessDetailSnapshot {
     pub(crate) summary: ProcessSummary,
