@@ -9,6 +9,7 @@ import { createMemoryInspector } from "./memory.js";
 import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
+import { samplingCoverage } from "./activity.js";
 import { layoutMemory, type MemoryBand } from "./address-space.js";
 import {
   sampledInstructions,
@@ -59,6 +60,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     lastScene = -1;
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
+  const coverage = document.getElementById("activity-coverage")!;
+  const loadKey = document.querySelector<HTMLElement>("#tower-legend .load")!;
+  const storeKey = document.querySelector<HTMLElement>("#tower-legend .store")!;
+  let activityLost = 0;
+  function resetCoverage() {
+    activityLost = 0;
+    coverage.textContent = "Waiting for activity samples from the host.";
+    loadKey.classList.add("unavailable");
+    storeKey.classList.add("unavailable");
+  }
+  resetCoverage();
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   function refreshFocus() {
     const target = latestTarget;
@@ -139,7 +151,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const threads = target.observation?.threads ?? [];
     if (!previous || mapsEpoch !== target.maps_captured_at) {
       mapsEpoch = target.maps_captured_at;
-      bands = layoutMemory(target.maps);
+      bands = layoutMemory(target.maps, bands);
       tower.layout(bands);
     }
     const liveTids = new Set(threads.map(({ tid }) => tid));
@@ -156,8 +168,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const stamp = target.observation?.timestamp;
     if (stamp != null && stamp > lastObservation) {
       lastObservation = stamp;
-      tower.paintFaults(faults, Math.max(stamp, lastScene));
+      tower.paintActivity(faults, Math.max(stamp, lastScene));
     }
+    if (target.exited) tower.freeze();
     status.textContent = [
       target.error,
       target.maps_error,
@@ -174,9 +187,19 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
 
   function updateActivity(sample: ProcessSceneSample) {
-    if (sample.captured_at <= lastScene) return;
+    if (latestTarget?.exited || sample.captured_at <= lastScene) return;
     lastScene = sample.captured_at;
-    tower.paintFaults(sample.page_faults, Math.max(lastObservation, lastScene));
+    const timestamp = Math.max(lastObservation, lastScene);
+    const batch = sample.memory_activity;
+    tower.paintActivity(sample.page_faults, timestamp, batch);
+    if (batch) activityLost += batch.lost;
+    loadKey.classList.toggle("unavailable", !batch?.load_threads);
+    storeKey.classList.toggle("unavailable", !batch?.store_threads);
+    const message = batch
+      ? samplingCoverage(batch) +
+        (activityLost ? ` Lost samples · ${activityLost}` : "")
+      : "This host provides page faults only.";
+    if (coverage.textContent !== message) coverage.textContent = message;
   }
   const canvas = tower.canvas;
   function pixelsPerUnit() {
@@ -527,6 +550,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     cancelDrag();
     threadsView.reset();
     tower.reset();
+    resetCoverage();
     lastObservation = lastScene = -1;
     mapsEpoch = undefined;
     pinned = undefined;

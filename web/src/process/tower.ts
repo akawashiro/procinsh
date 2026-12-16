@@ -1,15 +1,20 @@
 import * as THREE from "three";
-import type { PageFaultBatch } from "../shared/api-types.js";
+import type { MemoryActivity, PageFaultBatch } from "../shared/api-types.js";
 import { bytes, Display } from "../shared/display.js";
-import { regionColor } from "../shared/memory-layout.js";
+import { parseAddress, regionColor } from "../shared/memory-layout.js";
+import { createActivityMesh } from "./activity-mesh.js";
+import { historyPosition } from "./activity.js";
 import {
   addressAtHeight,
   addressHeight,
   faultPulse,
+  historyMs,
   mappingDescription,
   rangeAt,
   residency,
   residentPercent,
+  sameMapping,
+  usageChange,
   type MemoryBand,
 } from "./address-space.js";
 import { hex, mapName } from "./memory.js";
@@ -36,6 +41,7 @@ export function overviewBands(
 }
 interface FaultPulse {
   page: string;
+  band: MemoryBand;
   major: boolean;
   y: number;
   color: number;
@@ -80,21 +86,53 @@ export function createTower(
     metalness: 0.14,
   });
   const pulses = new Map<string, FaultPulse>();
+  const activity = createActivityMesh(world, geometry);
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let frozenAt: number | undefined;
+  let hostOffset = -Infinity;
+  let renderedAt = -Infinity;
   const pulseMaterial = new THREE.MeshBasicMaterial();
-  const pulseMesh = new THREE.InstancedMesh(geometry, pulseMaterial, 2048);
+  const pulseGeometry = new THREE.SphereGeometry(1, 10, 6);
+  const pulseMesh = new THREE.InstancedMesh(pulseGeometry, pulseMaterial, 2048);
   pulseMesh.count = 0;
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
   const labels = host.querySelector<HTMLElement>("#map-labels")!;
   const threadLinks = host.querySelector<SVGPathElement>("#thread-links")!;
   const trace = host.querySelector<SVGGElement>("#focus-trace")!;
+  const face = trace.querySelector("#map-face")!;
+  const axis = host.querySelector<SVGGElement>("#time-axis")!;
   const path = trace.querySelector("#map-link")!;
   const dot = trace.querySelector("circle")!;
   let mesh: THREE.InstancedMesh | undefined;
   let bands: MemoryBand[] = [];
+  let source: readonly MemoryBand[] | undefined;
+  let changes: MemoryBand[] = [];
+  let changing: number[] = [];
+  let changedAt = 0,
+    progress = 1;
   let width = 0,
     height = 0,
     side = 0;
+  const transform = new THREE.Matrix4();
+  function depth(band: MemoryBand) {
+    const fraction = residency(band) ?? 0;
+    const delta = (band.rssDelta ?? 0) / Number(band.end - band.start);
+    return (
+      side *
+      (0.18 + THREE.MathUtils.clamp(fraction - delta * (1 - progress), 0, 1))
+    );
+  }
+  function setBand(index: number) {
+    const b = bands[index],
+      d = depth(b);
+    mesh!.setMatrixAt(
+      index,
+      transform
+        .makeScale(side, b.height, d)
+        .setPosition(0, b.y + b.height / 2, -d / 2),
+    );
+  }
   function layout(maps: readonly MemoryBand[]) {
     width = host.clientWidth;
     height = host.clientHeight;
@@ -104,7 +142,7 @@ export function createTower(
     )
       renderer.setSize(width, height);
     const narrow = width < 760;
-    side = Math.min(width * (narrow ? 0.06 : 0.078), height * 0.19);
+    side = Math.min(width * (narrow ? 0.064 : 0.088), height * 0.21);
     const x = width * (narrow ? 0.052 : 0.165);
     camera.left = -x;
     camera.right = width - x;
@@ -112,25 +150,39 @@ export function createTower(
     camera.bottom = -height / 2;
     camera.updateProjectionMatrix();
     bands = overviewBands(maps, height - Math.max(50, side * 0.9));
+    const magnitude = (b: MemoryBand) =>
+      Math.max(Math.abs(b.rssDelta ?? 0), Math.abs(b.swapDelta ?? 0));
+    changes = bands
+      .filter((b) => b.rssDelta || b.swapDelta)
+      .sort((a, b) => magnitude(b) - magnitude(a));
+    if (maps !== source) {
+      source = maps;
+      changedAt = performance.now();
+      changing = reducedMotion.matches
+        ? []
+        : bands.flatMap((b, i) => (b.rssDelta ? [i] : []));
+      progress = changing.length ? 0 : 1;
+    }
+    activity.history.layout(bands);
     if (mesh) {
       world.remove(mesh);
       mesh.dispose();
     }
     mesh = new THREE.InstancedMesh(geometry, material, bands.length);
-    const matrix = new THREE.Matrix4();
     for (const [i, band] of bands.entries()) {
-      const depth = side * (0.18 + (residency(band) ?? 0));
-      matrix
-        .makeScale(side, band.height, depth)
-        .setPosition(0, band.y + band.height / 2, -depth / 2);
-      mesh.setMatrixAt(i, matrix);
+      setBand(i);
       mesh.setColorAt(i, new THREE.Color(regionColor(band.map)));
     }
     world.add(mesh);
     for (const [key, pulse] of pulses) {
       const y = addressHeight(bands, pulse.page);
-      if (y === null) pulses.delete(key);
-      else pulse.y = y;
+      const band = rangeAt(bands, pulse.band.start);
+      if (y === null || !band || !sameMapping(band, pulse.band))
+        pulses.delete(key);
+      else {
+        pulse.y = y;
+        pulse.band = band;
+      }
     }
   }
   function project(x: number, y: number) {
@@ -168,16 +220,34 @@ export function createTower(
     if (y !== null) {
       const a = project(-side / 2, y),
         b = project(side / 2, y);
-      path.setAttribute(
-        "d",
-        `M ${a.x} ${a.y} L ${b.x} ${b.y}${curve(b, destination)}`,
-      );
+      face.setAttribute("d", `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
+      path.setAttribute("d", `M ${b.x} ${b.y}${curve(b, destination)}`);
       dot.setAttribute("cx", String(b.x));
       dot.setAttribute("cy", String(b.y));
     }
+    axis.style.display = "none";
     if (width < 760) {
       labels.replaceChildren();
       return;
+    }
+    if (bands.length) {
+      const bottom = bands[bands.length - 1].y - 18;
+      const left = project(-side / 2, bottom),
+        right = project(side / 2, bottom);
+      const dx = right.x - left.x,
+        dy = right.y - left.y;
+      const span = Math.hypot(dx, dy);
+      if (dx >= 70 && Math.max(left.y, right.y) < height - 6) {
+        axis.style.display = "";
+        axis.setAttribute(
+          "transform",
+          `translate(${left.x} ${left.y}) rotate(${(Math.atan2(dy, dx) * 180) / Math.PI})`,
+        );
+        axis.querySelector("path")!.setAttribute("d", `M 27 0 H ${span - 25}`);
+        const end = axis.querySelector("text:last-child")!;
+        end.setAttribute("x", String(span));
+        end.textContent = frozenAt === undefined ? "now" : "end";
+      }
     }
     const focus = active !== undefined ? rangeAt(bands, active) : undefined;
     const stack = sp !== null ? rangeAt(bands, sp) : undefined;
@@ -211,7 +281,12 @@ export function createTower(
         labels.append(el);
       }
       el.onclick = () => inspect(anchor ?? b.start);
-      el.title = mappingDescription(b);
+      const describe = () =>
+        mappingDescription(b) + activity.history.description(b);
+      el.title = describe();
+      el.onmouseenter = () => {
+        el.title = describe();
+      };
       el.style.top = p.y + "px";
       el.style.width = Math.max(32, p.x - 22) + "px";
       el.style.setProperty(
@@ -221,11 +296,12 @@ export function createTower(
       el.classList.toggle("active", b === focus);
       const percent = residentPercent(b);
       const title = (marker ? marker + " · " : "") + mapName(b);
+      const change = usageChange(b);
+      el.classList.toggle("changed", !!change);
       const detail =
-        Display.permissions(b.map) +
-        "  " +
-        bytes(Number(b.end - b.start)) +
-        (percent === null ? "" : "  " + percent);
+        (change ||
+          Display.permissions(b.map) + "  " + bytes(Number(b.end - b.start))) +
+        (percent === null || b.swapDelta ? "" : "  " + percent);
       if (el.children[0].textContent !== title)
         el.children[0].textContent = title;
       if (el.children[1].textContent !== detail)
@@ -242,26 +318,43 @@ export function createTower(
             : "Read",
       );
     if (stack) label(stack, sp!, "SP");
+    // Reserve scarce label space for changes, largest first.
+    for (const b of changes) label(b);
     for (const b of bands)
       if (b.map.pathname === "[heap]" || b.map.executable) label(b);
     for (const b of bands) label(b);
     for (const [value, el] of existing) if (!keep.has(value)) el.remove();
   }
-  function paintFaults(faults: PageFaultBatch | undefined, timestamp: number) {
+  function paintActivity(
+    faults: PageFaultBatch | undefined,
+    capturedAt: number,
+    batch?: MemoryActivity,
+  ) {
+    // Advance in source-host time even between packets. A delayed burst must
+    // not restart four seconds of history for samples that already expired.
     const now = performance.now();
+    hostOffset = Math.max(hostOffset, capturedAt - now);
+    const timestamp = now + hostOffset;
+    if (batch) activity.history.record(batch, bands, timestamp);
     for (const f of faults?.pages ?? []) {
       const sample = faultPulse(f, bands, timestamp);
       if (!sample) continue;
       const key = `${f.page}/${f.major}`;
       let pulse = pulses.get(key);
       if (!pulse) {
+        const address = parseAddress(f.page);
+        const band = address !== null && rangeAt(bands, address);
+        if (!band) continue;
         pulse = {
           page: f.page,
+          band,
           major: f.major,
           y: sample.y,
           color: sample.color,
           threads: new Map(),
         };
+        if (pulses.size >= pulseMesh.instanceMatrix.count)
+          pulses.delete(pulses.keys().next().value!);
         pulses.set(key, pulse);
       }
       const prior = pulse.threads.get(f.tid);
@@ -276,37 +369,58 @@ export function createTower(
         end:
           prior?.observedAt === f.observed_at
             ? prior.end
-            : now + sample.remaining,
+            : timestamp + sample.remaining,
       });
     }
   }
 
   let visible: FaultPulse[] = [];
   function render() {
-    const now = performance.now();
+    renderedAt = performance.now();
+    const now = frozenAt ?? renderedAt;
+    if (changing.length && mesh) {
+      const t =
+        frozenAt !== undefined || reducedMotion.matches
+          ? 1
+          : Math.min(1, (now - changedAt) / 700);
+      progress = 1 - (1 - t) ** 3;
+      for (const i of changing) setBand(i);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.boundingSphere = null;
+      if (t === 1) changing = [];
+    }
+    const sourceTime = now + hostOffset;
+    activity.draw(
+      sourceTime,
+      side,
+      (Math.sign(camera.position.x) * side) / 2,
+      depth,
+    );
     visible = [];
-    const widthScale = side / 8;
-    const matrix = new THREE.Matrix4().makeScale(2.4 * widthScale, 4, 0.2),
-      color = new THREE.Color();
+    const color = new THREE.Color();
     for (const [key, pulse] of pulses) {
       let end = 0;
       for (const [tid, observation] of pulse.threads) {
-        if (observation.end <= now) pulse.threads.delete(tid);
+        if (observation.end <= sourceTime) pulse.threads.delete(tid);
         else end = Math.max(end, observation.end);
       }
-      if (!end || visible.length >= pulseMesh.instanceMatrix.count) {
+      if (!end) {
         pulses.delete(key);
         continue;
       }
+      const remaining = end - sourceTime;
+      const radius =
+        (pulse.major ? 3.5 : 2.4) *
+        Math.min(1, side / 38) *
+        (0.45 + (0.55 * remaining) / historyMs);
+      const x = historyPosition(remaining, side, 2 * radius);
       pulseMesh.setMatrixAt(
         visible.length,
-        matrix.setPosition((pulse.major ? 1.3 : -1.3) * widthScale, pulse.y, 1),
+        transform.makeScale(radius, radius, radius).setPosition(x, pulse.y, 1),
       );
       pulseMesh.setColorAt(
         visible.length,
-        color
-          .setHex(pulse.color)
-          .multiplyScalar(Math.min(1, (end - now) / 700)),
+        color.setHex(pulse.color).multiplyScalar(Math.min(1, remaining / 1100)),
       );
       visible.push(pulse);
     }
@@ -335,6 +449,7 @@ export function createTower(
       return {
         title:
           mappingDescription(band) +
+          activity.history.description(band) +
           "\n" +
           hex(address) +
           " · Click to inspect",
@@ -353,21 +468,37 @@ export function createTower(
     annotate,
     hit,
     render,
-    paintFaults,
+    paintActivity,
+    freeze() {
+      frozenAt ??= performance.now();
+    },
     canvas: renderer.domElement,
     get animating() {
-      return pulses.size > 0 || pulseMesh.count > 0;
+      return (
+        frozenAt === undefined &&
+        (activity.animating ||
+          pulses.size > 0 ||
+          pulseMesh.count > 0 ||
+          changing.length > 0) &&
+        performance.now() - renderedAt >=
+          (reducedMotion.matches ? 1000 : 1000 / 30)
+      );
     },
     reset() {
       labels.replaceChildren();
       threadLinks.removeAttribute("d");
       trace.style.display = "none";
+      axis.style.display = "none";
+      frozenAt = undefined;
+      hostOffset = -Infinity;
       pulses.clear();
       layout([]);
     },
     dispose() {
       mesh?.dispose();
+      activity.dispose();
       pulseMesh.dispose();
+      pulseGeometry.dispose();
       pulseMaterial.dispose();
       geometry.dispose();
       material.dispose();

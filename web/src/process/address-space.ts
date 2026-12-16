@@ -8,18 +8,48 @@ export interface MemoryBand {
   end: bigint;
   y: number;
   height: number;
+  rssDelta?: number;
+  swapDelta?: number;
 }
 
 export const towerHeight = 72;
+export const historyMs = 4000;
 
-export function layoutMemory(maps: readonly SmapsEntry[]): MemoryBand[] {
-  return layoutMaps(maps).map(({ z, h, ...map }) => ({
+export function sameMapping(a: MemoryBand, b: MemoryBand) {
+  return (
+    a.start === b.start &&
+    a.end === b.end &&
+    a.map.pathname === b.map.pathname &&
+    a.map.inode === b.map.inode &&
+    a.map.device.major === b.map.device.major &&
+    a.map.device.minor === b.map.device.minor &&
+    a.map.file_offset === b.map.file_offset &&
+    Display.permissions(a.map) === Display.permissions(b.map)
+  );
+}
+
+function change(before?: number | null, after?: number | null) {
+  return before == null || after == null ? undefined : after - before;
+}
+
+export function layoutMemory(
+  maps: readonly SmapsEntry[],
+  previous: readonly MemoryBand[] = [],
+): MemoryBand[] {
+  const bands: MemoryBand[] = layoutMaps(maps).map(({ z, h, ...map }) => ({
     map,
     start: BigInt(map.start),
     end: BigInt(map.end),
     y: towerHeight - ((z + h) / 8) * towerHeight,
     height: (h / 8) * towerHeight,
   }));
+  for (const band of bands) {
+    const before = rangeAt(previous, band.start);
+    if (!before || !sameMapping(before, band)) continue;
+    band.rssDelta = change(before.map.rss_bytes, band.map.rss_bytes);
+    band.swapDelta = change(before.map.swap_bytes, band.map.swap_bytes);
+  }
+  return bands;
 }
 
 export function rangeAt<T extends { start: bigint; end: bigint }>(
@@ -78,6 +108,17 @@ export function residentPercent(band: MemoryBand) {
   return Math.round(ratio * 100) + "%";
 }
 
+export function usageChange({ rssDelta, swapDelta }: MemoryBand) {
+  const signed = (delta: number) =>
+    (delta > 0 ? "+" : "−") + bytes(Math.abs(delta));
+  return [
+    rssDelta && "RSS " + signed(rssDelta),
+    swapDelta && "Swap " + signed(swapDelta),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function mappingDescription(band: MemoryBand) {
   const { map, start, end } = band;
   return [
@@ -88,9 +129,11 @@ export function mappingDescription(band: MemoryBand) {
         ? "RSS unavailable"
         : `RSS ${bytes(map.rss_bytes)} (${residentPercent(band)} resident)`,
       map.pss_bytes != null && `PSS ${bytes(map.pss_bytes)}`,
+      map.swap_bytes != null && `Swap ${bytes(map.swap_bytes)}`,
     ]
       .filter(Boolean)
       .join(" · "),
+    usageChange(band),
   ]
     .filter(Boolean)
     .join("\n");
@@ -103,7 +146,7 @@ export function faultPulse(
   timestamp: number,
 ) {
   const y = addressHeight(bands, fault.page);
-  const remaining = 1700 - Math.max(0, timestamp - fault.observed_at);
+  const remaining = historyMs - Math.max(0, timestamp - fault.observed_at);
   if (y === null || remaining <= 0) return null;
   return { y, remaining, color: fault.major ? 0xffb352 : 0x5cf4ee };
 }

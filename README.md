@@ -83,6 +83,15 @@ allow-non-loopback = true
 agent-token-file = "/home/me/procinsh-token"
 ```
 
+### Reading the memory map
+
+Each layer represents one mapping. Its depth shows the fraction resident in RAM.
+The front shows four seconds of activity, with the newest samples on the right.
+Bars mark instruction pointers, loads and stores. Dots mark page faults.
+Choose **Last 4 s** to check sampling coverage. Load and store sampling needs
+supported AMD IBS or Intel PEBS events. A host running in privacy mode skips it.
+RSS and swap changes show net differences between snapshots.
+
 ### Stack trace symbols
 
 procinsh uses local debug files to show function names, source lines and inline

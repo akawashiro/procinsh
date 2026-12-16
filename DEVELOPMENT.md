@@ -179,6 +179,7 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 | [process/scene.ts](web/src/process/scene.ts) | Focused instruction plane, thread selection, connecting lines and camera gestures |
 | [process/instructions.ts](web/src/process/instructions.ts), [process/instruction-block.ts](web/src/process/instruction-block.ts) | Sample and memory window validation, selected instruction rows and mapping offsets |
 | [process/tower.ts](web/src/process/tower.ts) | Address overview, residency depth, mapping labels, picking and page fault pulses |
+| [process/activity.ts](web/src/process/activity.ts), [process/activity-mesh.ts](web/src/process/activity-mesh.ts) | Bounded mapping history, sampling coverage and instanced activity marks |
 | [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread selection, names, IDs and sampling diagnostics |
 | [process/call-stack.ts](web/src/process/call-stack.ts) | Stack frame selection, source locations and inline callers |
 | [process/memory.ts](web/src/process/memory.ts) | On-demand memory snapshots, identity checks and hex formatting |
@@ -218,7 +219,9 @@ The stack scrolls independently, with the innermost frame first. Each entry show
 
 Automatic instruction rows use only the observation stream. Selecting a slab reads from the address at the hit point. Labels use the start unless marked with a specific address (PC, SP, frame number or Read). Selecting the label for a pinned caller reuses its snapshot. Each read requests up to 256 bytes starting at the selected address on the pinned process and host. Only caller selections also request preceding instructions. The snapshot shows a hex dump and linear disassembly for executable mappings when available. Read accepts a mapped hex address. Escape or the close button dismisses the dump. Changing selections cancels pending reads. Exit, identity changes and mapping replacement invalidate the snapshot.
 
-The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The lightweight `process_scene` event updates page-fault pulses. A shared pulse for a page and fault kind shows the contributing TIDs and their sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
+The front of each layer shows four seconds of activity. Marks move from right to left using source-host timestamps and the browser's monotonic clock. The side lights up on fresh samples. The browser groups samples by mapping and scene interval, keeping up to 2048 groups. Hovering a layer shows its recent sample counts. Exit freezes the last window. A change to a mapping's range, backing file, offset or permissions discards its history. RSS and Swap deltas compare the same mapping across consecutive `smaps` readings. Reclaim, unmapping, copy-on-write and other changes can all affect these measurements, so they cannot identify individual page transfers.
+
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. A dot marks the most recent fault at each page for each fault kind. Hovering a dot shows the contributing TIDs and sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
 
 ##### Process detail verification entry points
 
@@ -226,6 +229,7 @@ The helper opens per-thread minor and major software perf events. A `page_faults
 |---|---|---|
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
 | Mapping scale, address picking, snapshot formatting and stale reads | [process-memory.test.ts](web/tests/process-memory.test.ts) | `bash scripts/docker_test.sh web` |
+| Activity timing, 3D marks, sample counts, mapping replacement and RSS/Swap changes | [process-activity.test.ts](web/tests/process-activity.test.ts) | `bash scripts/docker_test.sh web` |
 | Space navigation, memory tower, thread cards, memory snapshots, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
@@ -362,7 +366,9 @@ SSE keeps a connection open with `Content-Type: text/event-stream`, using `event
 
 This endpoint sends SSE `observation` events. Supply an identity query such as `?pid=123&start_time_ticks=456`. The connection starts with an initial observation, then sends the entire target state below on each periodic observation (one second by default). Events include history and retained maps every time, rather than deltas. The entire event is never null.
 
-With `scene=true`, the endpoint also sends `process_scene` about every 100 ms. Each event contains `process_id`, `captured_at` (source-host Unix milliseconds), `pcs` (latest sampled `{tid, pc}` for each sampled native thread), and `page_faults` aggregated since the previous scene event. Slow clients may miss scene events. Full observations include the complete page-fault batch for their own interval. An older agent provides full observations alone.
+With `scene=true`, the endpoint also sends `process_scene` about every 100 ms. Each event contains `process_id`, `captured_at` (source-host Unix milliseconds), `pcs` (latest sampled `{tid, pc}` for each sampled native thread), `memory_activity` and `page_faults`. Slow clients may miss scene events. Full observations include the page-fault batch for their own interval. Older agents can omit `memory_activity` or the entire scene stream.
+
+`memory_activity.samples` holds up to 512 distinct (TID, virtual page, kind) entries per interval. Each entry has `tid`, `page` (hex), `kind` (`pc`, `load`, `store`), `count` and `observed_at` (latest Unix ms). Counts measure samples. `threads`, `load_threads` and `store_threads` report the thread total and the number with each type of hardware event open. `lost` reports data-event ring losses, throttling or parse failures and samples dropped at the interval cap. No hardware coverage and a zero count have different meanings.
 
 Each connection collects independently and retains the latest 60 seconds of history starting at connection time. Multiple tabs for the same process do not share observations or history. Reconnecting starts a new history. Detail SSE allows at most 32 connections; excess connections return 429 and new connections during shutdown return 503.
 
@@ -374,7 +380,7 @@ Each connection collects independently and retains the latest 60 seconds of hist
 | `live_samples`, `sampling_error` | Latest registers, stack, instructions, sample age, loss counts per TID, and sampler errors |
 | `page_faults` | Per-page minor and major fault counts, latest observation times, losses, and count of threads with unavailable sensors |
 | `history` | Array of `timestamp`, `cpu_percent`, `rss_bytes`, `vms_bytes` for the last 60 seconds |
-| `maps` | Virtual memory region start/end, permissions, file offset, device/inode, path, RSS/PSS |
+| `maps` | Virtual memory region start/end, permissions, file offset, device/inode, path and optional `rss_bytes`, `pss_bytes`, `swap_bytes` |
 | `maps_captured_at`, `maps_error` | Map capture time and error; time is null before capture, error is null when there is no error |
 | `rollup` | Aggregated RSS, PSS, private bytes; null if unavailable |
 | `exited`, `error` | Target exit flag and observation error; error is null when absent |
@@ -632,7 +638,7 @@ background workers for reverse DNS, including libc/NSS configuration reads.
 | `process/{validate_process_id,procfs,collect_process,auxv,env,threads,maps}` | Protected procfs, PID/start-time checks, summaries/environment |
 | `process/{fds,socket_metadata,socket_namespace,sockets}`, `netlink` | pidfds, pidfd_getfd duplicates, namespace handles, setns and complete diagnostic socket queries |
 | `process/snapshot/{ptrace,registers,capture}`, `process/memory` | Ptrace guards, process_vm_readv, bounded register/stack/code capture |
-| `process/snapshot/{perf,sample}`, `process/mapped_file` | Perf FDs/mmaps, raw samples and identity-verified ELF byte acquisition |
+| `process/snapshot/{perf,perf/pmu,sample}`, `process/mapped_file` | PMU descriptions in sysfs, perf FDs/mmaps, raw samples and identity-verified ELF byte acquisition |
 | `process/monitoring` | Per-viewer samplers, cancellation/cleanup |
 | `users` | Read UID-to-user-name mappings from `/etc/passwd` |
 | `system/{activity,ipc,sched,files,signals}` | BPF loading/attachment, links/maps and polling |
@@ -704,6 +710,10 @@ These APIs read files exposed by procfs. Only auxv string references additionall
 #### Initial/periodic snapshots and live sampling without stopping the target
 
 Thread snapshots support native little-endian 64-bit x86-64 and AArch64 processes. The HTTP process classifies the helper's acquired executable header before interpreting register or stack data. 32-bit compatibility processes are unsupported.
+
+Scene subscribers get a PC mark when a poll accepts a new CPU-clock or switch-out sample. Retained PCs and ptrace snapshots do not create marks. Outside privacy mode, the helper also checks [kernel PMU descriptions](src/privileged_helper/process/snapshot/perf/pmu.rs) for x86-64 data address events. It requests 500 samples per running second for AMD IBS Op with `swfilt`, or 250 per event for Intel PEBS `mem-loads` and `mem-stores`. The latter requires direct events on the CPU PMU. Hybrid and auxiliary-group events are unsupported. An unavailable PMU or event leaves software sampling in place.
+
+The [perf reader](src/privileged_helper/process/snapshot/perf.rs) requests user-space events with virtual addresses and operation type. It checks the PID, TID, privilege level and load/store bits. The [collector](src/privileged_helper/process/snapshot/capture.rs) checks the address against its current mapping snapshot, rounds it down to the host page size and aggregates the result. New mappings may be missing until the next snapshot. The helper does not clear referenced or soft-dirty bits.
 
 Before delivering the initial watch value, each SSE collector enumerates threads, opens ordinary perf events, then independently stops each TID with `PTRACE_SEIZE` → `PTRACE_INTERRUPT` → `waitpid(__WALL)`. It captures registers with `PTRACE_GETREGSET(NT_PRSTATUS)` and up to 16 KiB of stack from the sampled SP (bounded by the containing mapping) with `process_vm_readv`, then detaches on both success and failure. Initial/10-second ptrace captures and continuous perf share `RawSample`, unwinding, symbol resolution, and register classification. Ptrace CPU is null. In addition to the initial capture, ptrace recaptures all TIDs 10 seconds after capture completion, including TIDs receiving perf updates. Delays do not trigger catch-up captures; failures also wait 10 seconds before retrying. Unavailable TIDs retain their previous samples while perf monitoring continues. Periodic results are delivered on the regular observation cycle.
 

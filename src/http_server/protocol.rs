@@ -46,7 +46,7 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
         schema::MonitorEvent::Observation(value) => {
             MonitorEvent::Observation(serde_json::to_value(&*value)?)
         }
-        schema::MonitorEvent::ProcessScene(sample) => {
+        schema::MonitorEvent::ProcessScene(mut sample) => {
             use crate::http_server::analysis::snapshot::architecture::{
                 Architecture, architecture_from_elf_header,
             };
@@ -59,6 +59,12 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
             let native = Architecture::X86_64;
             #[cfg(target_arch = "aarch64")]
             let native = Architecture::Aarch64;
+            if architecture != Some(native) {
+                sample
+                    .memory_activity
+                    .samples
+                    .retain(|s| s.kind != crate::ipc::acquisition::MemorySampleKind::Pc);
+            }
             let pcs: Vec<_> = sample
                 .pcs
                 .into_iter()
@@ -69,6 +75,7 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
                 "process_id": sample.process_id,
                 "captured_at": sample.captured_at,
                 "pcs": pcs,
+                "memory_activity": sample.memory_activity,
                 "page_faults": sample.page_faults,
             }))
         }

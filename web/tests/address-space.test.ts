@@ -62,7 +62,7 @@ test("SPACE and detail share a scale, with mapping details and co-located thread
   expect(faultPulse(sample, bands, 1050)).toEqual({
     y: addressHeight(bands, sample.page),
     color: 0xffb352,
-    remaining: 1650,
+    remaining: 3950,
   });
   expect(
     faultPulse({ ...sample, major: false, tid: 7 }, bands, 1050),
@@ -70,6 +70,6 @@ test("SPACE and detail share a scale, with mapping details and co-located thread
     y: addressHeight(bands, sample.page),
     color: 0x5cf4ee,
   });
-  expect(faultPulse(sample, bands, 3000)).toBeNull();
+  expect(faultPulse(sample, bands, 5000)).toBeNull();
   expect(faultPulse({ ...sample, page: "0x3000" }, bands, 1050)).toBeNull();
 });

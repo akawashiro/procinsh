@@ -1,7 +1,9 @@
 """Check CLI/listen policy inside the Docker ordinary test suite."""
 from contextlib import contextmanager
 import http.client
+import json
 import os
+from pathlib import Path
 import re
 import signal
 import socket
@@ -59,6 +61,31 @@ def request(address, host, path="/api/config"):
         response = connection.getresponse()
         response.read()
         return response.status
+    finally:
+        connection.close()
+
+
+def check_private_scene(address):
+    ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
+    path = f"/api/processes/events?pid={os.getpid()}&start_time_ticks={ticks}&scene=true"
+    connection = http.client.HTTPConnection(address, timeout=10)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        assert response.status == 200, response.status
+        deadline = time.monotonic() + 10
+        scene = False
+        for line in response:
+            assert time.monotonic() < deadline, "No private scene received"
+            if line.startswith(b"event:"):
+                scene = line[6:].strip() == b"process_scene"
+            if scene and line.startswith(b"data:"):
+                activity = json.loads(line[5:])["memory_activity"]
+                assert activity["threads"] > 0
+                assert activity["load_threads"] == activity["store_threads"] == 0
+                assert all(s["kind"] == "pc" for s in activity["samples"])
+                return
+        raise AssertionError("Private process stream closed before the first scene")
     finally:
         connection.close()
 
@@ -123,6 +150,7 @@ def check_listen_policy():
               "&mapping_start=0x1000&mapping_end=0x2000&address=0x1000")
     with running_server("127.0.0.1:0", privacy=True) as address:
         assert request(address, address, memory) == 403
+        check_private_scene(address)
 
 
 check_listen_policy()

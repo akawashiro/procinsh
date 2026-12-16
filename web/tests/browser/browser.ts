@@ -299,6 +299,19 @@ try {
     "multiple lightweight PC samples between consecutive full observations",
   );
   await waitFor(
+    `window.processSceneSamples.some(s => s.process_id.pid === ${recursive.pid} &&
+      s.memory_activity?.threads > 0 && s.memory_activity.samples.length <= 512 &&
+      s.memory_activity.samples.some(m => m.kind === 'pc' && m.tid === ${recursive.pid} &&
+        /^0x[0-9a-f]+$/.test(m.page) && m.count > 0 && m.observed_at <= s.captured_at))`,
+    "fresh sampled PC activity without requiring a hardware load/store PMU",
+  );
+  await evaluate("document.querySelector('#activity-key').click()");
+  await waitFor(
+    "document.querySelector('#activity-guide:popover-open #activity-coverage')?.textContent.match(/threads|unavailable/)",
+    "activity key describes hardware coverage",
+  );
+  await evaluate("document.querySelector('#activity-guide').hidePopover()");
+  await waitFor(
     "document.querySelector('.instruction-current') && document.querySelector('.map-label.active')",
     "sampled instruction and PC mapping",
   );
@@ -430,7 +443,7 @@ try {
     const mapping = target.maps[0];
     target.maps = [
       {...mapping, start:'0x1000', end:'0x1100', pathname:'/pc/one', readable:true, executable:true},
-      {...mapping, start:'0x1100', end:'0x1200', pathname:'/pc/two', readable:true, executable:true},
+      {...mapping, start:'0x1100', end:'0x1200', pathname:'/pc/two', readable:true, executable:true, rss_bytes:0, swap_bytes:128},
     ];
     target.maps_captured_at += 1;
     target.observation.threads = [main, 987651, 987652, 987653, 987654].map(tid => ({...thread, tid}));
@@ -664,6 +677,34 @@ try {
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     if (block.length !== 17 || block[8] !== row('0x1080'))
       throw Error('Expected eight instructions on either side of the current PC');
+    const time = Date.now() + 30000;
+    const packet = {
+      process_id:target.summary.identity, captured_at:time, pcs:[],
+      page_faults:{pages:[],unavailable_threads:0,lost:0},
+      memory_activity:{threads:3,load_threads:2,store_threads:1,lost:0,samples:[
+        {tid:main,page:'0x1000',kind:'load',count:7,observed_at:time-50},
+        {tid:main,page:'0x1000',kind:'store',count:3,observed_at:time-20},
+      ]},
+    };
+    send('process_scene',packet);
+    send('process_scene',packet);
+    send('process_scene',{...packet, captured_at:time-1});
+    const next = {...target,live_samples:[context], maps_captured_at:target.maps_captured_at+1,
+      maps:[target.maps[0],{...target.maps[1], rss_bytes:128, swap_bytes:0}]};
+    send('observation',next);
+    await paint();
+    const label = () => document.querySelector('.map-label.active').title;
+    if (!viewport.querySelector('.map-label.changed small')?.textContent.includes('RSS +128 B · Swap −128 B'))
+      throw Error('Show net RSS and swap changes on the corresponding mapping');
+    if (!label().includes('Load ×7 · Store ×3') ||
+        !document.querySelector('#activity-coverage').textContent.includes('Store events open on 1 of 3'))
+      throw Error('Count only fresh samples for the mapped region');
+    send('process_scene',{...packet, captured_at:time+5000});
+    await paint();
+    send('observation',next);
+    await paint();
+    if (label().includes('Load ×') || requests() !== before || !row('0x1080'))
+      throw Error('Delayed samples must expire without a memory request or a change in focus');
   })()`);
   const face = await evaluate<{
     x: number;
@@ -803,6 +844,10 @@ try {
   await waitFor(
     "document.getElementById('target-status').textContent.includes('Process exited')",
     "process exit",
+  );
+  await waitFor(
+    "document.querySelector('#time-axis text:last-child').textContent === 'end'",
+    "an exited process freezes its final activity window",
   );
   assert.equal(
     await evaluate("document.getElementById('target-status').hidden"),

@@ -142,6 +142,7 @@ export interface ProcessMemoryWindow {
 export interface SmapsEntry extends MemoryMap {
   rss_bytes: number | null;
   pss_bytes: number | null;
+  swap_bytes?: number | null;
 }
 export interface ThreadObservation {
   tid: number;
@@ -195,10 +196,24 @@ export interface PageFaultBatch {
   unavailable_threads: number;
   lost: number;
 }
+export interface MemoryActivity {
+  samples: {
+    tid: number;
+    page: string;
+    kind: "pc" | "load" | "store";
+    count: number;
+    observed_at: number;
+  }[];
+  threads: number;
+  load_threads: number;
+  store_threads: number;
+  lost: number;
+}
 export interface ProcessSceneSample {
   process_id: ProcessId;
   captured_at: number;
   pcs: { tid: number; pc: string }[];
+  memory_activity?: MemoryActivity;
   page_faults: PageFaultBatch;
 }
 export interface Target {
