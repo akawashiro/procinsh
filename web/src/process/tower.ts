@@ -42,16 +42,21 @@ interface FaultPulse {
   threads: Map<number, { end: number; count: number; observedAt: number }>;
 }
 
-interface ScreenPoint {
+/** CSS pixel coordinates relative to the top-left of the process scene. */
+export interface ScreenPoint {
   x: number;
   y: number;
 }
-interface TowerAnnotations {
+
+/** Addresses and projected endpoints for the memory map overlay. */
+export interface TowerAnnotations {
   pc?: bigint;
   sp: bigint | null;
+  /** A pinned frame or memory read overrides the selected thread's live PC. */
   selection?: bigint;
   destination?: ScreenPoint;
   frameIndex?: number;
+  /** Left edge of each visible unselected thread header and its sampled PC. */
   threads: readonly (ScreenPoint & { pc: bigint })[];
 }
 
