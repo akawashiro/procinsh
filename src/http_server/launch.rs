@@ -155,7 +155,7 @@ pub(crate) fn launch_http_server(config: super::ServerConfig) -> Result<()> {
     privileges::seal_application()?;
     let (client, _helper) = match connection {
         Ok((socket, guard)) => (
-            create_monitor_client(socket)?,
+            create_monitor_client(socket, config.debuginfod)?,
             Some(create_helper_supervisor(guard)?),
         ),
         Err(error) => {

@@ -83,6 +83,19 @@ allow-non-loopback = true
 agent-token-file = "/home/me/procinsh-token"
 ```
 
+### Stack trace symbols
+
+procinsh uses local debug files to show function names, source lines and inline
+calls. For missing names it queries debuginfod in the background by default.
+The server receives the module's build ID, which can identify the software
+you run. Set `DEBUGINFOD_URLS` to choose servers. Otherwise procinsh uses the
+distribution's `/etc/debuginfod/*.urls` files or `https://debuginfod.elfutils.org`
+when none are installed.
+
+Use `--no-debuginfod` or `no-debuginfod = true` in the config file to keep
+symbol lookup local. Privacy mode also disables downloads. Set the option on
+each agent that should stay offline.
+
 ### Privacy mode
 
 For screen sharing, screenshots or recordings, start with `--privacy` (or

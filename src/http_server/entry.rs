@@ -65,6 +65,9 @@ struct Cli {
     /// File holding the shared agent token
     #[arg(long, value_name = "PATH")]
     agent_token_file: Option<PathBuf>,
+    /// Disable background debuginfod lookups for missing stack function names (enabled by default outside privacy mode)
+    #[arg(long)]
+    no_debuginfod: bool,
     /// Privacy mode: never read environments or process memory, and mask secrets, addresses, user and host names before sending anything
     #[arg(long)]
     privacy: bool,
@@ -86,6 +89,7 @@ struct ConfigFile {
     connect: Option<String>,
     host_name: Option<String>,
     agent_token_file: Option<PathBuf>,
+    no_debuginfod: bool,
     privacy: bool,
     privacy_level: Option<u8>,
 }
@@ -173,6 +177,7 @@ fn merge_cli_configuration(cli: Cli, config: ConfigFile) -> Cli {
         connect: cli.connect.or(config.connect),
         host_name: cli.host_name.or(config.host_name),
         agent_token_file: cli.agent_token_file.or(config.agent_token_file),
+        no_debuginfod: cli.no_debuginfod || config.no_debuginfod,
         privacy: cli.privacy || config.privacy,
         privacy_level: cli.privacy_level.or(config.privacy_level),
     }
@@ -255,6 +260,7 @@ fn run_application() -> Result<()> {
         connect: cli.connect,
         host_name: cli.host_name,
         agent_token,
+        debuginfod: !cli.no_debuginfod && !cli.privacy,
         privacy_level: cli.privacy.then_some(privacy_level),
     })
 }
@@ -303,6 +309,19 @@ mod tests {
         );
         assert_eq!(merged.listen, Some("127.0.0.1:7070".parse().unwrap()));
         assert_eq!(merged.host_name.as_deref(), Some("cli"));
+    }
+
+    #[test]
+    fn debuginfod_defaults_on_and_accepts_both_opt_outs() {
+        assert!(!merge_cli_configuration(parse(&[]), ConfigFile::default()).no_debuginfod);
+        assert!(
+            merge_cli_configuration(parse(&["--no-debuginfod"]), ConfigFile::default())
+                .no_debuginfod
+        );
+        assert!(
+            merge_cli_configuration(parse(&[]), parse_config_fixture("no-debuginfod = true"))
+                .no_debuginfod
+        );
     }
 
     #[test]

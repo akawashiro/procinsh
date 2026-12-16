@@ -651,19 +651,19 @@ try {
     await chooseThread(main);
     viewport.style.width = '';
     const context = makeSample(main, '0x1080', 'nop');
-    const instructions = Array.from({length: 12}, (_, i) => ({
-      address:'0x' + (0x107c + i).toString(16), text:'nop', bytes:[144], current:i===4,
+    const instructions = Array.from({length: 20}, (_, i) => ({
+      address:'0x' + (0x1078 + i).toString(16), text:'nop', bytes:[144], current:i===8,
     }));
-    context.disassembly.previous_instructions = instructions.slice(0, 4);
-    context.disassembly.instructions = instructions.slice(4);
-    context.disassembly.bytes = Array(8).fill(144);
+    context.disassembly.previous_instructions = instructions.slice(0, 8);
+    context.disassembly.instructions = instructions.slice(8);
+    context.disassembly.bytes = Array(12).fill(144);
     send('observation', {...target, live_samples:[context]});
     await paint();
     if (linkCount()) throw Error('Remove stale thread links when samples disappear');
     const block = [...viewport.querySelectorAll('.instruction-row')]
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    if (block.length !== 9 || block[4] !== row('0x1080'))
-      throw Error('Expected four instructions on either side of the current PC');
+    if (block.length !== 17 || block[8] !== row('0x1080'))
+      throw Error('Expected eight instructions on either side of the current PC');
   })()`);
   const face = await evaluate<{
     x: number;
@@ -721,7 +721,18 @@ try {
     `['.instruction-current','.thread-panel'].every((s,i)=>document.querySelector(s).getBoundingClientRect().width > ${JSON.stringify(sizes)}[i]*1.3)`,
     "wheel zooms both surfaces",
   );
-  await evaluate("document.querySelector('#reset-camera').click()");
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.metrics, #reset-camera') === null",
+    ),
+    true,
+  );
+  await evaluate("document.querySelector('#scene').focus()");
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "0",
+    code: "Digit0",
+  });
   await waitFor(
     `Math.abs(document.querySelector('.thread-panel').getBoundingClientRect().width-${face.cardWidth})<1`,
     "reset restores card scale",
@@ -757,10 +768,10 @@ try {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const header = document.querySelector('.inspector-heading').getBoundingClientRect();
     const scene = document.querySelector('#scene').getBoundingClientRect();
-    const reset = document.querySelector('#reset-camera').getBoundingClientRect();
-    if (scene.top !== header.bottom || reset.bottom > header.bottom || !reset.width || reset.right > innerWidth ||
-        document.body.scrollWidth > innerWidth)
-      throw Error('The scene should begin directly below the process heading with reset in reach');
+    const command = document.querySelector('#command').getBoundingClientRect();
+    if (scene.top !== header.bottom || header.bottom - command.bottom > 12 ||
+        document.body.scrollWidth > innerWidth || document.querySelector('.metrics, #reset-camera'))
+      throw Error('The scene should begin directly below the process name and command');
     if(document.querySelector('.thread-card pre') || /RIP|RSP|RAX/.test(document.querySelector('.thread-card').textContent))
       throw Error("Thread cards must omit the register dump");
     const card = document.querySelector('.thread-panel:not(.selected) .thread-card');

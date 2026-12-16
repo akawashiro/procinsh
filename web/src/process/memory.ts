@@ -146,7 +146,7 @@ export function createMemoryInspector(
       snapshot.textContent = formatWindow(result, band.end);
       if (frame) {
         frame.rows = result.executable
-          ? focusedInstructionRows(result, band, 8)
+          ? focusedInstructionRows(result, band)
           : [];
         frame.message = frame.rows.length
           ? ""

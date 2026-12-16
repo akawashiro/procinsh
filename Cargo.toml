@@ -32,6 +32,9 @@ log = "0.4"
 env_logger = "0.11"
 anyhow = "1"
 axum = "0.8"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["http1", "tls12", "webpki-roots"] }
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 object = { version = "0.36", features = ["read"] }

@@ -325,9 +325,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     inspector.close();
     moveInstructionCamera(0);
   }
-  const resetButton =
-    document.querySelector<HTMLButtonElement>("#reset-camera")!;
-  resetButton.onclick = resetView;
   function keyInstructions(event: KeyboardEvent) {
     if (event.target !== host) return;
     if (event.key === "0") return resetView();
@@ -561,7 +558,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       window.removeEventListener("pointerup", release);
       host.removeEventListener("lostpointercapture", release);
       cardResize.disconnect();
-      resetButton.onclick = null;
       host.removeEventListener("pointerdown", down);
       host.removeEventListener("pointerup", up);
       host.removeEventListener("pointermove", move);

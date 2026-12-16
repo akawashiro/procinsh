@@ -19,8 +19,7 @@
 //! | [`MAX_RESPONSE`] | `pub(crate)` | `const MAX_RESPONSE: usize` |
 //! | [`TIMEOUT`] | `pub(crate)` | `const TIMEOUT: Duration` |
 //! | [`SESSION_LEASE`] | `pub(crate)` | `const SESSION_LEASE: Duration` |
-//! | [`LIVE_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const LIVE_CONTEXT_INSTRUCTIONS: usize` |
-//! | [`CALLER_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const CALLER_CONTEXT_INSTRUCTIONS: usize` |
+//! | [`FRAME_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const FRAME_CONTEXT_INSTRUCTIONS: usize` |
 //! | [`ProcessResource`] | `pub(crate)` | `enum ProcessResource` |
 //! | [`MonitorRequest`] | `pub(crate)` | `enum MonitorRequest` |
 //! | [`MonitorEvent`] | `pub(crate)` | `enum MonitorEvent` |
@@ -39,8 +38,7 @@ pub(crate) const MAX_REQUEST: usize = 1024;
 pub(crate) const MAX_RESPONSE: usize = 1024 * 1024 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(15);
-pub(crate) const LIVE_CONTEXT_INSTRUCTIONS: usize = 4;
-pub(crate) const CALLER_CONTEXT_INSTRUCTIONS: usize = 8;
+pub(crate) const FRAME_CONTEXT_INSTRUCTIONS: usize = 8;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProcessResource {

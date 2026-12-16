@@ -5,7 +5,6 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`ElfFileId`] | `pub(crate)` | `type ElfFileId` |
-//! | [`MAX_FILE_SIZE`] | `pub(crate)` | `const MAX_FILE_SIZE: u64` |
 //! | [`MAX_READ_SIZE`] | `pub(crate)` | `const MAX_READ_SIZE: u64` |
 //! | [`MAX_RANGES`] | `pub(crate)` | `const MAX_RANGES: usize` |
 //! | [`FileRange`] | `pub(crate)` | `struct FileRange` |
@@ -14,7 +13,6 @@
 
 /// Device, inode, length and nanosecond modification time of a verified file.
 pub(crate) type ElfFileId = (u64, u64, u64, i64, i64);
-pub(crate) const MAX_FILE_SIZE: u64 = 128 * 1024 * 1024;
 pub(crate) const MAX_READ_SIZE: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_RANGES: usize = 60;
 #[derive(Clone, Copy, Debug)]
