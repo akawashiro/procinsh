@@ -510,6 +510,17 @@ try {
     await paint();
     if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom+1)
       throw Error('Live stack updates should preserve the position at the last frame');
+    const compact = structuredClone(deep);
+    compact.observation.threads = compact.observation.threads.slice(0,3).map(t => ({...t, name:'worker-thread'}));
+    compact.live_samples = compact.live_samples.slice(0,3);
+    viewport.style.width = '320px';
+    viewport.style.maxHeight = '420px';
+    send('observation',compact);
+    await paint();
+    const bottom = viewport.getBoundingClientRect().bottom;
+    if ([...viewport.querySelectorAll('.thread-card')].some(card => card.getBoundingClientRect().bottom > bottom))
+      throw Error('Leave room for the other two thread headers when their names wrap');
+    viewport.style.width = viewport.style.maxHeight = '';
     send('observation',target);
     await paint();
     if (list.children.length || !list.hidden || !document.querySelector('.thread-stack').textContent.includes('No stack captured'))
