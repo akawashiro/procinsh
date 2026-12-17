@@ -48,6 +48,8 @@ sudo setcap \
 "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9090
 ```
 
+Open [`/process/active`](http://127.0.0.1:9090/process/active) to inspect the local process that used the most CPU during a short sample.
+
 ### Multiple hosts
 
 Run procinsh as an agent on each host and connect it to a hub with `--connect`.
