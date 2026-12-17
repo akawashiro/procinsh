@@ -1,6 +1,6 @@
 // The front of each mapping shows recent samples, newest at the right.
 import type { MemoryActivity } from "../shared/api-types.js";
-import { parseAddress } from "../shared/memory-layout.js";
+import { PageHistory, type BandActivity } from "./page-history.js";
 import {
   historyMs,
   rangeAt,
@@ -24,6 +24,7 @@ export interface ActivityCell {
  * or a page fault alone never produces a load, a store or an execution mark. */
 export class ActivityHistory {
   cells: ActivityCell[] = [];
+  readonly pages = new PageHistory();
 
   record(
     batch: MemoryActivity,
@@ -32,27 +33,16 @@ export class ActivityHistory {
   ) {
     const interval = new Map<MemoryBand, ActivityCell>();
     for (const sample of batch.samples) {
-      if (
-        (sample.kind !== "pc" &&
-          sample.kind !== "load" &&
-          sample.kind !== "store") ||
-        !Number.isFinite(sample.observed_at) ||
-        !Number.isSafeInteger(sample.count) ||
-        sample.count <= 0
-      )
-        continue;
-      const address = parseAddress(sample.page);
-      if (address === null) continue;
-      const band = rangeAt(bands, address);
-      const remaining = historyMs - Math.max(0, timestamp - sample.observed_at);
-      if (!band || remaining <= 0) continue;
+      const mark = this.pages.sample(sample, bands, timestamp);
+      if (!mark) continue;
+      const { band, end } = mark;
       let cell = interval.get(band);
       if (!cell) {
-        cell = { band, end: timestamp + remaining, pc: 0, load: 0, store: 0 };
+        cell = { band, end, pc: 0, load: 0, store: 0 };
         interval.set(band, cell);
         this.cells.push(cell);
       }
-      cell.end = Math.max(cell.end, timestamp + remaining);
+      cell.end = Math.max(cell.end, end);
       cell[sample.kind] += sample.count;
     }
     if (this.cells.length > maxCells)
@@ -60,6 +50,7 @@ export class ActivityHistory {
   }
 
   layout(bands: readonly MemoryBand[]) {
+    this.pages.layout(bands);
     this.cells = this.cells.filter((cell) => {
       const next = rangeAt(bands, cell.band.start);
       if (!next || !sameMapping(next, cell.band)) return false;
@@ -74,25 +65,19 @@ export class ActivityHistory {
       if (cell.end > now) this.cells[keep++] = cell;
     this.cells.length = keep;
   }
+}
 
-  description(band: MemoryBand) {
-    let pc = 0,
-      load = 0,
-      store = 0;
-    for (const cell of this.cells) {
-      if (cell.band !== band) continue;
-      pc += cell.pc;
-      load += cell.load;
-      store += cell.store;
-    }
-    if (!pc && !load && !store) return "";
-    return (
-      "\nSamples · 4 s   " +
-      [pc && `PC ×${pc}`, load && `Load ×${load}`, store && `Store ×${store}`]
-        .filter(Boolean)
-        .join(" · ")
-    );
-  }
+/** Use the same per-event expiry as the active page, thread and rate labels. */
+export function activityDescription(stats?: BandActivity) {
+  if (!stats) return "";
+  const { pcs: pc, loads: load, stores: store } = stats;
+  if (!pc && !load && !store) return "";
+  return (
+    "\nSamples · 4 s   " +
+    [pc && `PC ×${pc}`, load && `Load ×${load}`, store && `Store ×${store}`]
+      .filter(Boolean)
+      .join(" · ")
+  );
 }
 
 /** Slide along the local x axis, keeping the entire mark on the face. */

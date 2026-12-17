@@ -388,6 +388,19 @@ try {
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const chooseDepth = async mode => {
+      document.querySelector('#depth-key').click();
+      document.querySelector('#depth-options [value="'+mode+'"]').click();
+      await paint();
+    };
+    await chooseDepth('address');
+    const plot = document.querySelector('#inspector > #page-plot');
+    if (!plot || plot.getBoundingClientRect().bottom > scene.getBoundingClientRect().top + 1 ||
+        !second.matches('[aria-current]') || !rows[selected].isConnected || count !== reads())
+      throw Error('Narrow page offset view should show the pinned caller above the scene without a new read');
+    await chooseDepth('rss');
+    if (plot.parentElement.id !== 'lens' || !second.matches('[aria-current]') || count !== reads())
+      throw Error('Leaving the page offset view should restore the snapshot plot and retain the caller');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
       scene.style.maxHeight = width === '320px' ? '300px' : '';
@@ -690,7 +703,7 @@ try {
     send('process_scene',packet);
     send('process_scene',{...packet, captured_at:time-1});
     const next = {...target,live_samples:[context], maps_captured_at:target.maps_captured_at+1,
-      maps:[target.maps[0],{...target.maps[1], rss_bytes:128, swap_bytes:0}]};
+      maps:[{...target.maps[0],pss_bytes:64},{...target.maps[1], rss_bytes:128, swap_bytes:0}]};
     send('observation',next);
     await paint();
     const label = () => document.querySelector('.map-label.active').title;
@@ -710,12 +723,39 @@ try {
     canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX,clientY}));
     if (!viewport.querySelector('#pick').textContent.includes('Load ×7 · Store ×3'))
       throw Error('Hover should pick the same mapping as the projected PC');
+    const originalURL = location.href;
+    const chooseDepth = async (mode, expected, selector = '') => {
+      document.querySelector('#depth-key').click();
+      const button = document.querySelector('#depth-guide:popover-open button[value="'+mode+'"]');
+      button.click();
+      await paint();
+      const url = new URL(originalURL);
+      if (mode !== 'rss') url.searchParams.set('depth', mode);
+      const value = viewport.querySelector('.map-label.active'+selector+' small')?.textContent;
+      if (!value?.includes(expected) || button.getAttribute('aria-pressed') !== 'true' ||
+          document.querySelector('#depth-guide:popover-open') || location.href !== url.href ||
+          requests() !== before || !row('0x1080') || window.targetSources.at(-1) !== source)
+        throw Error('Unexpected ' + mode + ' depth, identity or selection: ' + value);
+    };
+    await chooseDepth('pages', '1 page');
+    await chooseDepth('threads', '1 thread', '.touched');
+    await chooseDepth('rate', '2.5 samples/s');
+    await chooseDepth('pss', 'PSS 64 B');
+    await chooseDepth('address', '+0 … +256 B', '.exposed');
+    await chooseDepth('rss', '256 B');
     send('process_scene',{...packet, captured_at:time+5000});
     await paint();
     send('observation',next);
     await paint();
     if (label().includes('Load ×') || requests() !== before || !row('0x1080'))
       throw Error('Delayed samples must expire without a memory request or a change in focus');
+    await chooseDepth('pages', '0 pages');
+    send('process_scene',{...packet, captured_at:time+5010, memory_activity:{...packet.memory_activity,
+      samples:[], load_threads:0, store_threads:0}});
+    await chooseDepth('rate', 'Unavailable');
+    if (!document.querySelector('#depth-key').textContent.includes('N/A'))
+      throw Error('Unsupported hardware must be distinct from an observed rate of zero');
+    await chooseDepth('rss', '256 B');
   })()`);
   const face = await evaluate<{
     x: number;

@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { createActivityMesh } from "../src/process/activity-mesh.js";
 import {
   ActivityHistory,
+  activityDescription,
   historyPosition,
   maxCells,
   samplingCoverage,
@@ -52,10 +53,14 @@ test("read, write and fresh PC samples share a four-second clock without countin
     { band: bands[0], load: 3, store: 4, pc: 0, end: 8040 + historyMs },
     { band: bands[1], load: 0, store: 0, pc: 2, end: 8045 + historyMs },
   ]);
-  expect(history.description(bands[0])).toContain("Load ×3 · Store ×4");
+  history.pages.update(8100);
+  expect(activityDescription(history.pages.byBand.get(bands[0]))).toContain(
+    "Load ×3 · Store ×4",
+  );
   history.record({ ...batch, samples: [] }, bands, 9000);
   history.expire(8040 + historyMs);
-  expect(history.description(bands[0])).toBe("");
+  history.pages.update(8040 + historyMs);
+  expect(activityDescription(history.pages.byBand.get(bands[0]))).toBe("");
   expect(history.cells).toHaveLength(1);
   history.expire(8045 + historyMs);
   history.record(batch, bands, 13000);

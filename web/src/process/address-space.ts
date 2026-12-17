@@ -1,4 +1,4 @@
-import type { PageFault, SmapsEntry } from "../shared/api-types.js";
+import type { SmapsEntry } from "../shared/api-types.js";
 import { bytes, Display } from "../shared/display.js";
 import { layoutMaps, parseAddress } from "../shared/memory-layout.js";
 
@@ -80,14 +80,19 @@ export function addressHeight(
 }
 
 export function addressAtHeight(band: MemoryBand, y: number) {
-  const { start, end, height } = band;
+  const { height } = band;
   const top = band.y + height;
-  if (start === end) return start;
-  if (y >= top) return start;
-  if (y <= top - height) return end - 1n;
+  return addressAtFraction(band, (top - y) / height);
+}
+
+export function addressAtFraction(
+  { start, end }: MemoryBand,
+  fraction: number,
+) {
+  if (start === end || fraction <= 0) return start;
+  if (fraction >= 1) return end - 1n;
   // Round to the nearest byte. Projecting a known address and flooring
   // the result can select the preceding byte due to floating point error.
-  const fraction = (top - y) / height;
   const scale = 2 ** 53;
   const offset = BigInt(Math.round(fraction * scale)) * (end - start);
   const address = start + (offset + BigInt(scale / 2)) / BigInt(scale);
@@ -137,16 +142,4 @@ export function mappingDescription(band: MemoryBand) {
   ]
     .filter(Boolean)
     .join("\n");
-}
-
-/** Use source-host time to age remote observations without comparing host clocks. */
-export function faultPulse(
-  fault: PageFault,
-  bands: readonly MemoryBand[],
-  timestamp: number,
-) {
-  const y = addressHeight(bands, fault.page);
-  const remaining = historyMs - Math.max(0, timestamp - fault.observed_at);
-  if (y === null || remaining <= 0) return null;
-  return { y, remaining, color: fault.major ? 0xffb352 : 0x5cf4ee };
 }

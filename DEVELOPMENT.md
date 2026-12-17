@@ -178,7 +178,9 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
 | [process/scene.ts](web/src/process/scene.ts) | Focused instruction plane, thread selection, connecting lines and camera gestures |
 | [process/instructions.ts](web/src/process/instructions.ts), [process/instruction-block.ts](web/src/process/instruction-block.ts) | Sample and memory window validation, selected instruction rows and mapping offsets |
-| [process/tower.ts](web/src/process/tower.ts) | Address overview, residency depth, mapping labels, picking and page fault pulses |
+| [process/tower.ts](web/src/process/tower.ts) | Address overview, layer geometry, mapping labels, picking and page fault pulses |
+| [process/depth.ts](web/src/process/depth.ts), [process/depth-picker.ts](web/src/process/depth-picker.ts) | Per-mapping measurements, depth scales, legend and URL selection |
+| [process/page-history.ts](web/src/process/page-history.ts), [process/page-plot.ts](web/src/process/page-plot.ts) | Per-page observations, distinct counts and the shared time × page offset plot |
 | [process/activity.ts](web/src/process/activity.ts), [process/activity-mesh.ts](web/src/process/activity-mesh.ts) | Bounded mapping history, sampling coverage and instanced activity marks |
 | [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread selection, names, IDs and sampling diagnostics |
 | [process/call-stack.ts](web/src/process/call-stack.ts) | Stack frame selection, source locations and inline callers |
@@ -211,7 +213,20 @@ The detail page resolves the PID and start time once and subscribes to `/api/pro
 
 The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Bright curves connect the selected mapping, stack frame and instruction. A faint curve links each visible unselected thread header to its sampled PC on the map when the address is known and mapped. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
 
-The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). The depth key opens a visual scale. Hovering over a slab shows the resident bytes and percentage. If RSS is unavailable the slab has only its base and the label omits the percentage.
+The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. **Depth** switches the measurement in place. The `depth` query parameter travels with the process identity. A switch reuses the scene stream, samples, selected thread, pinned caller and any snapshot without scheduling a read.
+
+| Mode | Depth beyond the base |
+|---|---|
+| `rss` (default) | Resident fraction of the mapping, linear from 0 to 100%. Missing RSS leaves the base and omits the percentage. |
+| `pss` | Proportional set size in bytes from `smaps`, with resident pages apportioned among their mappings. |
+| `pages` | Distinct pages observed in loads, stores or faults during the last four seconds. |
+| `threads` | Distinct TIDs in the same observations. Mint highlights the mappings touched by the selected thread. |
+| `rate` | Sum of sampled load and store counts over the last four seconds divided by four. Hardware coverage can be partial or unavailable. |
+| `address` | Offsets within each mapping from low at the front to high at the back. The exposed top plots time against offset. |
+
+Pages, threads, rate and PSS use a common logarithmic scale across mappings within each mode. Full depth corresponds to the largest measurement, with a minimum scale of 64 pages, 4 threads, 16 samples/s or 1 MiB respectively. The transform uses `log1p` with a 4 KiB unit for PSS. Labels show the actual measurement. A missing data source is distinct from a measured zero. PCs appear on the plot and contribute to none of these counts.
+
+The page offset view prefers a selected mapping or pinned frame. Otherwise it opens the mapping with the most observed pages when activity first arrives, falling back to the selected PC or first mapping. It keeps the layer open as samples change. Selecting a point on the exposed top reads at the corresponding mapping offset. The same canvas provides an enlarged view in the memory snapshot and above the scene on narrow, tall screens.
 
 The main thread is selected initially when present. Thread cards stay in the order they first appear. Selecting a card follows its PC and expands its stack in place. The column shifts up if the expanded card would extend below the scene. In live view, only the selected thread’s sample supplies instructions. The highlighted address and up to eight instructions on each side appear for both the live PC and pinned callers. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom. Shift-wheel and arrow keys pan vertically. With the scene focused, press `0` to restore the camera and resume live updates.
 
@@ -221,7 +236,7 @@ Automatic instruction rows use only the observation stream. Selecting a slab rea
 
 The front of each layer shows four seconds of activity. Marks move from right to left using source-host timestamps and the browser's monotonic clock. The side lights up on fresh samples. The browser groups samples by mapping and scene interval, keeping up to 2048 groups. Hovering a layer shows its recent sample counts. Exit freezes the last window. A change to a mapping's range, backing file, offset or permissions discards its history. RSS and Swap deltas compare the same mapping across consecutive `smaps` readings. Reclaim, unmapping, copy-on-write and other changes can all affect these measurements, so they cannot identify individual page transfers.
 
-The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. A dot marks the most recent fault at each page for each fault kind. Hovering a dot shows the contributing TIDs and sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The page history keeps up to 32,768 activity samples and 65,536 latest fault entries across batches. Repeated faults in a full observation and a scene update share an entry and expire on the source clock. Up to 2048 dots show the most recent fault at each page for each fault kind. This display limit does not affect depth totals. Hovering a dot shows the contributing TIDs and sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
 
 ##### Process detail verification entry points
 
@@ -230,6 +245,7 @@ The helper opens per-thread minor and major software perf events. A `page_faults
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
 | Mapping scale, address picking, snapshot formatting and stale reads | [process-memory.test.ts](web/tests/process-memory.test.ts) | `bash scripts/docker_test.sh web` |
 | Activity timing, 3D marks, sample counts, mapping replacement and RSS/Swap changes | [process-activity.test.ts](web/tests/process-activity.test.ts) | `bash scripts/docker_test.sh web` |
+| Depth modes, sample deduplication, coverage, expiry and page projection | [process-depth.test.ts](web/tests/process-depth.test.ts) | `bash scripts/docker_test.sh web` |
 | Space navigation, memory tower, thread cards, memory snapshots, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`

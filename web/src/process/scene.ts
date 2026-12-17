@@ -9,6 +9,7 @@ import { createMemoryInspector } from "./memory.js";
 import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
+import { createDepthPicker } from "./depth-picker.js";
 import { samplingCoverage } from "./activity.js";
 import { layoutMemory, type MemoryBand } from "./address-space.js";
 import {
@@ -19,7 +20,13 @@ import {
 
 export function createProcessScene(host: HTMLElement, remote: string | null) {
   const inspector = createMemoryInspector(host, remote, refreshFocus);
-  const tower = createTower(host, inspector.showBytes);
+  const picker = createDepthPicker((mode) => {
+    tower.setMode(mode);
+    pinned = undefined;
+    showPick(undefined);
+    dirty = true;
+  });
+  const tower = createTower(host, inspector.showBytes, picker.initial);
   const code = createInstructionBlock();
   let selectedTid: number | undefined;
   let pressedFrame: number | undefined;
@@ -61,12 +68,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const pick = host.querySelector<HTMLElement>("#pick")!;
   const status = host.querySelector<HTMLElement>("#scene-status")!;
   const coverage = document.getElementById("activity-coverage")!;
+  const depthCoverage = document.getElementById("depth-coverage")!;
   const loadKey = document.querySelector<HTMLElement>("#tower-legend .load")!;
   const storeKey = document.querySelector<HTMLElement>("#tower-legend .store")!;
   let activityLost = 0;
   function resetCoverage() {
     activityLost = 0;
+    picker.setSampling();
     coverage.textContent = "Waiting for activity samples from the host.";
+    depthCoverage.textContent = coverage.textContent;
     loadKey.classList.add("unavailable");
     storeKey.classList.add("unavailable");
   }
@@ -193,13 +203,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const batch = sample.memory_activity;
     tower.paintActivity(sample.page_faults, timestamp, batch);
     if (batch) activityLost += batch.lost;
+    picker.setSampling(!!(batch?.load_threads || batch?.store_threads));
     loadKey.classList.toggle("unavailable", !batch?.load_threads);
     storeKey.classList.toggle("unavailable", !batch?.store_threads);
     const message = batch
       ? samplingCoverage(batch) +
         (activityLost ? ` Lost samples · ${activityLost}` : "")
       : "This host provides page faults only.";
-    if (coverage.textContent !== message) coverage.textContent = message;
+    if (coverage.textContent !== message) {
+      coverage.textContent = message;
+      depthCoverage.textContent = message;
+    }
   }
   const canvas = tower.canvas;
   function pixelsPerUnit() {
@@ -281,6 +295,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       ? project(-stackWidth - gap, anchor)
       : undefined;
     tower.annotate(yaw, pitch, {
+      selectedTid,
+      threadCount: latestTarget?.observation?.threads.length ?? 0,
       pc: live.address,
       sp: inspector.stackPointer,
       selection: inspector.address,
@@ -575,6 +591,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       inspector.dispose();
       stackList.onscroll = null;
       tower.dispose();
+      picker.dispose();
       labels.domElement.remove();
       host.removeEventListener("contextmenu", contextMenu);
       window.removeEventListener("blur", clearPress);

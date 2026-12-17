@@ -30,6 +30,12 @@
         <aside id="lens" aria-label="Memory snapshot" hidden>
           <div class="lens-heading"><strong></strong><button id="close-lens" aria-label="Close memory snapshot">×</button></div>
           <div id="mapping-info"></div>
+          <figure id="page-plot">
+            <figcaption><span id="offset-name"></span><span id="offset-metric"></span></figcaption>
+            <div class="offset-scale"><span id="offset-end"></span><span>+0</span></div>
+            <canvas width="560" height="212" aria-label="Sampled page positions over the last four seconds"></canvas>
+            <div class="offset-time"><span>−4 s</span><span id="offset-time-end">now</span></div>
+          </figure>
           <form id="read-form">
             <input id="read-address" aria-label="Hexadecimal address" autocomplete="off" spellcheck="false" required>
             <button>Read</button>
@@ -41,7 +47,7 @@
       </div>
       <div id="tower-legend">
         <span>↓ Address</span><span>Height · log size</span>
-        <button id="depth-key" popovertarget="depth-guide">Depth · RSS / mapping size</button>
+        <button id="depth-key" popovertarget="depth-guide" aria-controls="depth-guide">Depth · RSS / size</button>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
         <span class="key heap">Heap</span><span class="key stack">Stack</span>
         <button id="activity-key" popovertarget="activity-guide">Last 4 s</button>
@@ -55,21 +61,14 @@
         <p><span class="key pc">PC</span> marks a fresh instruction pointer from a CPU or context switch sample.</p>
         <p><span class="key load">Load</span> and <span class="key store">Store</span> mark sampled reads and writes. Brighter marks mean more samples. Hardware captures only a fraction of all accesses.</p>
         <p><span class="key minor">Minor</span> and <span class="key major">Major</span> dots show page faults. Major faults can involve files or swap.</p>
+        <p>RSS and Swap changes compare two readings of the same mapping about five seconds apart.</p>
         <p id="activity-coverage"></p>
       </div>
       <div id="depth-guide" popover>
-        <strong>How much of this mapping is in RAM?</strong>
-        <p>Depth shows the resident fraction. For example, 50 MiB of RSS in a 100 MiB mapping adds half the maximum depth.</p>
-        <svg viewBox="0 0 312 64" aria-hidden="true">
-          <path fill="#5ddad4" d="M14 24l56 6 5-3-56-6z M112 24l56 6 20-12-56-6z M210 24l56 6 35-21-56-6z"/>
-          <path fill="#27767c" d="M70 30l5-3v9l-5 3z M168 30l20-12v9l-20 12z M266 30l35-21v9l-35 21z"/>
-          <path fill="#1b4d5e" d="M14 24l56 6v9l-56-6z M112 24l56 6v9l-56-6z M210 24l56 6v9l-56-6z"/>
-          <g fill="currentColor" text-anchor="middle">
-            <text x="44" y="58">0%</text><text x="150" y="58">50%</text><text x="256" y="58">100%</text>
-          </g>
-        </svg>
-        <p>A thin base keeps every mapping visible. If RSS is unavailable, the label omits the percentage.</p>
-        <p>RSS and Swap changes compare two readings of the same mapping about five seconds apart. A drop in RSS can have many causes, including reclaiming file-backed pages.</p>
+        <h2 id="depth-title">Mapping depth</h2>
+        <div id="depth-options" role="group" aria-labelledby="depth-title"></div>
+        <p>Pages, threads and sample rate cover 4 seconds. These three and PSS use a log scale above a thin base.</p>
+        <p id="depth-coverage"></p>
       </div>
     </section>
   </main>
