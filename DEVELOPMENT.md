@@ -178,11 +178,12 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 | [process/data.ts](web/src/process/data.ts) | URL PID/start-time validation, identity resolution, detail SSE lifecycle and stale-notification rejection |
 | [process/scene.ts](web/src/process/scene.ts) | Focused instruction plane, thread selection, connecting lines and camera gestures |
 | [process/instructions.ts](web/src/process/instructions.ts), [process/instruction-block.ts](web/src/process/instruction-block.ts) | Sample and memory window validation, selected instruction rows and mapping offsets |
-| [process/tower.ts](web/src/process/tower.ts) | Address overview, residency depth, mapping labels, picking and page fault pulses |
+| [process/tower.ts](web/src/process/tower.ts) | Address overview, layer geometry, mapping labels, picking and page fault pulses |
+| [process/page-history.ts](web/src/process/page-history.ts), [process/page-plot.ts](web/src/process/page-plot.ts) | Page activity and the time × page offset texture for the open layer |
 | [process/activity.ts](web/src/process/activity.ts), [process/activity-mesh.ts](web/src/process/activity-mesh.ts) | Bounded mapping history, sampling coverage and instanced activity marks |
 | [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread selection, names, IDs and sampling diagnostics |
 | [process/call-stack.ts](web/src/process/call-stack.ts) | Stack frame selection, source locations and inline callers |
-| [process/memory.ts](web/src/process/memory.ts) | On-demand memory snapshots, identity checks and hex formatting |
+| [process/memory.ts](web/src/process/memory.ts) | Pinned caller instructions, identity checks and read cancellation |
 | [process/address-space.ts](web/src/process/address-space.ts) | Virtual address mapping and compressed tower layout |
 | [space/index.html](web/space/index.html), [space/style.css](web/src/space/style.css), [space/app.ts](web/src/space/app.ts) | `/` and `/space` HTML/CSS and startup; `app.ts` connects data, scene, and interaction components; Vite bundles `space/app.ts` |
 | [space/types.ts](web/src/space/types.ts), [space/contracts.ts](web/src/space/contracts.ts) | Shared layout/activity/selection/rendering data types and component input/callback contracts |
@@ -209,28 +210,31 @@ TypeScript build settings are in [tsconfig.json](web/tsconfig.json), commands in
 
 The detail page resolves the PID and start time once and subscribes to `/api/processes/events` for the pinned identity. Page-cache restoration preserves that identity. The Space link keeps the observed host. Choosing another host opens its Space view. Exit closes the stream and keeps the final scene.
 
-The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Bright curves connect the selected mapping, stack frame and instruction. A faint curve links each visible unselected thread header to its sampled PC on the map when the address is known and mapped. The right column shows one block for the focused frame. A memory dump replaces that column on desktop and opens over the scene on narrow screens.
+The memory map stays on the left while the call stack in the center and disassembly on the right zoom and pan together. Bright curves connect the selected mapping, stack frame and instruction. A faint curve links each visible unselected thread header to its sampled PC on the map when the address is known and mapped. The right column shows one block for the focused frame.
 
-The tower orders mappings by increasing address from top to bottom. Height grows logarithmically with mapping size. Color indicates mapping type. Depth beyond the base represents the resident fraction (RSS divided by mapping size). The depth key opens a visual scale. Hovering over a slab shows the resident bytes and percentage. If RSS is unavailable the slab has only its base and the label omits the percentage.
+The tower orders mappings by increasing address from top to bottom. Color indicates mapping type. Height and depth grow logarithmically with virtual mapping size. The largest mapping reaches full depth. Depth above the base scales with `log1p(mapping bytes / 4096)`. Within a layer, addresses increase linearly from front to back. The top texture and pointer hit testing use the same fraction of the mapping.
+
+The tower opens the mapping with the most distinct pages observed in loads, stores or faults when activity first arrives. Until then it uses the current PC or the first mapping. Selecting a layer, its label or a caller opens that mapping. The layer stays open as samples arrive. Exploring the tower leaves the stack and instructions in place and sends no memory requests.
 
 The main thread is selected initially when present. Thread cards stay in the order they first appear. Selecting a card follows its PC and expands its stack in place. The column shifts up if the expanded card would extend below the scene. In live view, only the selected thread’s sample supplies instructions. The highlighted address and up to eight instructions on each side appear for both the live PC and pinned callers. Drag to rotate, right-drag or Shift-drag to pan, and use the wheel or pinch to zoom. Shift-wheel and arrow keys pan vertically. With the scene focused, press `0` to restore the camera and resume live updates.
 
 The stack scrolls independently, with the innermost frame first. Each entry shows its frame number, function, relative offset, mapping, source location and inline callers when known. An unresolved frame uses the mapping name and offset from the mapping start when available. Selecting a caller pins the displayed stack and highlights the instruction at its return address. If the block is too tall for the scene, it scrolls independently and opens centered on the highlight. Frame #0, Live or Escape resumes the latest sample.
 
-Automatic instruction rows use only the observation stream. Selecting a slab reads from the address at the hit point. Labels use the start unless marked with a specific address (PC, SP, frame number or Read). Selecting the label for a pinned caller reuses its snapshot. Each read requests up to 256 bytes starting at the selected address on the pinned process and host. Only caller selections also request preceding instructions. The snapshot shows a hex dump and linear disassembly for executable mappings when available. Read accepts a mapped hex address. Escape or the close button dismisses the dump. Changing selections cancels pending reads. Exit, identity changes and mapping replacement invalidate the snapshot.
+Live instructions come from the observation stream. Selecting a caller requests an instruction window for that process, host and mapping with `instruction_context=true`. A new frame or thread selection cancels pending reads. Exit, identity changes and mapping replacement invalidate the pinned frame.
 
 The front of each layer shows four seconds of activity. Marks move from right to left using source-host timestamps and the browser's monotonic clock. The side lights up on fresh samples. The browser groups samples by mapping and scene interval, keeping up to 2048 groups. Hovering a layer shows its recent sample counts. Exit freezes the last window. A change to a mapping's range, backing file, offset or permissions discards its history. RSS and Swap deltas compare the same mapping across consecutive `smaps` readings. Reclaim, unmapping, copy-on-write and other changes can all affect these measurements, so they cannot identify individual page transfers.
 
-The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. A dot marks the most recent fault at each page for each fault kind. Hovering a dot shows the contributing TIDs and sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
+The helper opens per-thread minor and major software perf events. A `page_faults` batch carries at most 1024 distinct (TID, page, kind) entries with counts and last-observed Unix milliseconds. The page history keeps up to 32,768 activity samples and 65,536 latest fault entries across batches. Repeated faults in a full observation and a scene update share an entry and expire on the source clock. Up to 2048 dots show the most recent fault at each page for each fault kind. The open layer retains observations beyond this dot limit. Hovering a dot shows the contributing TIDs and sample counts. Full observations update thread cards, the memory tower, sampled PC connectors and sampling diagnostics.
 
 ##### Process detail verification entry points
 
 | Coverage | Test source | Command |
 |---|---|---|
 | Detail identity validation and SSE lifecycle | [page-data.test.ts](web/tests/page-data.test.ts), in-source tests in [process/data.ts](web/src/process/data.ts) | `bash scripts/docker_test.sh web` |
-| Mapping scale, address picking, snapshot formatting and stale reads | [process-memory.test.ts](web/tests/process-memory.test.ts) | `bash scripts/docker_test.sh web` |
+| Mapping scale, address picking, caller context and stale reads | [process-memory.test.ts](web/tests/process-memory.test.ts) | `bash scripts/docker_test.sh web` |
 | Activity timing, 3D marks, sample counts, mapping replacement and RSS/Swap changes | [process-activity.test.ts](web/tests/process-activity.test.ts) | `bash scripts/docker_test.sh web` |
-| Space navigation, memory tower, thread cards, memory snapshots, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
+| Layer depth, sample deduplication, expiry and page projection | [process-depth.test.ts](web/tests/process-depth.test.ts) | `bash scripts/docker_test.sh web` |
+| Space navigation, memory tower, thread cards, caller instructions, stack layout, mobile, page cache/exit | [browser.ts](web/tests/browser/browser.ts) | `bash scripts/docker_test.sh browser` after [browser test preparation](#browser-tests) |
 
 #### SPACE `/` and `/space`
 
@@ -356,7 +360,7 @@ Missing or malformed identity queries return 400. PID must be a positive integer
 
 The memory window endpoint is available on a normal server and through agents that advertise memory window support. The range parameters are `0x`-prefixed virtual addresses. The mapping bounds must match the live mapping, and the returned bytes never extend past its end. Reads are best effort while the process is running. The response reports `read_error` for a partial read and `decode_error` for an unsupported architecture or a decode that stops early. The executable header determines the decoder (x86-64 or AArch64). Linear decoding starts at the supplied address.
 
-With `instruction_context=true`, an executable mapping can also supply up to eight `previous_instructions` ending at the selected address. The helper reads up to 120 preceding bytes inside the same mapping and validates the mapping and process identity around both reads. A missing or incomplete prefix leaves the forward decode and hex dump intact. Agents that support memory reads but lack the context option return the forward window alone.
+With `instruction_context=true`, an executable mapping can also supply up to eight `previous_instructions` ending at the selected address. The helper reads up to 120 preceding bytes inside the same mapping and validates the mapping and process identity around both reads. A missing or incomplete prefix leaves the forward decode and returned bytes intact. Agents that support memory reads but lack the context option return the forward window alone.
 
 Access follows the same HTTP policy as the rest of the inspector. Memory window bytes can contain secrets and are returned only in the on-demand response with `Cache-Control: no-store`. A privacy-mode hub or agent rejects memory requests before acquisition. Older agents continue serving observations without memory window support.
 

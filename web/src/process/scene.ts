@@ -5,7 +5,7 @@ import {
   CSS3DRenderer,
 } from "three/addons/renderers/CSS3DRenderer.js";
 import type { ProcessSceneSample, Target } from "../shared/api-types.js";
-import { createMemoryInspector } from "./memory.js";
+import { createFrameInspector } from "./memory.js";
 import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
@@ -18,8 +18,8 @@ import {
 } from "./instructions.js";
 
 export function createProcessScene(host: HTMLElement, remote: string | null) {
-  const inspector = createMemoryInspector(host, remote, refreshFocus);
-  const tower = createTower(host, inspector.showBytes);
+  const inspector = createFrameInspector(remote, refreshFocus);
+  const tower = createTower(host, openLayer);
   const code = createInstructionBlock();
   let selectedTid: number | undefined;
   let pressedFrame: number | undefined;
@@ -33,7 +33,10 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   labels.domElement.className = "labels";
   host.append(labels.domElement);
   const annotations = new THREE.Scene();
-  const threadsView = createThreadColumn(focus, inspector.inspect);
+  const threadsView = createThreadColumn(focus, (address, index) => {
+    openLayer(address);
+    void inspector.inspect(address, index);
+  });
   const { threadColumn, cards, stackList } = threadsView;
   stackList.onscroll = code.rows.onscroll = () => {
     dirty = true;
@@ -72,6 +75,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   resetCoverage();
   const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  function openLayer(address: bigint) {
+    tower.selectLayer(address);
+    pinned = undefined;
+    showPick(undefined);
+    dirty = true;
+  }
   function refreshFocus() {
     const target = latestTarget;
     if (target) {
@@ -112,7 +121,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const width = host.clientWidth,
       height = host.clientHeight;
     if (!width || !height) return;
-    // Use the same right column for the code block and memory snapshot.
     const narrow = width < 760;
     const left = Math.round(width * (narrow ? 0.125 : 0.27));
     const right = width - Math.round(width * 0.015);
@@ -120,7 +128,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     codeCenter = right - codeWidth / 2;
     gap = Math.round(width * 0.045);
     stackWidth = right - codeWidth - gap - left;
-    host.style.setProperty("--code-left", right - codeWidth + "px");
     host.style.setProperty("--code-width", codeWidth + "px");
     threadColumn.style.left = -(stackWidth + gap) + "px";
     threadColumn.style.width = stackWidth + "px";
@@ -234,8 +241,19 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       y: ((1 - p.y) * host.clientHeight) / 2,
     };
   }
+
+  function visibleFrameCenter() {
+    const row = stackList.querySelector<HTMLElement>("[aria-current]");
+    if (!row) return;
+    // A wrapped frame can extend beyond the stack after resizing or scrolling.
+    const y = row.offsetTop - stackList.scrollTop;
+    const top = Math.max(0, y);
+    const bottom = Math.min(stackList.clientHeight, y + row.offsetHeight);
+    if (top < bottom) return stackList.offsetTop + (top + bottom) / 2;
+  }
+
   function paintInstructionView() {
-    const { frame, showingBytes } = inspector;
+    const { frame } = inspector;
     const panel = cards.get(String(selectedTid));
     if (panel) {
       // Allow for wrapped headings before measuring the expanded stack.
@@ -265,25 +283,22 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       const pc = sampledPC(sample);
       if (pc !== null) threads.push({ ...point, pc });
     }
-    const row = stackList.querySelector<HTMLElement>("[aria-current]");
-    const rowY =
-      row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;
-    const visible = rowY != null && rowY >= 0 && rowY <= stackList.clientHeight;
+    const rowY = visibleFrameCenter();
     const anchor =
-      panel && (visible || !frame)
+      panel && (rowY !== undefined || !frame)
         ? top +
           panel.offsetTop +
-          (visible ? panel.clientTop + stackList.offsetTop + rowY : 20)
+          (rowY !== undefined ? panel.clientTop + rowY : 20)
         : undefined;
     const codeY = code.position(frame ? (anchor ?? 0) : 0, host.clientHeight);
-    const attached = anchor !== undefined && !showingBytes;
+    const attached = anchor !== undefined;
     const destination = attached
       ? project(-stackWidth - gap, anchor)
       : undefined;
     tower.annotate(yaw, pitch, {
       pc: live.address,
       sp: inspector.stackPointer,
-      selection: inspector.address,
+      selection: frame?.address,
       destination,
       frameIndex: frame?.index,
       threads,
@@ -315,7 +330,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function wheelInstructions(event: WheelEvent) {
     if (
       event.target instanceof Element &&
-      event.target.closest("#lens,.stack-list,.instruction-rows.scrollable")
+      event.target.closest(".stack-list,.instruction-rows.scrollable")
     )
       return;
     event.preventDefault();
@@ -414,7 +429,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (
       !(event.target instanceof Element) ||
       event.target.closest(
-        "#lens,.map-label,.stack-list,.instruction-rows.scrollable",
+        ".map-label,.stack-list,.instruction-rows.scrollable",
       )
     )
       return;
@@ -457,13 +472,10 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     cancelDrag();
     if (!click) return;
     // Pointer capture retargets pointerup to the host. Only a visible
-    // part of the canvas can initiate a mapping read.
+    // part of the canvas can select a mapping.
     const element = document.elementFromPoint(event.clientX, event.clientY);
     pinned = element === canvas ? tower.hit(event) : undefined;
-    if (pinned?.address !== undefined) {
-      inspector.showBytes(pinned.address);
-      pinned = undefined;
-    } else if (!pinned && inspector.showingBytes) inspector.close();
+    if (pinned?.address !== undefined) return openLayer(pinned.address);
     showPick(pinned);
     if (pinned?.tid !== undefined) focus(pinned.tid);
   };

@@ -1,12 +1,12 @@
 import { test, expect } from "vitest";
 import {
-  faultPulse,
   layoutMemory,
   addressHeight,
   mappingDescription,
   towerHeight,
 } from "../src/process/address-space.js";
 import { layoutMaps } from "../src/shared/memory-layout.js";
+import { PageHistory } from "../src/process/page-history.js";
 import { memoryMap } from "./support/fixtures.js";
 
 test("PCs, callers and faults share ordered half-open bands above the safe integer range", () => {
@@ -59,17 +59,31 @@ test("SPACE and detail share a scale, with mapping details and co-located thread
     count: 3,
     observed_at: 1000,
   };
-  expect(faultPulse(sample, bands, 1050)).toEqual({
-    y: addressHeight(bands, sample.page),
-    color: 0xffb352,
-    remaining: 3950,
-  });
+  const history = new PageHistory();
+  history.recordFaults(
+    {
+      pages: [
+        sample,
+        { ...sample, major: false, tid: 7 },
+        { ...sample, page: "0x3000" },
+      ],
+      lost: 0,
+      unavailable_threads: 0,
+    },
+    bands,
+    1050,
+  );
+  history.update(1050);
   expect(
-    faultPulse({ ...sample, major: false, tid: 7 }, bands, 1050),
-  ).toMatchObject({
-    y: addressHeight(bands, sample.page),
-    color: 0x5cf4ee,
-  });
-  expect(faultPulse(sample, bands, 5000)).toBeNull();
-  expect(faultPulse({ ...sample, page: "0x3000" }, bands, 1050)).toBeNull();
+    history.dots.map(({ latest }) => [
+      latest.kind,
+      latest.end - 1050,
+      latest.band.y + latest.band.height * (1 - latest.fraction),
+    ]),
+  ).toEqual([
+    ["major", 3950, addressHeight(bands, sample.page)],
+    ["minor", 3950, addressHeight(bands, sample.page)],
+  ]);
+  history.update(5000);
+  expect(history.dots).toHaveLength(0);
 });

@@ -1,26 +1,25 @@
 import * as THREE from "three";
 import type { MemoryActivity, PageFaultBatch } from "../shared/api-types.js";
 import { bytes, Display } from "../shared/display.js";
-import { parseAddress, regionColor } from "../shared/memory-layout.js";
+import { regionColor } from "../shared/memory-layout.js";
 import {
   createActivityMesh,
   updateActivityInstances,
 } from "./activity-mesh.js";
-import { historyPosition } from "./activity.js";
+import { activityDescription, historyPosition } from "./activity.js";
 import {
   addressAtHeight,
   addressHeight,
-  faultPulse,
+  addressAtFraction,
   historyMs,
   mappingDescription,
   rangeAt,
-  residency,
-  residentPercent,
   sameMapping,
-  usageChange,
   type MemoryBand,
 } from "./address-space.js";
 import { hex, mapName } from "./memory.js";
+import { createPagePlot } from "./page-plot.js";
+import { maxDots } from "./page-history.js";
 
 const baseDepth = 0.18;
 
@@ -44,13 +43,22 @@ export function overviewBands(
     return { ...b, y, height };
   });
 }
-interface FaultPulse {
-  page: string;
-  band: MemoryBand;
-  major: boolean;
-  y: number;
-  color: number;
-  threads: Map<number, { end: number; count: number; observedAt: number }>;
+
+/** Virtual length controls total depth. Offsets on each layer use a linear scale. */
+export function layerDepthScale(bands: readonly MemoryBand[], side: number) {
+  const largest = bands.reduce(
+    (size, b) => Math.max(size, Number(b.end - b.start)),
+    1,
+  );
+  const unit = Math.log1p(largest / 4096);
+  return (band: MemoryBand) =>
+    side *
+    (baseDepth + Math.log1p(Number(band.end - band.start) / 4096) / unit);
+}
+
+interface Layer extends MemoryBand {
+  index: number;
+  baseY: number;
 }
 
 /** CSS pixel coordinates relative to the top-left of the process scene. */
@@ -63,7 +71,7 @@ export interface ScreenPoint {
 export interface TowerAnnotations {
   pc?: bigint;
   sp: bigint | null;
-  /** A pinned frame or memory read overrides the selected thread's live PC. */
+  /** A pinned frame overrides the selected thread's live PC. */
   selection?: bigint;
   destination?: ScreenPoint;
   frameIndex?: number;
@@ -73,7 +81,7 @@ export interface TowerAnnotations {
 
 export function createTower(
   host: HTMLElement,
-  inspect: (address: bigint) => void,
+  openLayer: (address: bigint) => void,
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -90,7 +98,6 @@ export function createTower(
     roughness: 0.58,
     metalness: 0.14,
   });
-  const pulses = new Map<string, FaultPulse>();
   const activity = createActivityMesh(world, geometry);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let frozenAt: number | undefined;
@@ -99,7 +106,11 @@ export function createTower(
   const pulseMaterial = new THREE.MeshBasicMaterial();
   // Camera-facing discs give even small dots a circular hit area at every angle.
   const pulseGeometry = new THREE.CircleGeometry(1, 10);
-  const pulseMesh = new THREE.InstancedMesh(pulseGeometry, pulseMaterial, 2048);
+  const pulseMesh = new THREE.InstancedMesh(
+    pulseGeometry,
+    pulseMaterial,
+    maxDots,
+  );
   pulseMesh.count = 0;
   pulseMesh.frustumCulled = false;
   world.add(pulseMesh);
@@ -111,44 +122,59 @@ export function createTower(
   const path = trace.querySelector("#map-link")!;
   const dot = trace.querySelector("circle")!;
   let mesh: THREE.InstancedMesh | undefined;
-  let bands: MemoryBand[] = [];
-  let source: readonly MemoryBand[] | undefined;
-  let changes: MemoryBand[] = [];
-  let changing: number[] = [];
-  let changedAt = 0,
-    progress = 1;
+  const plot = createPagePlot(world);
+  const pages = activity.history.pages;
+  let bands: Layer[] = [];
+  let depth = layerDepthScale([], 0);
+  let exposed: Layer | undefined;
+  let followed: Layer | undefined;
+  let awaitingActivity = true;
   let narrow = false,
     width = 0,
     height = 0,
-    side = 0;
+    side = 0,
+    clearance = 0;
   const transform = new THREE.Matrix4();
-  function depth(band: MemoryBand) {
-    const fraction = residency(band) ?? 0;
-    const delta = (band.rssDelta ?? 0) / Number(band.end - band.start);
-    return (
-      side *
-      (baseDepth +
-        THREE.MathUtils.clamp(fraction - delta * (1 - progress), 0, 1))
-    );
+  const tint = new THREE.Color();
+  // Hold the first PC steady until data accesses, faults or an explicit
+  // selection identify a layer. Moving PCs must not shift the whole tower.
+  function unfold(focus?: Layer) {
+    followed ??= focus;
+    if (awaitingActivity && pages.byBand.size) {
+      let largest = 0;
+      for (const b of bands) {
+        const count = pages.byBand.get(b)?.pages.size ?? 0;
+        if (count > largest) {
+          largest = count;
+          followed = b;
+          awaitingActivity = false;
+        }
+      }
+    }
+    const next = followed ?? bands[0];
+    if (next === exposed) return;
+    exposed = next;
+    if (!exposed || !mesh) return;
+    for (const b of bands) {
+      b.y = b.baseY + (b.index < exposed.index ? 0.5 : -0.5) * clearance;
+      const d = depth(b);
+      mesh.setMatrixAt(
+        b.index,
+        transform
+          .makeScale(side, b.height, d)
+          .setPosition(0, b.y + b.height / 2, -d / 2),
+      );
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.boundingSphere = null;
   }
-  function setBand(index: number) {
-    const b = bands[index],
-      d = depth(b);
-    mesh!.setMatrixAt(
-      index,
-      transform
-        .makeScale(side, b.height, d)
-        .setPosition(0, b.y + b.height / 2, -d / 2),
-    );
-  }
+
   function layout(maps: readonly MemoryBand[]) {
     const hostWidth = host.clientWidth;
     height = host.clientHeight;
     narrow = hostWidth < 760;
     side = Math.min(hostWidth * (narrow ? 0.064 : 0.088), height * 0.21);
     const x = hostWidth * (narrow ? 0.052 : 0.165);
-    // Cover the furthest corner at any rotation, plus room for the fault
-    // dots. The rest of the scene is rendered by CSS and SVG.
     width = Math.ceil(x + side * Math.hypot(0.5, 1 + baseDepth) + 4);
     if (
       width !== renderer.domElement.clientWidth ||
@@ -160,42 +186,29 @@ export function createTower(
     camera.top = height / 2;
     camera.bottom = -height / 2;
     camera.updateProjectionMatrix();
-    bands = overviewBands(maps, height - Math.max(50, side * 0.9));
-    const magnitude = (b: MemoryBand) =>
-      Math.max(Math.abs(b.rssDelta ?? 0), Math.abs(b.swapDelta ?? 0));
-    changes = bands
-      .filter((b) => b.rssDelta || b.swapDelta)
-      .sort((a, b) => magnitude(b) - magnitude(a));
-    if (maps !== source) {
-      source = maps;
-      changedAt = performance.now();
-      changing = reducedMotion.matches
-        ? []
-        : bands.flatMap((b, i) => (b.rssDelta ? [i] : []));
-      progress = changing.length ? 0 : 1;
+    clearance = side * 1.28 + 8;
+    bands = overviewBands(
+      maps,
+      Math.max(1, height - Math.max(50, side * 0.9) - clearance),
+    ).map((band, index) => ({ ...band, index, baseY: band.y }));
+    depth = layerDepthScale(bands, side);
+    if (followed) {
+      const next = rangeAt(bands, followed.start);
+      followed = next && sameMapping(followed, next) ? next : undefined;
     }
+    if (!followed) awaitingActivity = true;
+    exposed = undefined;
     activity.history.layout(bands);
     if (mesh) {
       world.remove(mesh);
       mesh.dispose();
     }
     mesh = new THREE.InstancedMesh(geometry, material, bands.length);
-    for (const [i, band] of bands.entries()) {
-      setBand(i);
-      mesh.setColorAt(i, new THREE.Color(regionColor(band.map)));
-    }
     world.add(mesh);
-    for (const [key, pulse] of pulses) {
-      const y = addressHeight(bands, pulse.page);
-      const band = rangeAt(bands, pulse.band.start);
-      if (y === null || !band || !sameMapping(band, pulse.band))
-        pulses.delete(key);
-      else {
-        pulse.y = y;
-        pulse.band = band;
-      }
-    }
+    for (const b of bands)
+      mesh.setColorAt(b.index, tint.setHex(regionColor(b.map)));
   }
+
   function project(x: number, y: number) {
     const p = new THREE.Vector3(x, y, 0).project(camera);
     return { x: ((p.x + 1) * width) / 2, y: ((1 - p.y) * height) / 2 };
@@ -210,7 +223,16 @@ export function createTower(
     pitch: number,
     { pc, sp, selection, destination, frameIndex, threads }: TowerAnnotations,
   ) {
-    camera.rotation.set(-pitch - 0.25, yaw + 0.54, 0, "YXZ");
+    pages.update((frozenAt ?? performance.now()) + hostOffset);
+    const active = selection ?? pc;
+    const focus = active !== undefined ? rangeAt(bands, active) : undefined;
+    unfold(focus);
+    camera.rotation.set(
+      -THREE.MathUtils.clamp(pitch + 0.51, 0.3, 0.61),
+      THREE.MathUtils.clamp(yaw + 0.46, -0.7, 0.78),
+      0,
+      "YXZ",
+    );
     camera.position.set(0, 0, 2000).applyQuaternion(camera.quaternion);
     camera.updateMatrixWorld();
     // Paint all background curves in one stroke so shared PCs stay faint.
@@ -225,7 +247,6 @@ export function createTower(
     if (links) threadLinks.setAttribute("d", links);
     else threadLinks.removeAttribute("d");
 
-    const active = selection ?? pc;
     const y = addressHeight(bands, active);
     trace.style.display = y === null ? "none" : "";
     if (y !== null) {
@@ -260,16 +281,14 @@ export function createTower(
         end.textContent = frozenAt === undefined ? "now" : "end";
       }
     }
-    const focus = active !== undefined ? rangeAt(bands, active) : undefined;
     const stack = sp !== null ? rangeAt(bands, sp) : undefined;
     const used: number[] = [];
-    const keep = new Set<string>();
+    const labelled = new Set<Layer>();
     const existing = new Map(
       Array.from(labels.querySelectorAll("button"), (el) => [el.value, el]),
     );
-    function label(b: MemoryBand, anchor?: bigint, marker?: string) {
-      const value = hex(b.start);
-      if (keep.has(value)) return;
+    function label(b: Layer, anchor?: bigint, marker?: string) {
+      if (labelled.has(b)) return;
       const at = anchor !== undefined ? addressHeight(bands, anchor) : null;
       const p = project(-side / 2, at ?? b.y + b.height / 2);
       if (
@@ -279,7 +298,7 @@ export function createTower(
       )
         return;
       used.push(p.y);
-      keep.add(value);
+      const value = hex(b.start);
       let el = existing.get(value);
       if (!el) {
         el = document.createElement("button");
@@ -291,12 +310,11 @@ export function createTower(
         );
         labels.append(el);
       }
-      el.onclick = () => inspect(anchor ?? b.start);
-      const describe = () =>
-        mappingDescription(b) + activity.history.description(b);
-      el.title = describe();
+      existing.delete(value);
+      labelled.add(b);
+      el.onclick = () => openLayer(b.start);
       el.onmouseenter = () => {
-        el.title = describe();
+        el.title = describe(b);
       };
       el.style.top = p.y + "px";
       el.style.width = Math.max(32, p.x - 22) + "px";
@@ -305,143 +323,94 @@ export function createTower(
         "#" + regionColor(b.map).toString(16).padStart(6, "0"),
       );
       el.classList.toggle("active", b === focus);
-      const percent = residentPercent(b);
+      el.classList.toggle("exposed", b === exposed);
+      el.setAttribute("aria-pressed", String(b === exposed));
       const title = (marker ? marker + " · " : "") + mapName(b);
-      const change = usageChange(b);
-      el.classList.toggle("changed", !!change);
-      const detail =
-        (change ||
-          Display.permissions(b.map) + "  " + bytes(Number(b.end - b.start))) +
-        (percent === null || b.swapDelta ? "" : "  " + percent);
       if (el.children[0].textContent !== title)
         el.children[0].textContent = title;
+      const size = bytes(Number(b.end - b.start));
+      const detail =
+        b === exposed
+          ? "+0 … +" + size
+          : Display.permissions(b.map) + "  " + size;
       if (el.children[1].textContent !== detail)
         el.children[1].textContent = detail;
+      el.title = describe(b);
     }
     if (focus)
-      label(
-        focus,
-        active,
-        frameIndex !== undefined
-          ? "#" + frameIndex
-          : selection === undefined
-            ? "PC"
-            : "Read",
-      );
+      label(focus, active, frameIndex !== undefined ? "#" + frameIndex : "PC");
+    if (exposed) label(exposed);
     if (stack) label(stack, sp!, "SP");
-    // Reserve scarce label space for changes, largest first.
-    for (const b of changes) label(b);
     for (const b of bands)
       if (b.map.pathname === "[heap]" || b.map.executable) label(b);
     for (const b of bands) label(b);
-    for (const [value, el] of existing) if (!keep.has(value)) el.remove();
+    for (const el of existing.values()) el.remove();
   }
+
+  function describe(b: Layer) {
+    return mappingDescription(b) + activityDescription(pages.byBand.get(b));
+  }
+
   function paintActivity(
     faults: PageFaultBatch | undefined,
     capturedAt: number,
     batch?: MemoryActivity,
   ) {
-    // Advance in source-host time even between packets. A delayed burst must
-    // not restart four seconds of history for samples that already expired.
+    // Age delayed samples using the source clock even between packets.
     const now = performance.now();
     hostOffset = Math.max(hostOffset, capturedAt - now);
     const timestamp = now + hostOffset;
     if (batch) activity.history.record(batch, bands, timestamp);
-    for (const f of faults?.pages ?? []) {
-      const sample = faultPulse(f, bands, timestamp);
-      if (!sample) continue;
-      const key = `${f.page}/${f.major}`;
-      let pulse = pulses.get(key);
-      if (!pulse) {
-        const address = parseAddress(f.page);
-        const band = address !== null && rangeAt(bands, address);
-        if (!band) continue;
-        pulse = {
-          page: f.page,
-          band,
-          major: f.major,
-          y: sample.y,
-          color: sample.color,
-          threads: new Map(),
-        };
-        if (pulses.size >= pulseMesh.instanceMatrix.count)
-          pulses.delete(pulses.keys().next().value!);
-        pulses.set(key, pulse);
-      }
-      const prior = pulse.threads.get(f.tid);
-      // Full observations can repeat a fault already delivered in a scene sample.
-      if (prior && prior.observedAt > f.observed_at) continue;
-      pulse.threads.set(f.tid, {
-        observedAt: f.observed_at,
-        count:
-          prior?.observedAt === f.observed_at
-            ? Math.max(prior.count, f.count)
-            : f.count,
-        end:
-          prior?.observedAt === f.observed_at
-            ? prior.end
-            : timestamp + sample.remaining,
-      });
-    }
+    if (faults) pages.recordFaults(faults, bands, timestamp);
   }
 
-  const visible: FaultPulse[] = [];
   const position = new THREE.Vector3(),
     scale = new THREE.Vector3(),
     color = new THREE.Color();
   function render() {
     renderedAt = performance.now();
-    const now = frozenAt ?? renderedAt;
-    if (changing.length && mesh) {
-      const t =
-        frozenAt !== undefined || reducedMotion.matches
-          ? 1
-          : Math.min(1, (now - changedAt) / 700);
-      progress = 1 - (1 - t) ** 3;
-      for (const i of changing) setBand(i);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.boundingSphere = null;
-      if (t === 1) changing = [];
-    }
-    const sourceTime = now + hostOffset;
+    const sourceTime = (frozenAt ?? renderedAt) + hostOffset;
+    pages.update(sourceTime);
+    plot.draw(
+      exposed,
+      exposed && pages.byBand.get(exposed),
+      sourceTime,
+      side,
+      exposed ? depth(exposed) : 0,
+    );
     activity.draw(
       sourceTime,
       side,
       (Math.sign(camera.position.x) * side) / 2,
       depth,
     );
-    visible.length = 0;
-    for (const [key, pulse] of pulses) {
-      let end = 0;
-      for (const [tid, observation] of pulse.threads) {
-        if (observation.end <= sourceTime) pulse.threads.delete(tid);
-        else end = Math.max(end, observation.end);
-      }
-      if (!end) {
-        pulses.delete(key);
-        continue;
-      }
+    const dots = pages.dots;
+    for (let i = 0; i < dots.length; i++) {
+      const { latest } = dots[i];
+      const { band, fraction, end, kind } = latest;
+      const major = kind === "major";
       const remaining = end - sourceTime;
       const radius =
-        (pulse.major ? 3.5 : 2.4) *
+        (major ? 3.5 : 2.4) *
         Math.min(1, side / 38) *
         (0.45 + (0.55 * remaining) / historyMs);
       const x = historyPosition(remaining, side, 2 * radius);
       pulseMesh.setMatrixAt(
-        visible.length,
+        i,
         transform.compose(
-          position.set(x, pulse.y, 1),
+          position.set(x, band.y + band.height * (1 - fraction), 1),
           camera.quaternion,
           scale.setScalar(radius),
         ),
       );
       pulseMesh.setColorAt(
-        visible.length,
-        color.setHex(pulse.color).multiplyScalar(Math.min(1, remaining / 1100)),
+        i,
+        color
+          .setHex(major ? 0xffb352 : 0x5cf4ee)
+          .multiplyScalar(Math.min(1, remaining / 1100)),
       );
-      visible.push(pulse);
     }
-    updateActivityInstances(pulseMesh, visible.length);
+    updateActivityInstances(pulseMesh, dots.length);
     pulseMesh.boundingSphere = null;
     renderer.render(world, camera);
   }
@@ -459,26 +428,33 @@ export function createTower(
     if (first?.instanceId === undefined) return;
     if (first.object === mesh) {
       const band = bands[first.instanceId];
-      const address = addressAtHeight(band, first.point.y);
+      const address =
+        band === exposed && first.face?.normal.y === 1
+          ? addressAtFraction(band, -first.point.z / depth(band))
+          : addressAtHeight(band, first.point.y);
       return {
-        title:
-          mappingDescription(band) +
-          activity.history.description(band) +
-          "\n" +
-          hex(address) +
-          " · Click to inspect",
+        title: describe(band) + "\n" + hex(address) + " · Click to open layer",
         address,
       };
     }
-    const pulse = visible[first.instanceId];
-    const threads = [...pulse.threads].sort(([a], [b]) => a - b);
+    const pulse = pages.dots[first.instanceId];
+    if (!pulse) return;
+    const { page, kind } = pulse.latest;
+    const threads = [...pulse.threads.values()].sort((a, b) => a.tid - b.tid);
     return {
-      title: `${pulse.major ? "Major" : "Minor"} fault · ${pulse.page}\n${threads.map(([tid, observation]) => `TID ${tid} ×${observation.count}`).join(" · ")}`,
-      tid: threads.length === 1 ? threads[0][0] : undefined,
+      title: `${kind === "major" ? "Major" : "Minor"} fault · ${hex(page)}\n${threads.map(({ tid, count }) => `TID ${tid} ×${count}`).join(" · ")}`,
+      tid: threads.length === 1 ? threads[0].tid : undefined,
     };
   }
   return {
     layout,
+    selectLayer(address: bigint) {
+      const band = rangeAt(bands, address);
+      if (band) {
+        followed = band;
+        awaitingActivity = false;
+      }
+    },
     annotate,
     hit,
     render,
@@ -490,10 +466,7 @@ export function createTower(
     get animating() {
       return (
         frozenAt === undefined &&
-        (activity.animating ||
-          pulses.size > 0 ||
-          pulseMesh.count > 0 ||
-          changing.length > 0) &&
+        (activity.animating || pages.animating || pulseMesh.count > 0) &&
         performance.now() - renderedAt >=
           (reducedMotion.matches ? 1000 : 1000 / 30)
       );
@@ -505,12 +478,13 @@ export function createTower(
       axis.style.display = "none";
       frozenAt = undefined;
       hostOffset = -Infinity;
-      pulses.clear();
+      followed = undefined;
       layout([]);
     },
     dispose() {
       mesh?.dispose();
       activity.dispose();
+      plot.dispose();
       pulseMesh.dispose();
       pulseGeometry.dispose();
       pulseMaterial.dispose();
