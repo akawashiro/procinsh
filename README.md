@@ -89,8 +89,9 @@ agent-token-file = "/home/me/procinsh-token"
 
 Each layer represents one mapping. Height shows its size on a log scale.
 Choose **Depth** to switch between the resident fraction (default), PSS,
-active pages, threads, sample rate and page offset. **Page offset** opens
-a layer with low addresses at the front and high addresses at the back.
+active pages, threads, sample rate and page offset. In **Page offset**, depth
+grows with mapping size on a log scale. Addresses increase evenly from the
+front to the back of each layer.
 Select a mapping to see its history alongside a memory snapshot.
 
 The last four seconds run from left to right. Bars mark instruction pointers,

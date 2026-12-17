@@ -153,7 +153,24 @@ test("page offset and time project the full mapping above the safe integer range
   expect(addressAtFraction(band, -0.1)).toBe(band.start);
   expect(addressAtFraction(band, middle.fraction)).toBe(middle.page);
   expect(addressAtFraction(band, 1)).toBe(band.end - 1n);
-  expect(depthScale("address", 16384)(16384)).toBe(1);
+});
+
+test("page offset depth grows with virtual mapping size on one log scale, independent of residency", () => {
+  const bands = layoutMemory([
+    { ...mapping, start: "0x1000", end: "0x2000", rss_bytes: 4096 },
+    { ...mapping, start: "0x2000", end: "0x22000", rss_bytes: null },
+    { ...mapping, start: "0x22000", end: "0x1022000", rss_bytes: 0 },
+  ]);
+  const sizes = bands.map((band) =>
+    depthValue("address", band, undefined, unavailable),
+  );
+  expect(sizes).toEqual([4096, 128 * 1024, 16 * 1024 * 1024]);
+  const scale = depthScale("address", 16 * 1024 * 1024);
+  const [small, medium, large] = sizes.map(scale);
+  expect(small).toBeCloseTo(Math.log1p(1) / Math.log1p(4096));
+  expect(medium).toBeGreaterThan(small);
+  expect(medium).toBeLessThan(large);
+  expect(large).toBe(1);
 });
 
 test("re-layout keeps page observations only for matching mappings", () => {

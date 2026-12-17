@@ -11,7 +11,7 @@ export const depthModes = {
   pages: ["Active pages", "Pages with a load, store or fault."],
   address: [
     "Page offset",
-    "Time runs across the top. Addresses increase toward the back.",
+    "Larger mappings are deeper. Addresses increase toward the back.",
   ],
   threads: [
     "Threads",
@@ -87,8 +87,8 @@ export function depthLabel(
   }
 }
 
-// Keep a few sporadic events from filling the whole tower. The busiest
-// mapping can extend the common scale. PSS uses 4 KiB as a display unit.
+// Keep a few sporadic events from filling the whole tower. Each mode
+// uses one scale across mappings. Byte measurements use a 4 KiB unit.
 const floors: Record<DepthMode, number> = {
   pages: 64,
   threads: 4,
@@ -99,11 +99,10 @@ const floors: Record<DepthMode, number> = {
 };
 
 export function depthScale(mode: DepthMode, largest: number) {
-  const unit = mode === "pss" ? 4096 : 1;
+  const unit = mode === "pss" || mode === "address" ? 4096 : 1;
   const max = Math.max(floors[mode], largest);
   const denominator = Math.log1p(max / unit);
   return (value: number | null) => {
-    if (mode === "address") return 1;
     if (value === null || value <= 0) return 0;
     if (mode === "rss") return value;
     return Math.log1p(value / unit) / denominator;

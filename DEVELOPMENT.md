@@ -222,9 +222,11 @@ The tower orders mappings by increasing address from top to bottom. Height grows
 | `pages` | Distinct pages observed in loads, stores or faults during the last four seconds. |
 | `threads` | Distinct TIDs in the same observations. Mint highlights the mappings touched by the selected thread. |
 | `rate` | Sum of sampled load and store counts over the last four seconds divided by four. Hardware coverage can be partial or unavailable. |
-| `address` | Offsets within each mapping from low at the front to high at the back. The exposed top plots time against offset. |
+| `address` | Virtual mapping size on a log scale. The exposed top plots time against offset, with low addresses at the front and high addresses at the back. |
 
 Pages, threads, rate and PSS use a common logarithmic scale across mappings within each mode. Full depth corresponds to the largest measurement, with a minimum scale of 64 pages, 4 threads, 16 samples/s or 1 MiB respectively. The transform uses `log1p` with a 4 KiB unit for PSS. Labels show the actual measurement. A missing data source is distinct from a measured zero. PCs appear on the plot and contribute to none of these counts.
+
+In the page offset view, the largest mapping reaches full depth. Depth above the base scales with `log1p(mapping bytes / 4096)`. Within a layer, plotting and picking use the same linear fraction of its full depth, so the midpoint always represents the middle of that mapping.
 
 The page offset view prefers a selected mapping or pinned frame. Otherwise it opens the mapping with the most observed pages when activity first arrives, falling back to the selected PC or first mapping. It keeps the layer open as samples change. Selecting a point on the exposed top reads at the corresponding mapping offset. The same canvas provides an enlarged view in the memory snapshot and above the scene on narrow, tall screens.
 
