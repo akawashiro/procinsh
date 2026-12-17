@@ -17,12 +17,11 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 #scene{
   position:relative;flex:1;min-height:260px;overflow:hidden;isolation:isolate;
   background:radial-gradient(ellipse at 20% 50%,#193f5255,transparent 60%),radial-gradient(#23313e 0.7px,transparent 1px) 0 0/19px 19px,#07101b;
-  touch-action:none;container-type:size;cursor:grab;
+  touch-action:none;container-type:size;
 }
 #scene>canvas,#scene .labels,#trace{position:absolute;inset:0}
-#scene .labels{clip-path:inset(0 0 0 26%)}
-#scene>canvas,.instruction-row{touch-action:none;cursor:grab;user-select:none}
-#scene.rotating,#scene.rotating>canvas,#scene.rotating .instruction-row{cursor:grabbing}
+#scene>canvas{touch-action:none;cursor:grab;user-select:none}
+#scene.rotating,#scene.rotating>canvas{cursor:grabbing}
 #scene .labels,#trace,.card-plane{pointer-events:none!important}
 #trace{width:100%;height:100%;fill:var(--mint)}
 #time-axis{fill:#a1bbd0;font:10px var(--mono);dominant-baseline:central}
@@ -62,11 +61,12 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
 .instruction-row:last-child{border-radius:0 0 5px 5px;border-bottom:1px solid #355469}
 .instruction-current{color:white;background:linear-gradient(90deg,#166056,#16413f);box-shadow:inset 3px 0 var(--mint);border-color:#57b7a8}
 .instruction-current::before,.instruction-current b{color:var(--mint)}
-.card-plane{width:0;height:0}
+.card-plane{position:absolute;top:50%;width:0;height:0}
 .instruction-threads{
   --inset:clamp(12px,4cqh,36px);
-  display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:8px;position:absolute;
-  top:min(var(--inset) - 50cqh,50cqh - var(--selected-bottom,0px) - 6px);
+  display:grid;align-content:start;grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);gap:8px;position:absolute;
+  top:calc(var(--inset) - 50cqh);max-height:calc(100cqh - var(--inset) - 6px);
+  overflow-y:auto;scrollbar-width:thin;touch-action:pan-y;pointer-events:auto;
 }
 .thread-panel{position:relative;font:12px/1.4 var(--mono);background:#0f1e2dec;color:#dceced;border:1px solid #304a5d;border-radius:7px;pointer-events:auto;min-width:0;overflow:hidden}
 .thread-panel.selected{
@@ -149,7 +149,6 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   .instruction-row b{min-width:5ch}
 }
 @container (max-width:759px){
-  #scene .labels{clip-path:inset(0 0 0 12%)}
   #scene-status{left:auto;right:4px;max-width:44%;font:10px/1.2 var(--mono)}
   .code-heading{padding-inline:5px}
   .thread-card{padding:6px}
