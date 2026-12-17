@@ -1,9 +1,5 @@
 // The stack and its single instruction block share a plane beside the address overview.
 import * as THREE from "three";
-import {
-  CSS3DObject,
-  CSS3DRenderer,
-} from "three/addons/renderers/CSS3DRenderer.js";
 import type { ProcessSceneSample, Target } from "../shared/api-types.js";
 import { createFrameInspector } from "./memory.js";
 import { createInstructionBlock } from "./instruction-block.js";
@@ -25,32 +21,31 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   let pressedFrame: number | undefined;
   let live: InstructionFocus = { rows: [], message: "" };
   let latestTarget: Target | undefined;
-  const camera = new THREE.OrthographicCamera(-60, 60, 40, -40, 0.05, 20000);
   let yaw = 0;
   let pitch = 0;
-  let centerY = 0;
-  const labels = new CSS3DRenderer();
-  labels.domElement.className = "labels";
-  host.append(labels.domElement);
-  const annotations = new THREE.Scene();
+  const labels = document.createElement("div");
+  labels.className = "labels";
+  host.append(labels);
   const threadsView = createThreadColumn(focus, (address, index) => {
     openLayer(address);
     void inspector.inspect(address, index);
   });
   const { threadColumn, cards, stackList } = threadsView;
-  stackList.onscroll = code.rows.onscroll = () => {
-    dirty = true;
-  };
+  threadColumn.onscroll =
+    stackList.onscroll =
+    code.rows.onscroll =
+      () => {
+        dirty = true;
+      };
   const codeLink = host.querySelector<SVGPathElement>("#code-link")!;
-  const plane = new CSS3DObject(document.createElement("div"));
-  plane.element.className = "card-plane";
-  plane.element.append(threadColumn, code.element);
-  annotations.add(plane);
-  let codeWidth = 0,
-    codeCenter = 0,
+  const plane = document.createElement("div");
+  plane.className = "card-plane";
+  plane.append(threadColumn, code.element);
+  labels.append(plane);
+  let codeLeft = 0,
     stackWidth = 0,
     gap = 0;
-  let panX = 0;
+  let revealThread = true;
   const cardResize = new ResizeObserver(() => {
     dirty = true;
   });
@@ -74,7 +69,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     storeKey.classList.add("unavailable");
   }
   resetCoverage();
-  const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
   function openLayer(address: bigint) {
     tower.selectLayer(address);
     pinned = undefined;
@@ -102,6 +97,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       return;
     }
     if (tid !== selectedTid && inspector.frame) inspector.close();
+    if (selectedTid !== tid) revealThread = true;
     selectedTid = tid;
     const sample = latestTarget?.live_samples.find((s) => s.tid === tid);
     live = sampledInstructions(bands, sample);
@@ -114,8 +110,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (tid === undefined || !cards.has(String(tid))) return;
     inspector.close();
     selectThread(tid);
-    panX = 0;
-    moveInstructionCamera(0);
+    revealThread = true;
+  }
+  function zoomMap(y: number, zoom: number, dy = 0) {
+    tower.zoomAt(y - host.getBoundingClientRect().top, zoom, dy);
+    labels.style.clipPath = `inset(0 0 0 ${(host.clientWidth < 760 ? 12 : 26) * tower.zoom}%)`;
+    dirty = true;
   }
   function sizeViewport() {
     const width = host.clientWidth,
@@ -124,23 +124,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const narrow = width < 760;
     const left = Math.round(width * (narrow ? 0.125 : 0.27));
     const right = width - Math.round(width * 0.015);
-    codeWidth = 2 * Math.round((width * (narrow ? 0.45 : 0.36)) / 2);
-    codeCenter = right - codeWidth / 2;
+    const codeWidth = 2 * Math.round((width * (narrow ? 0.45 : 0.36)) / 2);
+    codeLeft = right - codeWidth;
     gap = Math.round(width * 0.045);
     stackWidth = right - codeWidth - gap - left;
     host.style.setProperty("--code-width", codeWidth + "px");
     threadColumn.style.left = -(stackWidth + gap) + "px";
     threadColumn.style.width = stackWidth + "px";
-    camera.left = (-36 * width) / height;
-    camera.right = -camera.left;
-    camera.top = 36;
-    camera.bottom = -36;
-    camera.updateProjectionMatrix();
+    plane.style.left = codeLeft + "px";
     tower.layout(bands);
-    labels.setSize(width, height);
-    plane.scale.setScalar(1 / pixelsPerUnit());
-    plane.position.x = -codeWidth / (2 * pixelsPerUnit());
-    moveInstructionCamera(centerY);
+    zoomMap(0, tower.zoom);
+    revealThread = true;
   }
   const resize = new ResizeObserver(sizeViewport);
   resize.observe(host);
@@ -209,37 +203,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (coverage.textContent !== message) coverage.textContent = message;
   }
   const canvas = tower.canvas;
-  function pixelsPerUnit() {
-    return host.clientHeight / (camera.top - camera.bottom);
-  }
-  function positionInstructionCamera() {
-    const x = (host.clientWidth / 2 - codeCenter) / pixelsPerUnit();
-    camera.rotation.set(-pitch, yaw, 0, "YXZ");
-    camera.position
-      .set(x / camera.zoom + panX, 0, 150)
-      .applyQuaternion(camera.quaternion);
-    camera.position.add(vec(0, centerY, 0));
-    camera.updateMatrixWorld();
-  }
-  function moveInstructionCamera(y: number) {
-    centerY = y;
-    positionInstructionCamera();
-    dirty = true;
-  }
   sizeViewport();
-  // Mount the plane before the first snapshot so that the stack can be measured.
-  labels.render(annotations, camera);
-
   function project(x: number, y: number) {
-    const p = vec(
-      plane.position.x + x * plane.scale.x,
-      -y * plane.scale.y,
-      0,
-    ).project(camera);
-    return {
-      x: ((1 + p.x) * host.clientWidth) / 2,
-      y: ((1 - p.y) * host.clientHeight) / 2,
-    };
+    return { x: codeLeft + x, y: host.clientHeight / 2 + y };
   }
 
   function visibleFrameCenter() {
@@ -257,14 +223,18 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     const panel = cards.get(String(selectedTid));
     if (panel) {
       // Allow for wrapped headings before measuring the expanded stack.
-      const others = threadColumn.offsetHeight - panel.offsetHeight;
+      const others = threadColumn.scrollHeight - panel.offsetHeight;
       threadColumn.style.setProperty("--other-threads", others + "px");
-      threadColumn.style.setProperty(
-        "--selected-bottom",
-        panel.offsetTop + panel.offsetHeight + "px",
-      );
+      if (revealThread) {
+        const bottom = panel.offsetTop + panel.offsetHeight;
+        threadColumn.scrollTop = Math.min(
+          panel.offsetTop,
+          Math.max(threadColumn.scrollTop, bottom - threadColumn.clientHeight),
+        );
+        revealThread = false;
+      }
     }
-    const top = threadColumn.offsetTop;
+    const top = threadColumn.offsetTop - threadColumn.scrollTop;
     const threads = [];
     for (const sample of latestTarget?.live_samples ?? []) {
       if (sample.tid === selectedTid) continue;
@@ -284,11 +254,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       if (pc !== null) threads.push({ ...point, pc });
     }
     const rowY = visibleFrameCenter();
-    const anchor =
+    const relativeAnchor =
       panel && (rowY !== undefined || !frame)
-        ? top +
-          panel.offsetTop +
+        ? panel.offsetTop -
+          threadColumn.scrollTop +
           (rowY !== undefined ? panel.clientTop + rowY : 20)
+        : undefined;
+    const anchor =
+      relativeAnchor !== undefined &&
+      relativeAnchor >= 0 &&
+      relativeAnchor <= threadColumn.clientHeight
+        ? threadColumn.offsetTop + relativeAnchor
         : undefined;
     const codeY = code.position(frame ? (anchor ?? 0) : 0, host.clientHeight);
     const attached = anchor !== undefined;
@@ -315,24 +291,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     }
   }
 
-  function zoomAt(x: number, y: number, zoom: number, dx = 0, dy = 0) {
-    const rect = host.getBoundingClientRect();
-    const old = camera.zoom;
-    camera.zoom = THREE.MathUtils.clamp(zoom, 0.1, 6);
-    camera.updateProjectionMatrix();
-    const delta = 1 / old - 1 / camera.zoom;
-    const right = (x - rect.left - codeCenter) * delta - dx / old;
-    const up = (rect.top + rect.height / 2 - y) * delta + dy / old;
-    // A vertical world displacement projects onto camera up by cos(pitch).
-    panX += right / pixelsPerUnit();
-    moveInstructionCamera(centerY + up / (pixelsPerUnit() * Math.cos(pitch)));
-  }
-  function wheelInstructions(event: WheelEvent) {
-    if (
-      event.target instanceof Element &&
-      event.target.closest(".stack-list,.instruction-rows.scrollable")
-    )
-      return;
+  function wheelMap(event: WheelEvent) {
+    if (event.target !== canvas) return;
     event.preventDefault();
     const unit =
       event.deltaMode === 1
@@ -340,39 +300,31 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
         : event.deltaMode === 2
           ? host.clientHeight
           : 1;
-    const delta = event.deltaY * unit;
-    if (event.shiftKey) {
-      moveInstructionCamera(
-        centerY -
-          (delta || event.deltaX * unit) / (pixelsPerUnit() * camera.zoom),
+    if (event.shiftKey)
+      return zoomMap(
+        event.clientY,
+        tower.zoom,
+        -(event.deltaY || event.deltaX) * unit,
       );
-      return;
-    }
-    zoomAt(
-      event.clientX,
+    zoomMap(
       event.clientY,
-      camera.zoom * Math.exp(-delta * 0.0015),
+      tower.zoom * Math.exp(-event.deltaY * unit * 0.0015),
     );
   }
   function resetView() {
-    camera.zoom = 1;
-    camera.updateProjectionMatrix();
-    panX = 0;
-    yaw = 0;
-    pitch = 0;
+    zoomMap(0, 1);
+    yaw = pitch = 0;
     inspector.close();
-    moveInstructionCamera(0);
   }
-  function keyInstructions(event: KeyboardEvent) {
+  function keyMap(event: KeyboardEvent) {
     if (event.target !== host) return;
     if (event.key === "0") return resetView();
     if (["+", "=", "-"].includes(event.key)) {
       event.preventDefault();
       const rect = host.getBoundingClientRect();
-      zoomAt(
-        rect.left + codeCenter,
+      zoomMap(
         rect.top + rect.height / 2,
-        camera.zoom * (event.key === "-" ? 0.8 : 1.25),
+        tower.zoom * (event.key === "-" ? 0.8 : 1.25),
       );
       return;
     }
@@ -381,15 +333,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     ];
     if (step === undefined) return;
     event.preventDefault();
-    moveInstructionCamera(centerY - (step * 22) / pixelsPerUnit());
+    zoomMap(0, tower.zoom, -step * 22);
   }
 
   host.tabIndex = 0;
-  host.addEventListener("wheel", wheelInstructions, {
+  host.addEventListener("wheel", wheelMap, {
     capture: true,
     passive: false,
   });
-  host.addEventListener("keydown", keyInstructions);
+  host.addEventListener("keydown", keyMap);
 
   function showPick(item: ReturnType<typeof tower.hit>) {
     pick.hidden = !item;
@@ -398,8 +350,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   let drag:
     | {
         id: number;
-        center: number;
-        pan: number;
         panning: boolean;
         x: number;
         y: number;
@@ -427,10 +377,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       return;
     }
     if (
-      !(event.target instanceof Element) ||
-      event.target.closest(
-        ".map-label,.stack-list,.instruction-rows.scrollable",
-      )
+      event.target !== canvas &&
+      !(event.pointerType === "touch" && touches.size)
     )
       return;
     if (event.pointerType === "touch") {
@@ -444,15 +392,9 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
         return;
       }
     }
-    if (
-      !event.isPrimary ||
-      (event.button === 0 && event.target.closest(".thread-panel"))
-    )
-      return;
+    if (!event.isPrimary) return;
     drag = {
       id: event.pointerId,
-      center: centerY,
-      pan: panX,
       panning: event.button !== 0 || event.shiftKey,
       x: event.clientX,
       y: event.clientY,
@@ -485,14 +427,11 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       const before = pinch();
       point.set(event.clientX, event.clientY);
       const after = pinch();
-      zoomAt(
-        after.mid.x,
+      return zoomMap(
         after.mid.y,
-        (camera.zoom * after.distance) / before.distance,
-        after.mid.x - before.mid.x,
+        (tower.zoom * after.distance) / before.distance,
         after.mid.y - before.mid.y,
       );
-      return;
     }
     point?.set(event.clientX, event.clientY);
     if (drag?.id !== event.pointerId) {
@@ -505,20 +444,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     drag.rotated = true;
     host.classList.add("rotating");
     showPick(undefined);
-    const scale = pixelsPerUnit() * camera.zoom;
-    if (drag.panning) {
-      panX = drag.pan - dx / scale;
-      moveInstructionCamera(drag.center + dy / (scale * Math.cos(pitch)));
+    if (drag.panning || (event.pointerType === "touch" && tower.zoom > 1)) {
+      zoomMap(event.clientY, tower.zoom, dy);
+      drag.y = event.clientY;
       return;
     }
     yaw = THREE.MathUtils.clamp(drag.yaw - dx * 0.0075, -0.95, 0.95);
-    if (event.pointerType === "touch") {
-      moveInstructionCamera(drag.center + dy / scale);
-    } else {
+    if (event.pointerType !== "touch")
       pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.32, 0.32);
-      positionInstructionCamera();
-      dirty = true;
-    }
+    dirty = true;
   };
   function release(event: PointerEvent) {
     if (event.pointerId === pressedFrame) pressedFrame = undefined;
@@ -526,7 +460,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (drag?.id === event.pointerId) cancelDrag();
   }
   function contextMenu(event: MouseEvent) {
-    event.preventDefault();
+    if (event.target === canvas) event.preventDefault();
   }
   host.addEventListener("contextmenu", contextMenu);
   const clearPress = () => {
@@ -545,10 +479,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   function draw() {
     frame = requestAnimationFrame(draw);
     if (!dirty && !tower.animating) return;
-    if (dirty) {
-      paintInstructionView();
-      labels.render(annotations, camera);
-    }
+    if (dirty) paintInstructionView();
     tower.render();
     dirty = false;
   }
@@ -561,6 +492,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     clearPress();
     cancelDrag();
     threadsView.reset();
+    zoomMap(0, 1);
     tower.reset();
     resetCoverage();
     lastObservation = lastScene = -1;
@@ -580,14 +512,14 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       reset();
       threadColumn.remove();
       code.element.remove();
-      host.removeEventListener("wheel", wheelInstructions, true);
-      host.removeEventListener("keydown", keyInstructions);
+      host.removeEventListener("wheel", wheelMap, true);
+      host.removeEventListener("keydown", keyMap);
       cancelAnimationFrame(frame);
       resize.disconnect();
       inspector.dispose();
       stackList.onscroll = null;
       tower.dispose();
-      labels.domElement.remove();
+      labels.remove();
       host.removeEventListener("contextmenu", contextMenu);
       window.removeEventListener("blur", clearPress);
       window.removeEventListener("pointercancel", release);

@@ -788,11 +788,11 @@ try {
     if(!line.hasAttribute('d'))return false;
     const tip=line.getPointAtLength(line.getTotalLength());
     const scene=document.querySelector('#scene').getBoundingClientRect();
-    return r.width < ${face.width} * 0.85 &&
+    return Math.abs(r.width - ${face.width}) < 1 &&
       Math.abs(card.width/${face.cardWidth}-r.width/${face.width})<0.01 &&
       Math.abs(tip.x+scene.left-r.left)<2 && Math.abs(tip.y+scene.top-(r.top+11))<2;
   })()`,
-    "drag rotates the instruction surface, cards and PC connector together",
+    "drag leaves instructions, cards and PC connector in place",
   );
   const sizes = await evaluate<number[]>(
     `['.instruction-current','.thread-panel'].map(s=>document.querySelector(s).getBoundingClientRect().width)`,
@@ -804,10 +804,24 @@ try {
     deltaX: 0,
     deltaY: -240,
   });
-  await waitFor(
-    `['.instruction-current','.thread-panel'].every((s,i)=>document.querySelector(s).getBoundingClientRect().width > ${JSON.stringify(sizes)}[i]*1.3)`,
-    "wheel zooms both surfaces",
+  await evaluate(
+    "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
   );
+  assert.deepEqual(
+    await evaluate(
+      `['.instruction-current','.thread-panel'].map(s=>document.querySelector(s).getBoundingClientRect().width)`,
+    ),
+    sizes,
+  );
+  const mapWidth = "document.querySelector('#scene > canvas').clientWidth";
+  const desktopWidth = await evaluate<number>(mapWidth);
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    ...slab,
+    deltaX: 0,
+    deltaY: -240,
+  });
+  await waitFor(mapWidth + " > " + desktopWidth, "wheel zooms the map");
   assert.equal(
     await evaluate(
       "document.querySelector('.metrics, #reset-camera') === null",
@@ -822,8 +836,9 @@ try {
   });
   await waitFor(
     `Math.abs(document.querySelector('.thread-panel').getBoundingClientRect().width-${face.cardWidth})<1`,
-    "reset restores card scale",
+    "cards keep their scale",
   );
+  await waitFor(mapWidth + " === " + desktopWidth, "reset restores map scale");
   assert.equal(
     await evaluate(
       "getComputedStyle(document.querySelector('#target-name')).fontSize",
@@ -872,6 +887,38 @@ try {
     "document.querySelector('.selected .stack-list li')",
     "second thread stack",
   );
+  await cdp("Emulation.setTouchEmulationEnabled", {
+    enabled: true,
+    maxTouchPoints: 2,
+  });
+  const originalWidth = await evaluate<number>(mapWidth);
+  async function pinchMap(
+    type: "touchStart" | "touchMove" | "touchEnd",
+    radius: number,
+  ) {
+    await cdp("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: radius
+        ? [
+            { id: 1, x: 20, y: 450 - radius },
+            { id: 2, x: 20, y: 450 + radius },
+          ]
+        : [],
+    });
+  }
+  await pinchMap("touchStart", 60);
+  await pinchMap("touchMove", 140);
+  await waitFor(
+    mapWidth + " > " + originalWidth * 2,
+    "pinch expands the memory map",
+  );
+  await pinchMap("touchMove", 50);
+  await waitFor(
+    mapWidth + " === " + originalWidth,
+    "pinch restores the memory map",
+  );
+  await pinchMap("touchEnd", 0);
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 900,

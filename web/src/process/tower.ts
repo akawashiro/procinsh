@@ -169,23 +169,28 @@ export function createTower(
     mesh.boundingSphere = null;
   }
 
-  function layout(maps: readonly MemoryBand[]) {
+  let zoom = 1,
+    offset = 0;
+  function updateViewport() {
     const hostWidth = host.clientWidth;
     height = host.clientHeight;
     narrow = hostWidth < 760;
     side = Math.min(hostWidth * (narrow ? 0.064 : 0.088), height * 0.21);
     const x = hostWidth * (narrow ? 0.052 : 0.165);
-    width = Math.ceil(x + side * Math.hypot(0.5, 1 + baseDepth) + 4);
+    width = Math.ceil((x + side * Math.hypot(0.5, 1 + baseDepth)) * zoom + 4);
     if (
       width !== renderer.domElement.clientWidth ||
       height !== renderer.domElement.clientHeight
     )
       renderer.setSize(width, height);
     camera.left = -x;
-    camera.right = width - x;
-    camera.top = height / 2;
-    camera.bottom = -height / 2;
+    camera.right = width / zoom - x;
+    camera.top = offset + height / (2 * zoom);
+    camera.bottom = offset - height / (2 * zoom);
     camera.updateProjectionMatrix();
+  }
+  function layout(maps: readonly MemoryBand[]) {
+    updateViewport();
     clearance = side * 1.28 + 8;
     bands = overviewBands(
       maps,
@@ -448,6 +453,21 @@ export function createTower(
   }
   return {
     layout,
+    get zoom() {
+      return zoom;
+    },
+    zoomAt(y: number, next: number, dy = 0) {
+      // Keep the tower against the left edge and the touched layer under the fingers.
+      const old = zoom;
+      zoom = THREE.MathUtils.clamp(next, 1, narrow ? 6 : 3);
+      const limit = (height / 2) * (1 - 1 / zoom);
+      offset = THREE.MathUtils.clamp(
+        offset + (height / 2 - y) * (1 / old - 1 / zoom) + dy / old,
+        -limit,
+        limit,
+      );
+      updateViewport();
+    },
     selectLayer(address: bigint) {
       const band = rangeAt(bands, address);
       if (band) {
