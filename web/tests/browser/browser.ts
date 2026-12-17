@@ -255,10 +255,16 @@ try {
     ),
     "/space",
   );
-  await cdp("Page.navigate", { url: url + "/process/" + recursive.pid });
+  await cdp("Page.navigate", {
+    url: url + "/process/" + recursive.pid + "?depth=address",
+  });
   await waitFor(
     `document.getElementById('identity')?.textContent.includes('PID ${recursive.pid} /')`,
     "direct URL original target",
+  );
+  assert.equal(
+    await evaluate("new URL(location.href).searchParams.has('depth')"),
+    false,
   );
   assert.equal(
     await evaluate("document.getElementById('target-status').hidden"),
@@ -320,41 +326,18 @@ try {
     if (reads().length) throw Error("Initial rendering must use only the observation stream");
     if (document.querySelector('.scene-tools,#mapping-select,#thread-select,#inspect-stack,.stack-heading,#full-stack,.instruction-block button'))
       throw Error("The scene and frames must follow their headings directly");
-    const pc = document.querySelector('.instruction-current').dataset.address;
+    if (document.querySelector('#lens,#page-plot,#read-form,#depth-key,#depth-guide') ||
+        !document.querySelector('#tower-legend').textContent.includes('Depth · Page offset'))
+      throw Error('Page offsets should be visible on the tower without a picker or read panel');
     document.querySelector('.map-label.active').click();
-    if (reads().length !== 1 || BigInt(new URL(reads()[0], location.href).searchParams.get('address')) !== BigInt(pc))
-      throw Error('The active mapping label must read just the highlighted instruction address');
   })()`);
   await waitFor(
-    "document.querySelector('#snapshot').textContent.includes('\\n\\n') && document.querySelector('#snapshot').textContent.startsWith(document.querySelector('#read-address').value)",
-    "instructions and hex dump at the selected address",
-  );
-  await evaluate("document.querySelector('#depth-key').click()");
-  await waitFor(
-    "document.querySelector('#depth-guide:popover-open')?.textContent.includes('50%')",
-    "mapping depth scale with resident percentages",
-  );
-  for (const type of ["keyDown", "keyUp"] as const) {
-    await cdp("Input.dispatchKeyEvent", {
-      type,
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 27,
-    });
-  }
-  await waitFor(
-    "!document.querySelector('#depth-guide:popover-open') && !document.querySelector('#lens').hidden",
-    "dismissing the legend should preserve the memory snapshot",
-  );
-  await evaluate(`(() => {
-    document.querySelector('#close-lens').click();
-    if (document.querySelector('#snapshot').textContent) throw Error("Closed snapshot retained bytes");
-  })()`);
-  await waitFor(
-    "document.querySelector('.map-label.active strong')?.textContent.startsWith('PC')",
-    "restore the sampled mapping after closing a snapshot",
+    "document.querySelector('.map-label.active.exposed[aria-pressed=true]') && document.querySelector('.instruction-current')",
+    "open the PC mapping and retain the sampled instruction",
   );
   await evaluate(`(async () => {
+    if (window.pageRequests.some(path => path.startsWith('/api/processes/memory?')))
+      throw Error('Opening a mapping should only change the 3D scene');
     document.querySelector('#scene').style.width = '390px';
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const row = document.querySelector('.selected .stack-list li:nth-child(2)');
@@ -363,8 +346,6 @@ try {
     row.querySelector('strong').click();
     if (document.querySelector('.resume-stack').hidden || Math.abs(row.getBoundingClientRect().top-top)>1)
       throw Error('Showing Live should keep the tapped frame in place');
-    if (!document.querySelector('#lens').hidden)
-      throw Error('A caller should open in the instruction column');
   })()`);
   await waitFor(
     `(() => {
@@ -388,19 +369,9 @@ try {
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const chooseDepth = async mode => {
-      document.querySelector('#depth-key').click();
-      document.querySelector('#depth-options [value="'+mode+'"]').click();
-      await paint();
-    };
-    await chooseDepth('address');
-    const plot = document.querySelector('#inspector > #page-plot');
-    if (!plot || plot.getBoundingClientRect().bottom > scene.getBoundingClientRect().top + 1 ||
-        !second.matches('[aria-current]') || !rows[selected].isConnected || count !== reads())
-      throw Error('Narrow page offset view should show the pinned caller above the scene without a new read');
-    await chooseDepth('rss');
-    if (plot.parentElement.id !== 'lens' || !second.matches('[aria-current]') || count !== reads())
-      throw Error('Leaving the page offset view should restore the snapshot plot and retain the caller');
+    const request = window.pageRequests.find(p => p.startsWith('/api/processes/memory?'));
+    if (count !== 1 || new URL(request, location.href).searchParams.get('instruction_context') !== 'true')
+      throw Error('Selecting a caller should request a single instruction window');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
       scene.style.maxHeight = width === '320px' ? '300px' : '';
@@ -419,7 +390,7 @@ try {
           Math.abs(end.x + bounds.left - row.left)>2 || Math.abs(end.y + bounds.top - row.top-row.height/2)>2 ||
           getComputedStyle(map).markerEnd !== 'none' || getComputedStyle(code).markerEnd !== 'none' ||
           panel.right >= row.left || row.right > bounds.right || row.top < bounds.top || row.bottom > bounds.bottom ||
-          !document.querySelector('#lens').hidden)
+          document.querySelector('#lens,#page-plot,#read-form'))
         throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
       if (width === '320px') {
         const list = scene.querySelector('.instruction-rows');
@@ -434,13 +405,13 @@ try {
           throw Error('The connector must follow the selected instruction while scrolling');
       }
     }
-    document.querySelector('.map-label.active').click();
-    if (document.querySelector('#lens').hidden || !document.querySelector('#snapshot').textContent ||
-        BigInt(document.querySelector('#read-address').value) !== BigInt(second.querySelector('button').dataset.address))
-      throw Error("The active mapping label should reveal the selected caller's snapshot");
-    document.querySelector('#close-lens').click();
-    if (count !== reads() || !second.matches('[aria-current]'))
-      throw Error('Resizing and revealing bytes should retain the caller without re-reading it');
+    const other = document.querySelector('.map-label:not(.active)');
+    other.click();
+    await paint();
+    if (count !== reads() || !second.matches('[aria-current]') ||
+        !other.matches('.exposed[aria-pressed=true]') || !rows[selected].matches('.instruction-current') ||
+        !rows[selected].isConnected || !map.hasAttribute('d') || !code.hasAttribute('d'))
+      throw Error('Opening a different layer should keep the pinned caller, instructions and connectors');
     document.querySelector('.stack-list li:first-child button').click();
     if (!document.querySelector('.stack-list li:first-child[aria-current]') || count !== reads())
       throw Error('Frame zero must resume live instructions without an extra memory request');
@@ -703,11 +674,11 @@ try {
     send('process_scene',packet);
     send('process_scene',{...packet, captured_at:time-1});
     const next = {...target,live_samples:[context], maps_captured_at:target.maps_captured_at+1,
-      maps:[{...target.maps[0],pss_bytes:64},{...target.maps[1], rss_bytes:128, swap_bytes:0}]};
+      maps:[target.maps[0],{...target.maps[1], rss_bytes:128, swap_bytes:0}]};
     send('observation',next);
     await paint();
     const label = () => document.querySelector('.map-label.active').title;
-    if (!viewport.querySelector('.map-label.changed small')?.textContent.includes('RSS +128 B · Swap −128 B'))
+    if (![...viewport.querySelectorAll('.map-label')].some(el => el.title.includes('RSS +128 B · Swap −128 B')))
       throw Error('Show net RSS and swap changes on the corresponding mapping');
     if (!label().includes('Load ×7 · Store ×3') ||
         !document.querySelector('#activity-coverage').textContent.includes('Store events open on 1 of 3'))
@@ -724,39 +695,51 @@ try {
     if (!viewport.querySelector('#pick').textContent.includes('Load ×7 · Store ×3'))
       throw Error('Hover should pick the same mapping as the projected PC');
     const originalURL = location.href;
-    const chooseDepth = async (mode, expected, selector = '') => {
-      document.querySelector('#depth-key').click();
-      const button = document.querySelector('#depth-guide:popover-open button[value="'+mode+'"]');
-      button.click();
+    for (const selected of ['.map-label:not(.active)', '.map-label.active']) {
+      const layer = viewport.querySelector(selected);
+      layer.click();
       await paint();
-      const url = new URL(originalURL);
-      if (mode !== 'rss') url.searchParams.set('depth', mode);
-      const value = viewport.querySelector('.map-label.active'+selector+' small')?.textContent;
-      if (!value?.includes(expected) || button.getAttribute('aria-pressed') !== 'true' ||
-          document.querySelector('#depth-guide:popover-open') || location.href !== url.href ||
-          requests() !== before || !row('0x1080') || window.targetSources.at(-1) !== source)
-        throw Error('Unexpected ' + mode + ' depth, identity or selection: ' + value);
-    };
-    await chooseDepth('pages', '1 page');
-    await chooseDepth('threads', '1 thread', '.touched');
-    await chooseDepth('rate', '2.5 samples/s');
-    await chooseDepth('pss', 'PSS 64 B');
-    await chooseDepth('address', '+0 … +256 B', '.exposed');
-    await chooseDepth('rss', '256 B');
+      if (viewport.querySelectorAll('.map-label.exposed').length !== 1 ||
+          !layer.matches('.exposed[aria-pressed=true]') ||
+          !layer.querySelector('small').textContent.includes('+0 … +256 B') ||
+          location.href !== originalURL || requests() !== before ||
+          !row('0x1080') || window.targetSources.at(-1) !== source)
+        throw Error('Opening a layer should only change the exposed page offsets');
+    }
     send('process_scene',{...packet, captured_at:time+5000});
     await paint();
     send('observation',next);
     await paint();
     if (label().includes('Load ×') || requests() !== before || !row('0x1080'))
       throw Error('Delayed samples must expire without a memory request or a change in focus');
-    await chooseDepth('pages', '0 pages');
     send('process_scene',{...packet, captured_at:time+5010, memory_activity:{...packet.memory_activity,
       samples:[], load_threads:0, store_threads:0}});
-    await chooseDepth('rate', 'Unavailable');
-    if (!document.querySelector('#depth-key').textContent.includes('N/A'))
-      throw Error('Unsupported hardware must be distinct from an observed rate of zero');
-    await chooseDepth('rss', '256 B');
+    await paint();
+    if (!document.querySelector('#activity-coverage').textContent.includes('unavailable'))
+      throw Error('Show when hardware sampling is unavailable');
   })()`);
+  const slab = await evaluate<{ x: number; y: number }>(`(async () => {
+    document.querySelector('.map-label:not(.active)').click();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (document.querySelector('.map-label.active.exposed')) throw Error('Expected a closed PC mapping');
+    const line = document.querySelector('#map-face');
+    const point = line.getPointAtLength(line.getTotalLength()/2);
+    const box = document.querySelector('#scene').getBoundingClientRect();
+    return {x:box.left + point.x, y:box.top + point.y};
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"] as const)
+    await cdp("Input.dispatchMouseEvent", {
+      type,
+      ...slab,
+      button: "left",
+      clickCount: 1,
+    });
+  await waitFor(
+    `document.querySelector('.map-label.active.exposed') &&
+      document.querySelector('.instruction-current[data-address="0x1080"]') &&
+      window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length === 1`,
+    "click the 3D mapping without reading memory or replacing the selected code",
+  );
   const face = await evaluate<{
     x: number;
     y: number;

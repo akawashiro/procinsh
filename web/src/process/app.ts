@@ -4,7 +4,6 @@ import { watchMasked } from "../shared/privacy.js";
 import { hostUrl, mountHostControls, withHost } from "../shared/hosts.js";
 import { errorMessage } from "../shared/api.js";
 import { ProcessDataStore } from "./data.js";
-import { depthMode } from "./depth.js";
 import { createProcessScene } from "./scene.js";
 
 import type { ProcessSceneSample } from "../shared/api-types.js";
@@ -26,10 +25,7 @@ function renderView() {
 
 const data = new ProcessDataStore({
   identity(id) {
-    const url = new URL(processUrl(id, data.host), location.href);
-    const mode = depthMode(location.search);
-    if (mode !== "rss") url.searchParams.set("depth", mode);
-    history.replaceState(null, "", url);
+    history.replaceState(null, "", processUrl(id, data.host));
 
     syncSpaceLink();
   },

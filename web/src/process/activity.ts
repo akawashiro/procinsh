@@ -67,7 +67,7 @@ export class ActivityHistory {
   }
 }
 
-/** Use the same per-event expiry as the active page, thread and rate labels. */
+/** Summarize the same observations displayed on the open layer. */
 export function activityDescription(stats?: BandActivity) {
   if (!stats) return "";
   const { pcs: pc, loads: load, stores: store } = stats;

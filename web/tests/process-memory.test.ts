@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   layoutMemory,
@@ -9,7 +8,7 @@ import {
   residency,
   residentPercent,
 } from "../src/process/address-space.js";
-import { createMemoryInspector, formatWindow } from "../src/process/memory.js";
+import { createFrameInspector } from "../src/process/memory.js";
 import { createThreadColumn } from "../src/process/thread-cards.js";
 import { overviewBands } from "../src/process/tower.js";
 import type { ProcessMemoryWindow } from "../src/shared/api-types.js";
@@ -74,58 +73,23 @@ test("residency labels distinguish empty and fully resident mappings from rounde
   expect(percent(4096)).toBe("100%");
 });
 
-test("disassembly and hex use 64-bit addresses and keep trailing bytes after a partial decode", () => {
-  const data = {
-    ...sample,
-    address: "0xffffffffff001000",
-    executable: true,
-    instructions: [
-      { address: "0xffffffffff001000", bytes: [65], text: "instruction" },
-    ],
-  };
-  const output = formatWindow(data, 0xffffffffff002000n);
-  expect(output).toContain("0xffffffffff001000  instruction");
-  expect(output).toContain("41 00 7e ff");
-  expect(output).toMatch(/A\.~\.$/);
-  expect(
-    formatWindow({ ...data, executable: false }, 0xffffffffff002000n),
-  ).not.toContain("instruction");
-});
-
 function setup() {
-  const html = readFileSync(
-    import.meta.dirname + "/../process/index.html",
-    "utf8",
-  );
-  document.body.innerHTML = new DOMParser().parseFromString(
-    html,
-    "text/html",
-  ).body.innerHTML;
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("fetch", fetch);
-  const lens = createMemoryInspector(
-    document.getElementById("scene")!,
-    "remote & host",
-    () => {},
-  );
-  lens.update(target, bands, 1);
-  return {
-    lens,
-    fetch,
-    output: document.querySelector("pre")!,
-    status: document.querySelector("#read-status")!,
-  };
+  const inspector = createFrameInspector("remote & host", () => {});
+  inspector.update(target, bands, 1);
+  return { inspector, fetch };
 }
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
-test("the snapshot follows the selected recursive frame only on the original thread", () => {
-  const { lens, fetch } = setup();
+test("the pinned selection follows the recursive frame only on its original thread", () => {
+  const { inspector, fetch } = setup();
   fetch.mockResolvedValueOnce(Response.json(sample));
   const focus = vi.fn();
-  const column = createThreadColumn(focus, lens.inspect);
+  const column = createThreadColumn(focus, inspector.inspect);
   const frame = {
     address: "0x1000",
     symbol: "recursive",
@@ -162,16 +126,16 @@ test("the snapshot follows the selected recursive frame only on the original thr
   const second = column.stackList.children[1];
   expect(second.querySelector("button")!.dataset.address).toBe(frame.address);
   second.querySelector("strong")!.click();
-  expect(lens.frame?.index).toBe(1);
-  expect(lens.frame?.address).toBe(0x1000n);
+  expect(inspector.frame?.index).toBe(1);
+  expect(inspector.frame?.address).toBe(0x1000n);
   data.live_samples[0].call_stack = [{ ...frame, symbol: "next sample" }];
-  column.select(1, data, bands, lens.frame?.index);
+  column.select(1, data, bands, inspector.frame?.index);
   expect(column.stackList.querySelector("[aria-current]")).toBe(second);
   expect(column.stackList.textContent).not.toContain("next sample");
   expect(live.hidden).toBe(false);
   live.click();
   expect(focus).toHaveBeenCalledOnce();
-  lens.close();
+  inspector.close();
   column.select(1, data, bands);
   expect(column.stackList.textContent).toContain("next sample");
   expect(live.hidden).toBe(true);
@@ -180,12 +144,12 @@ test("the snapshot follows the selected recursive frame only on the original thr
     column.stackList.firstElementChild,
   );
   expect(fetch).toHaveBeenCalledTimes(1);
-  lens.dispose();
+  inspector.dispose();
   column.reset();
 });
 
-test("a pinned caller has context on both sides and its dump still starts at the return address", async () => {
-  const { lens, fetch, output } = setup();
+test("a pinned caller has eight instructions on either side of the return address", async () => {
+  const { inspector, fetch } = setup();
   const nop = (start: number) => ({
     address: "0x" + start.toString(16),
     bytes: [0x90],
@@ -207,32 +171,29 @@ test("a pinned caller has context on both sides and its dump still starts at the
       ],
     }),
   );
-  await lens.inspect(0x1010n, 1);
+  await inspector.inspect(0x1010n, 1);
   const query = new URL(String(fetch.mock.calls[0][0]), "http://localhost")
     .searchParams;
   expect(query.get("instruction_context")).toBe("true");
   expect(query.get("address")).toBe("0x1010");
-  expect(lens.frame?.rows).toHaveLength(17);
-  expect(lens.frame?.rows[7]).toEqual({
+  expect(inspector.frame?.rows).toHaveLength(17);
+  expect(inspector.frame?.rows[7]).toEqual({
     start: 0x100bn,
     end: 0x1010n,
     text: "call 0x1010",
   });
-  expect(lens.frame?.rows[8]).toEqual({
+  expect(inspector.frame?.rows[8]).toEqual({
     start: 0x1010n,
     end: 0x1011n,
     text: "leave",
   });
-  expect(lens.frame?.rows.at(-1)?.start).toBe(0x1018n);
-  lens.showBytes(0x1010n);
-  expect(output.textContent).toMatch(/^0x1010  leave/);
-  expect(output.textContent).not.toContain("call");
+  expect(inspector.frame?.rows.at(-1)?.start).toBe(0x1018n);
   expect(fetch).toHaveBeenCalledTimes(1);
-  lens.dispose();
+  inspector.dispose();
 });
 
 test("late caller reads cannot replace a newer selection or the live block", async () => {
-  const { lens, fetch } = setup();
+  const { inspector, fetch } = setup();
   const result = (address: string) =>
     Response.json({
       ...sample,
@@ -249,37 +210,33 @@ test("late caller reads cannot replace a newer selection or the live block", asy
       }),
     )
     .mockResolvedValueOnce(result("0x1001"));
-  const first = lens.inspect(0x1000n, 1);
-  await lens.inspect(0x1001n, 2);
+  const first = inspector.inspect(0x1000n, 1);
+  await inspector.inspect(0x1001n, 2);
   finish(result("0x1000"));
   await first;
-  expect(lens.frame?.index).toBe(2);
-  expect(lens.frame?.rows[0].start).toBe(0x1001n);
-  expect(lens.showingBytes).toBe(false);
-  lens.showBytes(0x1001n);
-  expect(lens.showingBytes).toBe(true);
+  expect(inspector.frame?.index).toBe(2);
+  expect(inspector.frame?.rows[0].start).toBe(0x1001n);
   expect(fetch).toHaveBeenCalledTimes(2);
   fetch.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
     }),
   );
-  const pending = lens.inspect(0x1000n, 1);
-  lens.close();
+  const pending = inspector.inspect(0x1000n, 1);
+  inspector.close();
   finish(result("0x1000"));
   await pending;
-  expect(lens.frame).toBeUndefined();
-  expect(lens.showingBytes).toBe(false);
-  lens.dispose();
+  expect(inspector.frame).toBeUndefined();
+  inspector.dispose();
 });
 
 test("only an explicit readable selection fetches memory and late results cannot replace it", async () => {
-  const { lens, fetch, output, status } = setup();
-  await lens.inspect(0x2000n);
-  lens.update(target, layoutMemory([{ ...mapping, readable: false }]), 1);
-  await lens.inspect(0x1000n);
-  expect(status.textContent).toMatch(/not readable/);
-  lens.update(target, bands, 1);
+  const { inspector, fetch } = setup();
+  await inspector.inspect(0x2000n, 1);
+  inspector.update(target, layoutMemory([{ ...mapping, readable: false }]), 1);
+  await inspector.inspect(0x1000n, 1);
+  expect(inspector.frame?.message).toMatch(/not readable/);
+  inspector.update(target, bands, 1);
   expect(fetch).not.toHaveBeenCalled();
   let finish!: (r: Response) => void;
   fetch
@@ -289,8 +246,8 @@ test("only an explicit readable selection fetches memory and late results cannot
       }),
     )
     .mockResolvedValueOnce(Response.json({ ...sample, address: "0x00001001" }));
-  const old = lens.inspect(0x1000n);
-  await lens.inspect(0x1001n);
+  const old = inspector.inspect(0x1000n, 1);
+  await inspector.inspect(0x1001n, 1);
   const [url, options] = fetch.mock.calls[1];
   expect(
     Object.fromEntries(new URL(String(url), "http://localhost").searchParams),
@@ -301,37 +258,36 @@ test("only an explicit readable selection fetches memory and late results cannot
     mapping_start: "0x1000",
     mapping_end: "0x2000",
     address: "0x1001",
+    instruction_context: "true",
   });
   expect(options?.cache).toBe("no-store");
   expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
   finish(Response.json(sample));
   await old;
-  expect(output.textContent).toMatch(/^0x1001/);
-  expect(status.textContent).toContain("Partial read");
-  lens.update(target, layoutMemory([{ ...mapping, rss_bytes: 0 }]), 1);
-  expect(lens.address).toBe(0x1001n);
-  lens.update(target, layoutMemory([{ ...mapping, inode: "2" }]), 1);
-  expect(lens.address).toBeUndefined();
-  expect(output.textContent).toBe("");
+  expect(inspector.frame?.message).toContain("Partial read");
+  inspector.update(target, layoutMemory([{ ...mapping, rss_bytes: 0 }]), 1);
+  expect(inspector.frame?.address).toBe(0x1001n);
+  inspector.update(target, layoutMemory([{ ...mapping, inode: "2" }]), 1);
+  expect(inspector.frame).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(2);
-  lens.dispose();
+  inspector.dispose();
 });
 
-test("reject mismatched memory, clear bytes on exit and never read an exited process", async () => {
-  const { lens, fetch, output, status } = setup();
+test("reject mismatched memory, clear the selected caller on exit and never read an exited process", async () => {
+  const { inspector, fetch } = setup();
   fetch
     .mockResolvedValueOnce(
       Response.json({ ...sample, process_id: { pid: 1, start_time_ticks: 2 } }),
     )
     .mockResolvedValueOnce(Response.json(sample));
-  await lens.inspect(0x1000n);
-  expect(status.textContent).toMatch(/does not match/);
-  expect(output.textContent).toBe("");
-  await lens.inspect(0x1000n);
-  expect(output.textContent).toMatch(/^0x1000/);
-  lens.update({ ...target, exited: true }, bands, 1);
-  await lens.inspect(0x1000n);
-  expect(output.textContent).toBe("");
+  await inspector.inspect(0x1000n, 1);
+  expect(inspector.frame?.message).toMatch(/does not match/);
+  expect(inspector.frame?.rows).toEqual([]);
+  await inspector.inspect(0x1000n, 1);
+  expect(inspector.frame?.address).toBe(0x1000n);
+  inspector.update({ ...target, exited: true }, bands, 1);
+  await inspector.inspect(0x1000n, 1);
+  expect(inspector.frame).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(2);
-  lens.dispose();
+  inspector.dispose();
 });

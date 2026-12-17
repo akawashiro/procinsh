@@ -87,19 +87,18 @@ agent-token-file = "/home/me/procinsh-token"
 
 ### Reading the memory map
 
-Each layer represents one mapping. Height shows its size on a log scale.
-Choose **Depth** to switch between the resident fraction (default), PSS,
-active pages, threads, sample rate and page offset. In **Page offset**, depth
-grows with mapping size on a log scale. Addresses increase evenly from the
-front to the back of each layer.
-Select a mapping to see its history alongside a memory snapshot.
+Each layer represents one mapping. Height and depth grow logarithmically
+with its size. Select a layer or its label to see page activity on top.
+Addresses increase evenly from front to back. The last four seconds run
+from left to right, with the newest samples on the right.
 
-The last four seconds run from left to right. Bars mark instruction pointers,
-loads and stores. Dots mark page faults. Active pages and threads count distinct
-pages and threads seen in loads, stores or faults. Sample rate counts sampled
-loads and stores per second. Choose **Last 4 s** to check coverage. Load and
-store sampling needs supported AMD IBS or Intel PEBS events and is disabled
-in privacy mode. RSS and swap changes show net differences between snapshots.
+Bars mark instruction pointers, loads and stores. Dots mark page faults.
+Choose **Last 4 s** to check coverage. Load and store sampling needs AMD
+IBS or Intel PEBS support and is disabled in privacy mode.
+
+Select a caller in the stack to see instructions around its return address.
+Opening a different layer keeps those instructions visible. Choose **Live**
+or the top frame to follow the thread again.
 
 ### Stack trace symbols
 

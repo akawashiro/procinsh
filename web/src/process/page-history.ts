@@ -27,7 +27,6 @@ export interface PageMark {
 export interface BandActivity {
   marks: PageMark[];
   pages: Set<bigint>;
-  threads: Set<number>;
   pcs: number;
   loads: number;
   stores: number;
@@ -70,7 +69,7 @@ function pageMark(
   return { band, page, fraction, tid, count, end, kind };
 }
 
-/** Page-level detail retained across mode switches, in source-host time. */
+/** Four seconds of page activity in source-host time. */
 export class PageHistory {
   private samples: PageMark[] = [];
   private faults = new Map<string, FaultPulse>();
@@ -79,6 +78,10 @@ export class PageHistory {
   private dirty = false;
   readonly byBand = new Map<MemoryBand, BandActivity>();
   readonly dots: FaultPulse[] = [];
+
+  get animating() {
+    return this.dirty || this.samples.length > 0 || this.dots.length > 0;
+  }
 
   sample(sample: Sample, bands: readonly MemoryBand[], now: number) {
     if (
@@ -166,7 +169,6 @@ export class PageHistory {
         stats = {
           marks: [],
           pages: new Set(),
-          threads: new Set(),
           pcs: 0,
           loads: 0,
           stores: 0,
@@ -179,7 +181,6 @@ export class PageHistory {
         return;
       }
       stats.pages.add(mark.page);
-      stats.threads.add(mark.tid);
       if (mark.kind === "load") stats.loads += mark.count;
       if (mark.kind === "store") stats.stores += mark.count;
     };

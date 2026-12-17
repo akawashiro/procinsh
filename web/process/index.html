@@ -27,27 +27,11 @@
           </g>
         </svg>
         <div id="map-labels"></div>
-        <aside id="lens" aria-label="Memory snapshot" hidden>
-          <div class="lens-heading"><strong></strong><button id="close-lens" aria-label="Close memory snapshot">×</button></div>
-          <div id="mapping-info"></div>
-          <figure id="page-plot">
-            <figcaption><span id="offset-name"></span><span id="offset-metric"></span></figcaption>
-            <div class="offset-scale"><span id="offset-end"></span><span>+0</span></div>
-            <canvas width="560" height="212" aria-label="Sampled page positions over the last four seconds"></canvas>
-            <div class="offset-time"><span>−4 s</span><span id="offset-time-end">now</span></div>
-          </figure>
-          <form id="read-form">
-            <input id="read-address" aria-label="Hexadecimal address" autocomplete="off" spellcheck="false" required>
-            <button>Read</button>
-          </form>
-          <div id="read-status" role="status"></div>
-          <pre id="snapshot"></pre>
-        </aside>
         <p id="scene-status" role="status"></p><output id="pick" hidden></output>
       </div>
       <div id="tower-legend">
         <span>↓ Address</span><span>Height · log size</span>
-        <button id="depth-key" popovertarget="depth-guide" aria-controls="depth-guide">Depth · RSS / size</button>
+        <span>Depth · Page offset</span>
         <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
         <span class="key heap">Heap</span><span class="key stack">Stack</span>
         <button id="activity-key" popovertarget="activity-guide">Last 4 s</button>
@@ -57,18 +41,13 @@
       </div>
       <div id="activity-guide" popover>
         <strong>Activity on each mapping</strong>
+        <p>Select a mapping to open its top. Larger mappings are deeper. Addresses increase from front to back.</p>
         <p>The right edge shows the latest samples. They move left over four seconds. The side lights up when a new sample arrives.</p>
         <p><span class="key pc">PC</span> marks a fresh instruction pointer from a CPU or context switch sample.</p>
         <p><span class="key load">Load</span> and <span class="key store">Store</span> mark sampled reads and writes. Brighter marks mean more samples. Hardware captures only a fraction of all accesses.</p>
         <p><span class="key minor">Minor</span> and <span class="key major">Major</span> dots show page faults. Major faults can involve files or swap.</p>
         <p>RSS and Swap changes compare two readings of the same mapping about five seconds apart.</p>
         <p id="activity-coverage"></p>
-      </div>
-      <div id="depth-guide" popover>
-        <h2 id="depth-title">Mapping depth</h2>
-        <div id="depth-options" role="group" aria-labelledby="depth-title"></div>
-        <p>Pages, threads and sample rate cover 4 seconds. Depth uses a log scale above a thin base except for RSS / size.</p>
-        <p id="depth-coverage"></p>
       </div>
     </section>
   </main>
