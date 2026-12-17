@@ -403,6 +403,18 @@ try {
         const moved = rows[selected].getBoundingClientRect();
         if (moved.top >= row.top || Math.abs(tip.y + bounds.top - moved.top - moved.height/2)>2)
           throw Error('The connector must follow the selected instruction while scrolling');
+        const frames = second.parentElement;
+        frames.style.maxHeight = (second.offsetTop + Math.round(second.offsetHeight / 3)) + 'px';
+        frames.scrollTop = 0;
+        await paint();
+        const clipped = second.getBoundingClientRect();
+        const bottom = frames.getBoundingClientRect().bottom;
+        const center = (clipped.top + bottom) / 2 - bounds.top;
+        if (bottom <= clipped.top || bottom >= clipped.top + clipped.height/2 ||
+            !code.hasAttribute('d') || Math.abs(code.getPointAtLength(0).y - center) > 2 ||
+            Math.abs(map.getPointAtLength(map.getTotalLength()).y - center) > 2)
+          throw Error('Both connectors should meet the visible part of a clipped caller');
+        frames.style.maxHeight = '';
       }
     }
     const other = document.querySelector('.map-label:not(.active)');

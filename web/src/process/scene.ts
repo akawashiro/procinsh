@@ -241,6 +241,17 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       y: ((1 - p.y) * host.clientHeight) / 2,
     };
   }
+
+  function visibleFrameCenter() {
+    const row = stackList.querySelector<HTMLElement>("[aria-current]");
+    if (!row) return;
+    // A wrapped frame can extend beyond the stack after resizing or scrolling.
+    const y = row.offsetTop - stackList.scrollTop;
+    const top = Math.max(0, y);
+    const bottom = Math.min(stackList.clientHeight, y + row.offsetHeight);
+    if (top < bottom) return stackList.offsetTop + (top + bottom) / 2;
+  }
+
   function paintInstructionView() {
     const { frame } = inspector;
     const panel = cards.get(String(selectedTid));
@@ -272,15 +283,12 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       const pc = sampledPC(sample);
       if (pc !== null) threads.push({ ...point, pc });
     }
-    const row = stackList.querySelector<HTMLElement>("[aria-current]");
-    const rowY =
-      row && row.offsetTop + row.offsetHeight / 2 - stackList.scrollTop;
-    const visible = rowY != null && rowY >= 0 && rowY <= stackList.clientHeight;
+    const rowY = visibleFrameCenter();
     const anchor =
-      panel && (visible || !frame)
+      panel && (rowY !== undefined || !frame)
         ? top +
           panel.offsetTop +
-          (visible ? panel.clientTop + stackList.offsetTop + rowY : 20)
+          (rowY !== undefined ? panel.clientTop + rowY : 20)
         : undefined;
     const codeY = code.position(frame ? (anchor ?? 0) : 0, host.clientHeight);
     const attached = anchor !== undefined;
