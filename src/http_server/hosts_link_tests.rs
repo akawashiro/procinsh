@@ -478,7 +478,7 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     shutdown.send_replace(true);
 }
 
-fn process_summary_fixture(
+pub(super) fn process_summary_fixture(
     host: &str,
     identity: ProcessId,
 ) -> crate::ipc::acquisition::ProcessSummary {
@@ -486,7 +486,7 @@ fn process_summary_fixture(
         identity,
         parent_pid: 0,
         name: host.into(),
-        executable: None,
+        executable: Some("/bin/example".into()),
         command_line: None,
         uid: None,
         username: None,

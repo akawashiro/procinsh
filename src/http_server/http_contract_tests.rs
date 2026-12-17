@@ -375,3 +375,26 @@ async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
     drop(app);
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn active_process_link_redirects_to_a_specific_identity() {
+    let response = build_test_app()
+        .oneshot(
+            Request::builder()
+                .uri("/process/active")
+                .header("host", "node.example:9090")
+                .header("sec-fetch-site", "cross-site")
+                .header("sec-fetch-mode", "navigate")
+                .header("sec-fetch-dest", "document")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 307);
+    assert_eq!(
+        response.headers()["location"],
+        "/process/7?start_time_ticks=1"
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
+}
