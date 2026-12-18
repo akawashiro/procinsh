@@ -149,6 +149,15 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   .instruction-row b{min-width:5ch}
 }
 @container (max-width:759px){
+  .panel-handle{
+    position:absolute;top:-32px;width:44px;height:64px;padding:0;pointer-events:auto;
+    touch-action:none;cursor:ew-resize;border-radius:12px 0 0 12px;
+    background:#112434;border:1px solid #355469;color:var(--mint);
+  }
+  .panel-handle::before{content:"";display:inline-block;width:9px;height:9px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(135deg)}
+  .card-plane{user-select:none}
+  .instruction-rows{touch-action:pan-y}
+  .stack-list button:disabled{pointer-events:none}
   #scene-status{left:auto;right:4px;max-width:44%;font:10px/1.2 var(--mono)}
   .code-heading{padding-inline:5px}
   .thread-card{padding:6px}
