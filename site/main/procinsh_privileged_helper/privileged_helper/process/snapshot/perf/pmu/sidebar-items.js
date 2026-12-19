@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["HZ"],"fn":["data_attr","detect_events","pebs_attr"]};
