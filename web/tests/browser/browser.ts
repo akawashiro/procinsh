@@ -365,7 +365,7 @@ try {
     const count = reads();
     const rows = [...scene.querySelectorAll('.instruction-row')];
     const selected = rows.indexOf(scene.querySelector('.instruction-current'));
-    if (selected < 1 || selected > 8 || selected === rows.length - 1 || rows.length > selected + 9 ||
+    if (selected < 1 || selected > 4 || selected === rows.length - 1 || rows.length > selected + 5 ||
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -374,7 +374,7 @@ try {
       throw Error('Selecting a caller should request a single instruction window');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
-      scene.style.maxHeight = width === '320px' ? '300px' : '';
+      scene.style.maxHeight = width === '320px' ? '220px' : '';
       await paint();
       const bounds = scene.getBoundingClientRect();
       const frame = second.getBoundingClientRect();
@@ -671,8 +671,8 @@ try {
     if (linkCount()) throw Error('Remove stale thread links when samples disappear');
     const block = [...viewport.querySelectorAll('.instruction-row')]
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    if (block.length !== 17 || block[8] !== row('0x1080'))
-      throw Error('Expected eight instructions on either side of the current PC');
+    if (block.length !== 9 || block[4] !== row('0x1080'))
+      throw Error('Expected four instructions on either side of the current PC');
     const time = Date.now() + 30000;
     const packet = {
       process_id:target.summary.identity, captured_at:time, pcs:[],

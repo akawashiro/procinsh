@@ -133,7 +133,7 @@ test("a live block uses only the selected sample and contiguous preceding instru
   assert.equal(sampledInstructions(maps, undefined).rows.length, 0);
 });
 
-test("the live PC and a pinned caller share an eight-instruction window on each side", () => {
+test("the live PC and a pinned caller share a four-instruction window on each side", () => {
   const maps = layoutMemory([mapping("0x1000", "0x1100")]);
   const code = memoryWindow("0x1080", Array(12).fill(1));
   code.previous_instructions = memoryWindow(
@@ -169,6 +169,6 @@ test("the live PC and a pinned caller share an eight-instruction window on each 
   const live = sampledInstructions(maps, sample).rows;
   const pinned = focusedInstructionRows(code, maps[0]);
   assert.deepEqual(live, pinned);
-  assert.equal(live.length, 17);
-  assert.equal(live[8].start, 0x1080n);
+  assert.equal(live.length, 9);
+  assert.equal(live[4].start, 0x1080n);
 });
