@@ -913,6 +913,69 @@ try {
     mapWidth + " > " + originalWidth * 2,
     "pinch expands the memory map",
   );
+  await pinchMap("touchEnd", 0);
+  const panelLeft =
+    "document.querySelector('.instruction-threads').getBoundingClientRect().left";
+  const initialLeft = await evaluate<number>(panelLeft);
+  const codeBox =
+    "document.querySelector('.instruction-block').getBoundingClientRect()";
+  const initialCode = await evaluate<{ left: number; width: number }>(
+    codeBox + ".toJSON()",
+  );
+  async function swipePanel(selector: string, dx: number, dy = 0) {
+    const { x, y } = await evaluate<{ x: number; y: number }>(`(() => {
+      const r=document.querySelector('${selector}').getBoundingClientRect();
+      return {x:r.left+20,y:r.top+Math.min(25,r.height/2)};
+    })()`);
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    for (const fraction of [0.5, 1])
+      await cdp("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x + dx * fraction, y: y + dy * fraction }],
+      });
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  }
+  await swipePanel(".selected .stack-list li", 100);
+  await waitFor(
+    `Math.abs(${panelLeft} - ${initialLeft + 100}) < 2 &&
+    Math.abs(${codeBox}.left - ${initialCode.left + 100}) < 2 &&
+    ${codeBox}.width === ${initialCode.width}`,
+    "stack and instructions slide together without resizing",
+  );
+  await swipePanel(".instruction-block", -50);
+  await waitFor(
+    `Math.abs(${panelLeft} - ${initialLeft + 50}) < 2`,
+    "instructions can slide both panels back",
+  );
+  await swipePanel(".selected .thread-card", 250);
+  await waitFor(
+    `${panelLeft} === innerWidth - 44 && !document.querySelector('.panel-handle')`,
+    "thread panel remains reachable without a restore button",
+  );
+  await swipePanel(".selected .thread-card", -350);
+  await waitFor(
+    `${panelLeft} === ${initialLeft}`,
+    "swipe the visible thread panel back to its original position",
+  );
+  assert.ok((await evaluate<number>(mapWidth)) > originalWidth * 2);
+  await evaluate(
+    "document.querySelector('.instruction-threads').style.maxHeight='150px'",
+  );
+  await swipePanel(".instruction-threads", 3, -70);
+  await waitFor(
+    `document.querySelector('.instruction-threads').scrollTop > 0 && ${panelLeft} === ${initialLeft}`,
+    "vertical swipes scroll without sliding panels",
+  );
+  await evaluate(
+    "document.querySelector('.instruction-threads').style.maxHeight=''",
+  );
+  await pinchMap("touchStart", 140);
   await pinchMap("touchMove", 50);
   await waitFor(
     mapWidth + " === " + originalWidth,
