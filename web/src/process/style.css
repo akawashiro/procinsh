@@ -149,6 +149,9 @@ body>main{width:100%;max-width:none;padding:0;min-height:0;margin:0;flex:1;displ
   .instruction-row b{min-width:5ch}
 }
 @container (max-width:759px){
+  .card-plane{user-select:none}
+  .instruction-rows{touch-action:pan-y}
+  .stack-list button:disabled{pointer-events:none}
   #scene-status{left:auto;right:4px;max-width:44%;font:10px/1.2 var(--mono)}
   .code-heading{padding-inline:5px}
   .thread-card{padding:6px}
