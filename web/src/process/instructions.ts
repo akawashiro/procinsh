@@ -62,7 +62,7 @@ export function focusedInstructionRows(
   >,
   band: MemoryBand,
 ): InstructionRow[] {
-  const context = 8;
+  const context = 4;
   const rows = instructionRows(code, band.end, context + 1);
   if (!rows.length) return rows;
   for (const instruction of (code.previous_instructions ?? [])

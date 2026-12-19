@@ -148,7 +148,7 @@ test("the pinned selection follows the recursive frame only on its original thre
   column.reset();
 });
 
-test("a pinned caller has eight instructions on either side of the return address", async () => {
+test("a pinned caller has four instructions on either side of the return address", async () => {
   const { inspector, fetch } = setup();
   const nop = (start: number) => ({
     address: "0x" + start.toString(16),
@@ -176,18 +176,18 @@ test("a pinned caller has eight instructions on either side of the return addres
     .searchParams;
   expect(query.get("instruction_context")).toBe("true");
   expect(query.get("address")).toBe("0x1010");
-  expect(inspector.frame?.rows).toHaveLength(17);
-  expect(inspector.frame?.rows[7]).toEqual({
+  expect(inspector.frame?.rows).toHaveLength(9);
+  expect(inspector.frame?.rows[3]).toEqual({
     start: 0x100bn,
     end: 0x1010n,
     text: "call 0x1010",
   });
-  expect(inspector.frame?.rows[8]).toEqual({
+  expect(inspector.frame?.rows[4]).toEqual({
     start: 0x1010n,
     end: 0x1011n,
     text: "leave",
   });
-  expect(inspector.frame?.rows.at(-1)?.start).toBe(0x1018n);
+  expect(inspector.frame?.rows.at(-1)?.start).toBe(0x1014n);
   expect(fetch).toHaveBeenCalledTimes(1);
   inspector.dispose();
 });

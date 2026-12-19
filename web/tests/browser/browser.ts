@@ -365,7 +365,7 @@ try {
     const count = reads();
     const rows = [...scene.querySelectorAll('.instruction-row')];
     const selected = rows.indexOf(scene.querySelector('.instruction-current'));
-    if (selected < 1 || selected > 8 || selected === rows.length - 1 || rows.length > selected + 9 ||
+    if (selected < 1 || selected > 4 || selected === rows.length - 1 || rows.length > selected + 5 ||
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -375,6 +375,8 @@ try {
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
       scene.style.maxHeight = width === '320px' ? '300px' : '';
+      const list = scene.querySelector('.instruction-rows');
+      list.style.maxHeight = width === '320px' ? '66px' : '';
       await paint();
       const bounds = scene.getBoundingClientRect();
       const frame = second.getBoundingClientRect();
@@ -393,7 +395,6 @@ try {
           document.querySelector('#lens,#page-plot,#read-form'))
         throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
       if (width === '320px') {
-        const list = scene.querySelector('.instruction-rows');
         const rect = list.getBoundingClientRect();
         if (!list.scrollTop || Math.abs(rect.top + rect.height/2 - row.top - row.height/2) > 2)
           throw Error('A long disassembly should start centered on the caller');
@@ -671,8 +672,8 @@ try {
     if (linkCount()) throw Error('Remove stale thread links when samples disappear');
     const block = [...viewport.querySelectorAll('.instruction-row')]
       .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    if (block.length !== 17 || block[8] !== row('0x1080'))
-      throw Error('Expected eight instructions on either side of the current PC');
+    if (block.length !== 9 || block[4] !== row('0x1080'))
+      throw Error('Expected four instructions on either side of the current PC');
     const time = Date.now() + 30000;
     const packet = {
       process_id:target.summary.identity, captured_at:time, pcs:[],
@@ -912,84 +913,6 @@ try {
     mapWidth + " > " + originalWidth * 2,
     "pinch expands the memory map",
   );
-  await pinchMap("touchEnd", 0);
-  const panelLeft =
-    "document.querySelector('.instruction-threads').getBoundingClientRect().left";
-  const initialLeft = await evaluate<number>(panelLeft);
-  const codeBox =
-    "document.querySelector('.instruction-block').getBoundingClientRect()";
-  const initialCode = await evaluate<{ left: number; width: number }>(
-    codeBox + ".toJSON()",
-  );
-  async function slidePanel(selector: string, dx: number, dy = 0) {
-    const { x, y } = await evaluate<{ x: number; y: number }>(`(() => {
-      const r=document.querySelector('${selector}').getBoundingClientRect();
-      return {x:r.left+20,y:r.top+Math.min(25,r.height/2)};
-    })()`);
-    await cdp("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ x, y }],
-    });
-    for (const fraction of dx || dy ? [0.5, 1] : [])
-      await cdp("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x: x + dx * fraction, y: y + dy * fraction }],
-      });
-    await cdp("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-  }
-  await slidePanel(".selected .stack-list li", 100);
-  await waitFor(
-    `Math.abs(${panelLeft} - ${initialLeft + 100}) < 2 &&
-    Math.abs(${codeBox}.left - ${initialCode.left + 100}) < 2 &&
-    ${codeBox}.width === ${initialCode.width}`,
-    "stack and instructions slide together without resizing",
-  );
-  await waitFor(
-    `(() => {
-    const line = document.querySelector("#map-link");
-    const tip = line.getPointAtLength(line.getTotalLength());
-    return Math.abs(tip.x + document.querySelector("#scene").getBoundingClientRect().left - ${panelLeft}) < 2;
-  })()`,
-    "map connector follows the shifted stack",
-  );
-  await slidePanel(".instruction-block", -50);
-  await waitFor(
-    `Math.abs(${panelLeft} - ${initialLeft + 50}) < 2`,
-    "instructions can slide both panels back",
-  );
-  await slidePanel(".selected .thread-card", 240);
-  await slidePanel(".panel-handle", 65);
-  await waitFor(
-    `${panelLeft} === innerWidth && document.querySelector('.panel-handle').getBoundingClientRect().right === innerWidth`,
-    "handle remains reachable with panels off screen",
-  );
-  await slidePanel(".panel-handle", -180);
-  await waitFor(
-    `Math.abs(${panelLeft} - (innerWidth-180)) < 2`,
-    "drag handle to reveal panels",
-  );
-  await delay(350);
-  await slidePanel(".panel-handle", 0);
-  await waitFor(
-    `${panelLeft} === ${initialLeft}`,
-    "restore panels without resetting map",
-  );
-  assert.ok((await evaluate<number>(mapWidth)) > originalWidth * 2);
-  await evaluate(
-    "document.querySelector('.instruction-threads').style.maxHeight='150px'",
-  );
-  await slidePanel(".instruction-threads", 3, -70);
-  await waitFor(
-    `document.querySelector('.instruction-threads').scrollTop > 0 && ${panelLeft} === ${initialLeft}`,
-    "vertical swipes scroll without sliding panels",
-  );
-  await evaluate(
-    "document.querySelector('.instruction-threads').style.maxHeight=''",
-  );
-  await pinchMap("touchStart", 140);
   await pinchMap("touchMove", 50);
   await waitFor(
     mapWidth + " === " + originalWidth,

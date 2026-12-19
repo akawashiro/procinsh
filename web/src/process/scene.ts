@@ -40,26 +40,11 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const codeLink = host.querySelector<SVGPathElement>("#code-link")!;
   const plane = document.createElement("div");
   plane.className = "card-plane";
-  const handle = document.createElement("button");
-  handle.className = "panel-handle";
-  handle.setAttribute("aria-label", "Restore thread and instruction panels");
-  handle.onclick = () => positionPanels(0);
-  plane.append(threadColumn, code.element, handle);
+  plane.append(threadColumn, code.element);
   labels.append(plane);
   let codeLeft = 0,
     stackWidth = 0,
     gap = 0;
-  let panelOffset = 0,
-    maxOffset = 0;
-  let slide:
-    | { id: number; x: number; y: number; start: number; moving: boolean }
-    | undefined;
-  function positionPanels(offset: number) {
-    panelOffset = THREE.MathUtils.clamp(offset, 0, maxOffset);
-    plane.style.left = codeLeft + panelOffset + "px";
-    handle.hidden = panelOffset < 44;
-    dirty = true;
-  }
   let revealThread = true;
   const cardResize = new ResizeObserver(() => {
     dirty = true;
@@ -129,8 +114,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   function zoomMap(y: number, zoom: number, dy = 0) {
     tower.zoomAt(y - host.getBoundingClientRect().top, zoom, dy);
-    labels.style.clipPath =
-      host.clientWidth < 760 ? "none" : `inset(0 0 0 ${26 * tower.zoom}%)`;
+    labels.style.clipPath = `inset(0 0 0 ${(host.clientWidth < 760 ? 12 : 26) * tower.zoom}%)`;
     dirty = true;
   }
   function sizeViewport() {
@@ -147,9 +131,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     host.style.setProperty("--code-width", codeWidth + "px");
     threadColumn.style.left = -(stackWidth + gap) + "px";
     threadColumn.style.width = stackWidth + "px";
-    handle.style.right = stackWidth + gap + "px";
-    maxOffset = narrow ? width - left : 0;
-    positionPanels(panelOffset);
+    plane.style.left = codeLeft + "px";
     tower.layout(bands);
     zoomMap(0, tower.zoom);
     revealThread = true;
@@ -223,7 +205,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   const canvas = tower.canvas;
   sizeViewport();
   function project(x: number, y: number) {
-    return { x: codeLeft + panelOffset + x, y: host.clientHeight / 2 + y };
+    return { x: codeLeft + x, y: host.clientHeight / 2 + y };
   }
 
   function visibleFrameCenter() {
@@ -285,8 +267,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
         ? threadColumn.offsetTop + relativeAnchor
         : undefined;
     const codeY = code.position(frame ? (anchor ?? 0) : 0, host.clientHeight);
-    const attached =
-      anchor !== undefined && (!maxOffset || panelOffset < maxOffset);
+    const attached = anchor !== undefined;
     const destination = attached
       ? project(-stackWidth - gap, anchor)
       : undefined;
@@ -331,7 +312,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     );
   }
   function resetView() {
-    positionPanels(0);
     zoomMap(0, 1);
     yaw = pitch = 0;
     inspector.close();
@@ -388,21 +368,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   const down = (event: PointerEvent) => {
     if (
-      maxOffset &&
-      event.isPrimary &&
-      event.button === 0 &&
-      event.target instanceof Element &&
-      plane.contains(event.target)
-    ) {
-      slide = {
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        start: panelOffset,
-        moving: false,
-      };
-    }
-    if (
       event.isPrimary &&
       event.button === 0 &&
       event.target instanceof Element &&
@@ -457,22 +422,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     if (pinned?.tid !== undefined) focus(pinned.tid);
   };
   const move = (event: PointerEvent) => {
-    if (slide?.id === event.pointerId) {
-      const dx = event.clientX - slide.x;
-      if (!slide.moving) {
-        const dy = event.clientY - slide.y;
-        if (Math.hypot(dx, dy) < 8) return;
-        if (Math.abs(dy) >= Math.abs(dx)) {
-          slide = undefined;
-          return;
-        }
-        // Capture only after horizontal intent so taps and native scrolling survive.
-        host.setPointerCapture(event.pointerId);
-        slide.moving = true;
-      }
-      positionPanels(slide.start + dx);
-      return;
-    }
     const point = touches.get(event.pointerId);
     if (point && touches.size === 2) {
       const before = pinch();
@@ -506,9 +455,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     dirty = true;
   };
   function release(event: PointerEvent) {
-    // A child loses implicit touch capture when a swipe transfers to the host.
-    if (event.type === "lostpointercapture" && event.target !== host) return;
-    if (slide?.id === event.pointerId) slide = undefined;
     if (event.pointerId === pressedFrame) pressedFrame = undefined;
     touches.delete(event.pointerId);
     if (drag?.id === event.pointerId) cancelDrag();
@@ -518,7 +464,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   }
   host.addEventListener("contextmenu", contextMenu);
   const clearPress = () => {
-    slide = undefined;
     pressedFrame = undefined;
   };
   window.addEventListener("blur", clearPress);
@@ -546,7 +491,6 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     touches.clear();
     clearPress();
     cancelDrag();
-    positionPanels(0);
     threadsView.reset();
     zoomMap(0, 1);
     tower.reset();
