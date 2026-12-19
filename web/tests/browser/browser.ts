@@ -374,7 +374,9 @@ try {
       throw Error('Selecting a caller should request a single instruction window');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
-      scene.style.maxHeight = width === '320px' ? '220px' : '';
+      scene.style.maxHeight = width === '320px' ? '300px' : '';
+      const list = scene.querySelector('.instruction-rows');
+      list.style.maxHeight = width === '320px' ? '66px' : '';
       await paint();
       const bounds = scene.getBoundingClientRect();
       const frame = second.getBoundingClientRect();
@@ -393,7 +395,6 @@ try {
           document.querySelector('#lens,#page-plot,#read-form'))
         throw Error('Plain lines must connect the map, selected caller and disassembly at width '+bounds.width);
       if (width === '320px') {
-        const list = scene.querySelector('.instruction-rows');
         const rect = list.getBoundingClientRect();
         if (!list.scrollTop || Math.abs(rect.top + rect.height/2 - row.top - row.height/2) > 2)
           throw Error('A long disassembly should start centered on the caller');
