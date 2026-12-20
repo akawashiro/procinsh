@@ -121,7 +121,7 @@ fn scripted_helper(
                         requested_length: bytes.len() as u16,
                         executable: instruction_context,
                         executable_header: instruction_context.then_some(header),
-                        preceding: vec![0x90; usize::from(instruction_context)],
+                        preceding_bytes: vec![0x90; usize::from(instruction_context)],
                         bytes,
                     }))
                 }
