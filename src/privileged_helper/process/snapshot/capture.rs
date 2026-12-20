@@ -5,7 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`Sampler`] | `pub(in crate::privileged_helper::process)` | `struct Sampler` |
-//! | [`create_sampler`] | `pub(in crate::privileged_helper::process)` | `fn create_sampler(id: `[`ProcessId`]`, scene: bool) -> `[`Sampler`] |
+//! | [`create_sampler`] | `pub(in crate::privileged_helper::process)` | `fn create_sampler(id: `[`ProcessId`]`, collect_memory_activity: bool) -> `[`Sampler`] |
 //! | [`bootstrap_sampler`] | `pub(in crate::privileged_helper::process)` | `fn bootstrap_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`poll_sampler`] | `pub(in crate::privileged_helper::process)` | `fn poll_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`mapping_snapshots_sampler`] | `pub(in crate::privileged_helper::process)` | `fn mapping_snapshots_sampler( state: &`[`Sampler`]`, ) -> `[`Vec`]`<`[`MappingSnapshot`]`>` |
@@ -99,15 +99,15 @@ fn record_fault(state: &mut FaultAccumulator, tid: i32, page: u64, major: bool, 
     }
 }
 
-struct SceneCollector {
+struct MemoryActivityCollector {
     faults: FaultAccumulator,
     events: Vec<perf::MemoryEvent>,
     samples: BTreeMap<(i32, u64, MemorySampleKind), MemorySample>,
     lost: u64,
 }
 
-fn record_activity(
-    scene: &mut SceneCollector,
+fn record_memory_activity(
+    memory_activity: &mut MemoryActivityCollector,
     maps: &[MemoryMap],
     page_size: u64,
     tid: i32,
@@ -125,11 +125,11 @@ fn record_activity(
     }
     let page = address - address % page_size;
     let key = (tid, page, kind);
-    if let Some(sample) = scene.samples.get_mut(&key) {
+    if let Some(sample) = memory_activity.samples.get_mut(&key) {
         sample.count += 1;
         sample.observed_at = sample.observed_at.max(observed_at);
-    } else if scene.samples.len() < 512 {
-        scene.samples.insert(
+    } else if memory_activity.samples.len() < 512 {
+        memory_activity.samples.insert(
             key,
             MemorySample {
                 tid,
@@ -140,7 +140,7 @@ fn record_activity(
             },
         );
     } else {
-        scene.lost += 1;
+        memory_activity.lost += 1;
     }
 }
 
@@ -149,18 +149,21 @@ pub(in crate::privileged_helper::process) struct Sampler {
     executable_header: Option<[u8; 20]>,
     threads: BTreeMap<i32, Thread>,
     faults: FaultAccumulator,
-    scene: Option<SceneCollector>,
+    memory_activity: Option<MemoryActivityCollector>,
     page_size: u64,
     next_ptrace: Option<Instant>,
     context: Arc<MappingSnapshot>,
 }
-pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId, scene: bool) -> Sampler {
+pub(in crate::privileged_helper::process) fn create_sampler(
+    id: ProcessId,
+    collect_memory_activity: bool,
+) -> Sampler {
     Sampler {
         id,
         executable_header: procfs::read_executable_header(id),
         threads: BTreeMap::new(),
         faults: FaultAccumulator::default(),
-        scene: scene.then(|| SceneCollector {
+        memory_activity: collect_memory_activity.then(|| MemoryActivityCollector {
             faults: FaultAccumulator::default(),
             events: perf::memory_events(),
             samples: BTreeMap::new(),
@@ -268,9 +271,11 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 faults: [false, true]
                     .map(|major| super::perf::open_fault_reader(state.id.pid, tid, major).ok()),
                 memory: state
-                    .scene
+                    .memory_activity
                     .as_ref()
-                    .map(|scene| perf::open_memory_readers(&scene.events, state.id.pid, tid))
+                    .map(|memory_activity| {
+                        perf::open_memory_readers(&memory_activity.events, state.id.pid, tid)
+                    })
                     .unwrap_or_default(),
                 switch_event,
                 setup_error: latest.error.clone(),
@@ -292,22 +297,30 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 let page = addr - addr % state.page_size;
                 let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
                 record_fault(&mut state.faults, tid, page, major, observed_at);
-                if let Some(scene) = &mut state.scene {
-                    record_fault(&mut scene.faults, tid, page, major, observed_at);
+                if let Some(memory_activity) = &mut state.memory_activity {
+                    record_fault(&mut memory_activity.faults, tid, page, major, observed_at);
                 }
             });
             let lost = event.lost.saturating_sub(previous_loss);
             state.faults.lost += lost;
-            if let Some(scene) = &mut state.scene {
-                scene.faults.lost += lost;
+            if let Some(memory_activity) = &mut state.memory_activity {
+                memory_activity.faults.lost += lost;
             }
         }
-        if let Some(scene) = &mut state.scene {
+        if let Some(memory_activity) = &mut state.memory_activity {
             let lost = perf::drain_memory_readers(&mut thread.memory, |time, addr, kind| {
                 let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
-                record_activity(scene, maps, state.page_size, tid, addr, kind, observed_at);
+                record_memory_activity(
+                    memory_activity,
+                    maps,
+                    state.page_size,
+                    tid,
+                    addr,
+                    kind,
+                    observed_at,
+                );
             });
-            scene.lost += lost;
+            memory_activity.lost += lost;
         }
         let mut newest = None;
         let mut lost = 0u64;
@@ -339,12 +352,12 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
         {
             // A fresh perf PC may repeat in a tight loop. Neither retained
             // samples nor the periodic ptrace inspection indicate activity.
-            if let Some(scene) = &mut state.scene {
+            if let Some(memory_activity) = &mut state.memory_activity {
                 let pc = crate::ipc::registers::pc_register_set(&sample.registers);
                 let observed_at =
                     wall.saturating_sub(now.saturating_sub(sample.time_ns) / 1_000_000);
-                record_activity(
-                    scene,
+                record_memory_activity(
+                    memory_activity,
                     maps,
                     state.page_size,
                     tid,
@@ -387,19 +400,21 @@ fn finish_fault_batch(faults: FaultAccumulator, threads: &BTreeMap<i32, Thread>)
 pub(in crate::privileged_helper::process) fn take_scene_sample(
     state: &mut Sampler,
 ) -> Option<ProcessSceneSample> {
-    let scene = state.scene.as_mut()?;
-    let faults = std::mem::take(&mut scene.faults);
+    let memory_activity = state.memory_activity.as_mut()?;
+    let faults = std::mem::take(&mut memory_activity.faults);
     Some(ProcessSceneSample {
         process_id: state.id,
         captured_at: crate::privileged_helper::timestamp_ms(),
         executable_header: state.executable_header,
         page_faults: finish_fault_batch(faults, &state.threads),
         memory_activity: MemoryActivity {
-            samples: std::mem::take(&mut scene.samples).into_values().collect(),
+            samples: std::mem::take(&mut memory_activity.samples)
+                .into_values()
+                .collect(),
             threads: state.threads.len() as u32,
             load_threads: state.threads.values().filter(|s| s.memory.loads).count() as u32,
             store_threads: state.threads.values().filter(|s| s.memory.stores).count() as u32,
-            lost: std::mem::take(&mut scene.lost),
+            lost: std::mem::take(&mut memory_activity.lost),
         },
     })
 }
@@ -503,7 +518,7 @@ mod live_tests {
         let id = process::read_process_id(std::process::id() as i32).unwrap();
         assert!(take_scene_sample(&mut create_sampler(id, false)).is_none());
         let mut sampler = create_sampler(id, true);
-        let scene = sampler.scene.as_mut().unwrap();
+        let memory_activity = sampler.memory_activity.as_mut().unwrap();
         let maps = [
             parse_map("1000-2000 r-xp 0 00:00 0").unwrap(),
             parse_map("4000-400000 rw-p 0 00:00 0").unwrap(),
@@ -517,7 +532,7 @@ mod live_tests {
             (0x4ffe, Load),
             (0x4003, Store),
         ] {
-            record_activity(scene, &maps, 4096, 1, addr, kind, addr);
+            record_memory_activity(memory_activity, &maps, 4096, 1, addr, kind, addr);
         }
         let batch = take_scene_sample(&mut sampler).unwrap().memory_activity;
         assert_eq!(batch.samples.len(), 3);
@@ -528,9 +543,17 @@ mod live_tests {
             (Load, 0x4000, 2, 0x4ffe)
         );
         assert_eq!(batch.samples[2].kind, Store);
-        let scene = sampler.scene.as_mut().unwrap();
+        let memory_activity = sampler.memory_activity.as_mut().unwrap();
         for index in 0..520 {
-            record_activity(scene, &maps, 4096, 1, 0x4000 + index * 4096, Load, 123);
+            record_memory_activity(
+                memory_activity,
+                &maps,
+                4096,
+                1,
+                0x4000 + index * 4096,
+                Load,
+                123,
+            );
         }
         let batch = take_scene_sample(&mut sampler).unwrap().memory_activity;
         assert_eq!((batch.samples.len(), batch.lost), (512, 8));
