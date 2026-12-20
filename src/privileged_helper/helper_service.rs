@@ -169,7 +169,8 @@ pub(super) fn dispatch_helper_ipc_service(
             Ok(MonitorResponse::Data(data))
         }
         MonitorRequest::ObserveProcess { id } | MonitorRequest::ObserveProcessScene { id } => {
-            let scene = matches!(request, MonitorRequest::ObserveProcessScene { .. });
+            let collect_memory_activity =
+                matches!(request, MonitorRequest::ObserveProcessScene { .. });
             process::validate_process_id(id)?;
             let permit = reserve_process_monitor(&state.collectors.monitoring).map_err(|e| {
                 anyhow::anyhow!(
@@ -180,8 +181,12 @@ pub(super) fn dispatch_helper_ipc_service(
                     }
                 )
             })?;
-            let mut subscription =
-                observe_process_monitor(&state.collectors.monitoring, id, permit, scene)?;
+            let mut subscription = observe_process_monitor(
+                &state.collectors.monitoring,
+                id,
+                permit,
+                collect_memory_activity,
+            )?;
             let initial = Arc::new(subscription.receiver.borrow_and_update().clone());
             start_helper_ipc_service(
                 state,

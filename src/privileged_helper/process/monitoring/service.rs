@@ -10,7 +10,7 @@
 //! | [`ObservationSession`] | `pub(in crate::privileged_helper)` | `struct ObservationSession` |
 //! | [`create_process_monitor`] | `pub(in crate::privileged_helper)` | `fn create_process_monitor(interval: `[`Duration`]`) -> `[`ProcessMonitor`] |
 //! | [`reserve_process_monitor`] | `pub(in crate::privileged_helper)` | `fn reserve_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, ) -> `[`Result`]`<`[`ObservationPermit`]`, `[`SubscribeError`]`>` |
-//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, scene: bool, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
+//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, collect_memory_activity: bool, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
 //! | [`stop_process_monitor`] | `pub(in crate::privileged_helper)` | `fn stop_process_monitor(state: &`[`ProcessMonitor`]`)` |
 //! | [`process_monitor_is_stopped`] | `pub(in crate::privileged_helper)` | `fn process_monitor_is_stopped(state: &`[`ProcessMonitor`]`) -> bool` |
 //! | [`join_process_collectors`] | `pub(in crate::privileged_helper)` | `fn join_process_collectors(state: &`[`ProcessMonitor`]`) -> `[`Result`]`<()>` |
@@ -105,7 +105,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     monitor: &Arc<ProcessMonitor>,
     id: ProcessId,
     permit: ObservationPermit,
-    scene: bool,
+    collect_memory_activity: bool,
 ) -> Result<ObservationSession> {
     use crate::privileged_helper::process::snapshot::{
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
@@ -116,7 +116,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     // Cache structural mappings for the sampler, updating them at each map refresh.
     let mut structural_maps: Vec<MemoryMap> =
         target.maps.iter().map(|m| m.mapping.clone()).collect();
-    let mut sampler = create_sampler(id, scene);
+    let mut sampler = create_sampler(id, collect_memory_activity);
     if let Err(error) = bootstrap_sampler(&mut sampler, &structural_maps) {
         target.sampling_error = Some(format!("{error:#}"));
     }
@@ -124,7 +124,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     target.live_samples = latest_sampler(&sampler);
     target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
     let (tx, receiver) = watch::channel(target.clone());
-    let (scene_tx, scene) = if scene {
+    let (scene_tx, scene) = if collect_memory_activity {
         // Bound queued activity while a client is behind.
         let (sender, receiver) = broadcast::channel(4);
         (Some(sender), Some(receiver))
