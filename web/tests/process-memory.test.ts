@@ -179,12 +179,10 @@ test("a pinned caller has four instructions on either side of the return address
   expect(inspector.frame?.rows).toHaveLength(9);
   expect(inspector.frame?.rows[3]).toEqual({
     start: 0x100bn,
-    end: 0x1010n,
     text: "call 0x1010",
   });
   expect(inspector.frame?.rows[4]).toEqual({
     start: 0x1010n,
-    end: 0x1011n,
     text: "leave",
   });
   expect(inspector.frame?.rows.at(-1)?.start).toBe(0x1014n);

@@ -176,7 +176,6 @@ pub(crate) struct ProcessSceneSample {
     pub(crate) process_id: ProcessId,
     pub(crate) captured_at: u64,
     pub(crate) executable_header: Option<[u8; 20]>,
-    pub(crate) pcs: Vec<(i32, u64)>,
     pub(crate) memory_activity: MemoryActivity,
     pub(crate) page_faults: PageFaultBatch,
 }
@@ -184,7 +183,6 @@ crate::ipc::codec::wire_struct!(ProcessSceneSample {
     process_id,
     captured_at,
     executable_header,
-    pcs,
     memory_activity,
     page_faults
 });

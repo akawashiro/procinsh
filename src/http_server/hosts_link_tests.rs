@@ -132,7 +132,6 @@ fn scripted_helper(
                             process_id,
                             captured_at: 101,
                             executable_header: None,
-                            pcs: vec![],
                             memory_activity: crate::ipc::acquisition::MemoryActivity {
                                 threads: 1,
                                 load_threads: 1,
@@ -381,6 +380,7 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     assert_eq!(name, "process_scene");
     assert_eq!(scene["process_id"], observation["summary"]["identity"]);
     assert_eq!(scene["captured_at"], 101);
+    assert!(scene.get("pcs").is_none());
     assert_eq!(scene["memory_activity"]["load_threads"], 1);
     assert_eq!(
         scene["memory_activity"]["samples"][0],

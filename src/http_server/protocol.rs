@@ -65,16 +65,9 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
                     .samples
                     .retain(|s| s.kind != crate::ipc::acquisition::MemorySampleKind::Pc);
             }
-            let pcs: Vec<_> = sample
-                .pcs
-                .into_iter()
-                .filter(|_| architecture == Some(native))
-                .map(|(tid, pc)| serde_json::json!({"tid": tid, "pc": format!("{pc:#x}")}))
-                .collect();
             MonitorEvent::ProcessScene(serde_json::json!({
                 "process_id": sample.process_id,
                 "captured_at": sample.captured_at,
-                "pcs": pcs,
                 "memory_activity": sample.memory_activity,
                 "page_faults": sample.page_faults,
             }))

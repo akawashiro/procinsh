@@ -67,7 +67,6 @@ test("process identity and observation lifecycle", async () => {
   const scene = {
     process_id: id,
     captured_at: 100,
-    pcs: [{ tid: 10, pc: "0x1234" }],
     page_faults: { pages: [], unavailable_threads: 0, lost: 0 },
   };
   const accepted = events.length;

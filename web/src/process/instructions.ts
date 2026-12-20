@@ -4,7 +4,6 @@ import { rangeAt, type MemoryBand } from "./address-space.js";
 
 export interface InstructionRow {
   start: bigint;
-  end: bigint;
   text: string;
 }
 
@@ -77,15 +76,15 @@ export function focusedInstructionRows(
       start + BigInt(instruction.bytes.length) !== end
     )
       break;
-    rows.unshift({ start, end, text: instruction.text });
+    rows.unshift({ start, text: instruction.text });
   }
   return rows;
 }
 
-export function instructionRows(
+function instructionRows(
   window: Pick<ProcessMemoryWindow, "address" | "bytes" | "instructions">,
   limit: bigint,
-  maxRows = Infinity,
+  maxRows: number,
 ): InstructionRow[] {
   const start = parseAddress(window.address);
   if (start === null) return [];
@@ -100,7 +99,6 @@ export function instructionRows(
     if (next > limit || next > end) break;
     rows.push({
       start: address,
-      end: next,
       text: instruction.text,
     });
     if (rows.length >= maxRows) break;

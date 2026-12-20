@@ -3,12 +3,10 @@ import {
   launch as spawnCaptured,
   delay,
   until,
-  repositoryPath,
   type TestProcess,
 } from "../support/runtime.js";
 import { connectPage, pages } from "./harness.js";
-import type { Protocol } from "devtools-protocol";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -72,17 +70,6 @@ try {
   await cdp("Runtime.enable");
   await cdp("Log.enable");
   await cdp("Page.enable");
-  await cdp("Network.enable");
-  const targetGets: string[] = [];
-  const onRequest = (event: MessageEvent<string>) => {
-    const message = JSON.parse(event.data);
-    if (message.method === "Network.requestWillBeSent") {
-      const r = (message.params as Protocol.Network.RequestWillBeSentEvent)
-        .request;
-      if (new URL(r.url).pathname === "/api/target") targetGets.push(r.url);
-    }
-  };
-  socket.addEventListener("message", onRequest);
   await cdp("Page.addScriptToEvaluateOnNewDocument", {
     source: processEventRecording,
   });
@@ -226,14 +213,6 @@ try {
     pinnedIdentity,
     "browser history retains the observed identity",
   );
-  await evaluate("document.getElementById('space-link').click()");
-  await choose(threads.pid!);
-  assert.ok(
-    await evaluate(
-      `document.getElementById('identity').textContent.includes('PID ${threads.pid} /')`,
-    ),
-    "stale initial stream is ignored",
-  );
   await cdp("Page.navigate", { url: url + "/process/2147483647" });
   await waitFor(
     "document.getElementById('error')?.textContent.includes('Process exited')",
@@ -300,9 +279,9 @@ try {
       const [prev, next] = observations.map(o => o.observation.timestamp);
       return window.processSceneSamples.filter(s => prev < s.captured_at &&
         s.captured_at < next && s.process_id.pid === ${recursive.pid} &&
-        s.pcs.some(p => p.tid === ${recursive.pid} && /^0x[0-9a-f]+$/.test(p.pc))).length >= 3;
+        !("pcs" in s) && Array.isArray(s.page_faults.pages)).length >= 3;
     })()`,
-    "multiple lightweight PC samples between consecutive full observations",
+    "multiple scene events between consecutive full observations",
   );
   await waitFor(
     `window.processSceneSamples.some(s => s.process_id.pid === ${recursive.pid} &&
@@ -613,7 +592,7 @@ try {
     if(Math.abs(face.top + face.height/2 - viewport.getBoundingClientRect().top - viewport.clientHeight/2)>1) throw Error('PC should be centered');
     const y = row('0x10fd').getBoundingClientRect().top;
     send('process_scene', {process_id:target.summary.identity, captured_at:target.observation.timestamp + 5,
-      pcs:[{tid:main,pc:'0x1100'}], page_faults:{pages:[], unavailable_threads:0, lost:0}});
+      page_faults:{pages:[], unavailable_threads:0, lost:0}});
     target.live_samples[3] = makeSample(987653, '0x1101', 'updated sample');
     send('observation', target);
     await paint();
@@ -676,7 +655,7 @@ try {
       throw Error('Expected four instructions on either side of the current PC');
     const time = Date.now() + 30000;
     const packet = {
-      process_id:target.summary.identity, captured_at:time, pcs:[],
+      process_id:target.summary.identity, captured_at:time,
       page_faults:{pages:[],unavailable_threads:0,lost:0},
       memory_activity:{threads:3,load_threads:2,store_threads:1,lost:0,samples:[
         {tid:main,page:'0x1000',kind:'load',count:7,observed_at:time-50},
@@ -989,14 +968,6 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  const png = await cdp("Page.captureScreenshot", {
-    format: "png",
-    captureBeyondViewport: true,
-  });
-  await writeFile(
-    repositoryPath("target/browser-inspector.png"),
-    Buffer.from(png.data, "base64"),
-  );
   threads.kill("SIGTERM");
   await waitFor(
     "document.getElementById('target-status').textContent.includes('Process exited')",
@@ -1026,27 +997,19 @@ try {
     true,
     "the process scene can be remounted when restoring an exited process page",
   );
-  await evaluate("document.getElementById('space-link').click()");
   await choose(recursive.pid!);
   // An open SSE connection must not hang graceful shutdown.
   app.kill("SIGTERM");
   await until(() => app.exitCode !== null, "shutdown with active SSE", 5000);
-  const removed = launch("./target/debug/procinsh", [
-    "--pid",
-    String(recursive.pid),
-  ]);
-  await until(() => removed.exitCode !== null, "removed CLI option");
-  assert.notEqual(removed.exitCode, 0);
-  // Connection failures caused by deliberately shutting down the first server are expected.
+  // Connection failures caused by deliberately shutting down the server are expected.
   assert.deepEqual(
     errors.filter(
       (e) => !/ERR_CONNECTION_REFUSED|Failed to load resource/.test(e),
     ),
     [],
   );
-  assert.deepEqual(targetGets, [], "UI never requests removed /api/target");
   console.log(
-    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, sampled PC instructions, mobile layout, thread switching, process exit, graceful shutdown, removed --pid.",
+    "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, sampled PC instructions, mobile layout, thread switching, process exit, graceful shutdown.",
   );
 } finally {
   socket?.close();

@@ -12,25 +12,6 @@ export namespace Display {
   ): string {
     return `${m.readable ? "r" : "-"}${m.writable ? "w" : "-"}${m.executable ? "x" : "-"}${m.private ? "p" : "s"}`;
   }
-  export function mapping(m: import("./api-types.js").RegisterMapping): string {
-    return `${m.pathname ?? "[anonymous]"} [${permissions(m)}]`;
-  }
-  export function scheduler(
-    p: import("./api-types.js").SchedulerPolicy,
-  ): string {
-    return p.kind === "unknown" ? `UNKNOWN (${p.code})` : p.kind.toUpperCase();
-  }
-  export function affinity(
-    ranges: import("./api-types.js").CpuRange[] | null,
-  ): string {
-    return ranges === null
-      ? "N/A"
-      : ranges
-          .map((r) =>
-            r.start === r.end ? String(r.start) : `${r.start}-${r.end}`,
-          )
-          .join(",");
-  }
   export function address(
     a: import("./api-types.js").InetAddress | null | undefined,
   ): string {
@@ -160,8 +141,6 @@ export const num = (v: number | null | undefined, digits = 1) =>
   v == null
     ? "N/A"
     : v.toLocaleString("en-US", { maximumFractionDigits: digits });
-export const percent = (v: number | null | undefined) =>
-  v == null ? "N/A" : `${num(v)}%`;
 export function bytes(v: number | null | undefined) {
   if (v == null) return "N/A";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -172,7 +151,3 @@ export function bytes(v: number | null | undefined) {
   }
   return `${num(v)} ${units[i]}`;
 }
-export const rate = (v: number | null | undefined) =>
-  v == null ? "N/A" : `${num(v)}/s`;
-export const byteRate = (v: number | null | undefined) =>
-  v == null ? "N/A" : `${bytes(v)}/s`;

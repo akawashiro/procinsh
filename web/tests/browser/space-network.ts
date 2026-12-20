@@ -1,7 +1,6 @@
 import type { Evaluate, Cdp } from "./harness.js";
-import { delay as pause, repositoryPath, until } from "../support/runtime.js";
+import { delay as pause, until } from "../support/runtime.js";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 
 export async function checkNetworkSpace(
   evaluate: Evaluate,
@@ -206,11 +205,6 @@ export async function checkNetworkSpace(
     "import(window.spaceTestModule).then(m=>{m.selectNetwork(m.networkVisuals()[0].id);m.fitScene();})",
   );
   await delay(100);
-  const screenshot = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-network.png"),
-    Buffer.from(screenshot.data, "base64"),
-  );
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,

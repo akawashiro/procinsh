@@ -1,7 +1,6 @@
 import type { Evaluate, Cdp } from "./harness.js";
-import { delay as pause, repositoryPath, until } from "../support/runtime.js";
+import { delay as pause, until } from "../support/runtime.js";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 
 export async function checkNetlinkSpace(
   evaluate: Evaluate,
@@ -87,11 +86,6 @@ export async function checkNetlinkSpace(
     await evaluate("document.getElementById('details').hidden"),
     false,
     "netlink path is selectable",
-  );
-  const screenshot = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-netlink.png"),
-    Buffer.from(screenshot.data, "base64"),
   );
   const retained = await evaluate<Record<string, boolean>>(`(async()=>{
     const m=await import(window.spaceTestModule),before=m.netlinkVisuals()[0],camera=m.cameraView();
