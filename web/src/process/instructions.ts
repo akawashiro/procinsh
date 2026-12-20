@@ -2,7 +2,7 @@ import type { ProcessMemoryWindow, ThreadSample } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { rangeAt, type MemoryBand } from "./address-space.js";
 
-interface InstructionRow {
+export interface InstructionRow {
   start: bigint;
   text: string;
 }
