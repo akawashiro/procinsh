@@ -130,7 +130,7 @@ pub(crate) struct MemoryWindow {
     pub(crate) executable: bool,
     pub(crate) executable_header: Option<[u8; 20]>,
     /// Optional contiguous bytes ending immediately before a caller's return address.
-    pub(crate) preceding: Vec<u8>,
+    pub(crate) preceding_bytes: Vec<u8>,
     pub(crate) bytes: Vec<u8>,
 }
 crate::ipc::codec::wire_struct!(MemoryWindow {
@@ -139,7 +139,7 @@ crate::ipc::codec::wire_struct!(MemoryWindow {
     requested_length,
     executable,
     executable_header,
-    preceding,
+    preceding_bytes,
     bytes
 });
 

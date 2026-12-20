@@ -33,7 +33,7 @@ struct Instruction {
 #[derive(Deserialize, Serialize)]
 struct Disassembly {
     #[serde(default, skip_serializing)]
-    preceding: Vec<u8>,
+    preceding_bytes: Vec<u8>,
     #[serde(skip_deserializing)]
     previous_instructions: Vec<Instruction>,
     address: String,
@@ -149,9 +149,9 @@ fn decode_instructions(
             mark_current && state.instructions.is_empty(),
         ));
     }
-    if !state.instructions.is_empty() && !state.preceding.is_empty() {
+    if !state.instructions.is_empty() && !state.preceding_bytes.is_empty() {
         state.previous_instructions =
-            decode_previous(&decoder, architecture, address, &state.preceding);
+            decode_previous(&decoder, architecture, address, &state.preceding_bytes);
     }
     if state.instructions.len() < max_instructions && used < bytes.len() {
         // Capstone does not distinguish invalid x86 encodings from an
@@ -183,7 +183,7 @@ pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
         )
     });
     let mut code = Disassembly {
-        preceding: window.preceding,
+        preceding_bytes: window.preceding_bytes,
         previous_instructions: Vec::new(),
         address: format!("0x{:016x}", window.address),
         bytes: window.bytes,
@@ -263,13 +263,13 @@ mod tests {
                 requested_length: 256,
                 executable: true,
                 executable_header: Some(header),
-                preceding: bytes.repeat(12),
+                preceding_bytes: bytes.repeat(12),
                 bytes: bytes.clone(),
             })
             .unwrap();
             assert_eq!(result["bytes"], serde_json::json!(bytes));
             assert_eq!(result["address"], "0x0000000000001000");
-            assert!(result.get("preceding").is_none());
+            assert!(result.get("preceding_bytes").is_none());
             let previous = result["previous_instructions"].as_array().unwrap();
             assert_eq!(previous.len(), 8);
             assert_eq!(
@@ -292,8 +292,8 @@ mod tests {
     fn preceding_x86_rows_do_not_start_in_an_already_decoded_immediate() {
         let mut code = empty_disassembly(0x1000);
         // The last byte of movabs's immediate could also start a push imm8.
-        code.preceding = vec![0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0x6a];
-        code.preceding.extend([0x90; 8]);
+        code.preceding_bytes = vec![0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0x6a];
+        code.preceding_bytes.extend([0x90; 8]);
         code.bytes = vec![0xc3];
         decode_instructions(&mut code, Some(Architecture::X86_64), MAX_BYTES, false).unwrap();
         assert_eq!(code.previous_instructions.len(), 8);
@@ -314,7 +314,7 @@ mod tests {
             (vec![0x0f], 0),
             (vec![], 0),
         ] {
-            code.preceding = prefix;
+            code.preceding_bytes = prefix;
             decode_instructions(&mut code, Some(Architecture::X86_64), MAX_BYTES, false).unwrap();
             assert_eq!(code.previous_instructions.len(), count);
             if let Some(last) = code.previous_instructions.last() {
@@ -338,7 +338,7 @@ mod tests {
             ),
         ] {
             let mut code = empty_disassembly(0x1000);
-            code.preceding = bytes.clone();
+            code.preceding_bytes = bytes.clone();
             code.bytes = bytes;
             decode_disassembly(&mut code, Some(arch)).unwrap();
             assert_eq!(code.previous_instructions.len(), 8);
@@ -350,18 +350,18 @@ mod tests {
             assert!(code.previous_instructions.iter().all(|row| !row.current));
         }
         let mut code = empty_disassembly(0x1000);
-        code.preceding = vec![0x48, 0x89, 0xc0];
+        code.preceding_bytes = vec![0x48, 0x89, 0xc0];
         code.bytes = vec![0x90];
         decode_disassembly(&mut code, Some(Architecture::X86_64)).unwrap();
-        assert_eq!(code.previous_instructions[0].bytes, code.preceding);
-        code.preceding = vec![0x0f];
+        assert_eq!(code.previous_instructions[0].bytes, code.preceding_bytes);
+        code.preceding_bytes = vec![0x0f];
         decode_disassembly(&mut code, Some(Architecture::X86_64)).unwrap();
         assert!(code.previous_instructions.is_empty());
     }
 
     fn empty_disassembly(address: u64) -> Disassembly {
         Disassembly {
-            preceding: Vec::new(),
+            preceding_bytes: Vec::new(),
             previous_instructions: Vec::new(),
             address: format!("0x{address:016x}"),
             bytes: Vec::new(),
@@ -373,7 +373,7 @@ mod tests {
     fn decodes_initial_and_polled_observations_from_native_instruction_bytes() {
         let code = crate::ipc::acquisition::InstructionBytes {
             address: 0x1000,
-            preceding: vec![0x90],
+            preceding_bytes: vec![0x90],
             bytes: vec![144, 72, 139],
             error: Some("Partial read.".into()),
         };
@@ -413,7 +413,7 @@ mod tests {
             assert_eq!(samples[0]["tid"], 123);
             let code = &samples[0]["disassembly"];
             assert_eq!(code["previous_instructions"][0]["text"], "nop");
-            assert!(code.get("preceding").is_none());
+            assert!(code.get("preceding_bytes").is_none());
             assert_eq!(code["address"], "0x0000000000001000");
             assert_eq!(code["bytes"], serde_json::json!([144, 72, 139]));
             assert_eq!(

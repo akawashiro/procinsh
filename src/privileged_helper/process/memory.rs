@@ -113,7 +113,7 @@ pub(in crate::privileged_helper) fn acquire_memory_window(
     let requested_length = (map.end - address).min(WINDOW_SIZE) as u16;
     let executable_header = map.executable.then(|| read_executable_header(id)).flatten();
     let bytes = read_process_memory(id.pid, address, usize::from(requested_length));
-    let preceding = if instruction_context && executable_header.is_some() && bytes.is_ok() {
+    let preceding_bytes = if instruction_context && executable_header.is_some() && bytes.is_ok() {
         read_preceding_instruction_bytes(id.pid, map.start, address)
     } else {
         Vec::new()
@@ -134,7 +134,7 @@ pub(in crate::privileged_helper) fn acquire_memory_window(
         requested_length,
         executable: map.executable,
         executable_header,
-        preceding,
+        preceding_bytes,
         bytes,
     })
 }
@@ -168,15 +168,15 @@ mod tests {
             acquire_memory_window(id, code.start, code.end, code.start + offset, context).unwrap()
         };
         let first = window(0, true);
-        assert!(first.preceding.is_empty());
+        assert!(first.preceding_bytes.is_empty());
         let normal = window(12, false);
-        assert!(normal.preceding.is_empty());
+        assert!(normal.preceding_bytes.is_empty());
         let selected = window(12, true);
-        assert_eq!(selected.preceding, first.bytes[..12]);
+        assert_eq!(selected.preceding_bytes, first.bytes[..12]);
         assert_eq!(selected.address, normal.address);
         assert_eq!(selected.bytes, normal.bytes);
         assert_eq!(selected.requested_length, normal.requested_length);
-        assert_eq!(window(512, true).preceding.len(), 120);
+        assert_eq!(window(512, true).preceding_bytes.len(), 120);
         let data = maps
             .iter()
             .find(|map| map.readable && !map.executable)
@@ -184,7 +184,7 @@ mod tests {
         assert!(
             acquire_memory_window(id, data.start, data.end, data.start + 12, true)
                 .unwrap()
-                .preceding
+                .preceding_bytes
                 .is_empty()
         );
     }
