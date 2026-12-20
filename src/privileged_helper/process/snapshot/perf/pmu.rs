@@ -6,20 +6,25 @@
 //! | --- | --- | --- |
 //! | [`detect_events`] | `pub(super)` | `fn detect_events(read: impl Fn(&str) -> `[`Option`]`<`[`String`]`>) -> `[`Vec`]`<`[`MemoryEvent`]`>` |
 
-use super::{ADDRESS_SAMPLE, Attr, MemoryEvent, PERF_SAMPLE_DATA_SRC};
+use super::{
+    ADDRESS_SAMPLE, Attr, MemoryEvent, PERF_ATTR_EXCLUDE_HV, PERF_ATTR_EXCLUDE_KERNEL,
+    PERF_ATTR_FREQ, PERF_ATTR_PRECISE_IP_2, PERF_ATTR_USE_CLOCKID, PERF_SAMPLE_DATA_SRC,
+};
 
 // Sample frequency per running thread, shared between loads and stores on IBS.
 // The kernel adjusts the period. There is no per-access trap or memory read.
 const HZ: u64 = 500;
 
-fn data_attr(kind: u32) -> Attr {
+fn data_attr(pmu_type: u32) -> Attr {
     Attr {
-        kind,
+        r#type: pmu_type,
         size: std::mem::size_of::<Attr>() as u32,
         period: HZ,
         sample_type: ADDRESS_SAMPLE | PERF_SAMPLE_DATA_SRC,
-        // exclude_kernel, exclude_hv, freq, use_clockid
-        flags: (1 << 5) | (1 << 6) | (1 << 10) | (1 << 25),
+        flags: PERF_ATTR_EXCLUDE_KERNEL
+            | PERF_ATTR_EXCLUDE_HV
+            | PERF_ATTR_FREQ
+            | PERF_ATTR_USE_CLOCKID,
         clock: libc::CLOCK_MONOTONIC,
         ..Attr::default()
     }
@@ -28,13 +33,13 @@ fn data_attr(kind: u32) -> Attr {
 pub(super) fn detect_events(read: impl Fn(&str) -> Option<String>) -> Vec<MemoryEvent> {
     let number = |path| read(path)?.trim().parse::<u32>().ok();
     // IBS needs software privilege filtering. Never retry without it.
-    if let Some(kind) = number("ibs_op/type")
+    if let Some(pmu_type) = number("ibs_op/type")
         && read("ibs_op/format/swfilt").is_some_and(|s| s.trim() == "config2:0")
     {
         return vec![MemoryEvent {
             attr: Attr {
                 config2: 1,
-                ..data_attr(kind)
+                ..data_attr(pmu_type)
             },
             loads: true,
             stores: true,
@@ -43,7 +48,7 @@ pub(super) fn detect_events(read: impl Fn(&str) -> Option<String>) -> Vec<Memory
 
     // Only use direct PEBS events with the standard x86 event/umask layout.
     // Hybrid PMUs and load events requiring an auxiliary group are omitted.
-    let Some(kind) = number("cpu/type") else {
+    let Some(pmu_type) = number("cpu/type") else {
         return Vec::new();
     };
     if number("cpu/caps/max_precise").unwrap_or(0) < 2 {
@@ -57,7 +62,7 @@ pub(super) fn detect_events(read: impl Fn(&str) -> Option<String>) -> Vec<Memory
         if loads && read("cpu/events/mem-loads-aux").is_some() {
             continue;
         }
-        if let Some(attr) = read(path).and_then(|spec| pebs_attr(kind, &spec, loads)) {
+        if let Some(attr) = read(path).and_then(|spec| pebs_attr(pmu_type, &spec, loads)) {
             events.push(MemoryEvent {
                 attr,
                 loads,
@@ -68,7 +73,7 @@ pub(super) fn detect_events(read: impl Fn(&str) -> Option<String>) -> Vec<Memory
     events
 }
 
-fn pebs_attr(kind: u32, spec: &str, loads: bool) -> Option<Attr> {
+fn pebs_attr(pmu_type: u32, spec: &str, loads: bool) -> Option<Attr> {
     let (mut event, mut mask, mut latency) = (None, None, None);
     for field in spec.trim().split(',') {
         let (key, value) = field.trim().split_once('=')?;
@@ -83,9 +88,9 @@ fn pebs_attr(kind: u32, spec: &str, loads: bool) -> Option<Attr> {
             _ => return None,
         }
     }
-    let mut attr = data_attr(kind);
+    let mut attr = data_attr(pmu_type);
     attr.period /= 2;
-    attr.flags |= 2 << 15; // precise_ip
+    attr.flags |= PERF_ATTR_PRECISE_IP_2;
     attr.config = event? | (mask? << 8);
     attr.config1 = if loads { latency? } else { 0 };
     Some(attr)
@@ -105,7 +110,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         let event = &events[0];
         assert!(event.loads && event.stores);
-        assert_eq!(event.attr.kind, 11);
+        assert_eq!(event.attr.r#type, 11);
         assert_eq!(
             event.attr.sample_type,
             ADDRESS_SAMPLE | PERF_SAMPLE_DATA_SRC

@@ -36,10 +36,39 @@ use {
 use super::arch::aarch64::PERF_REGS_MASK;
 #[cfg(target_arch = "x86_64")]
 use super::arch::x86_64::PERF_REGS_MASK;
-const SAMPLE_TYPE: u64 = (1 << 1) | (1 << 2) | (1 << 7) | (1 << 12) | (1 << 13);
-// PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_ADDR
-const ADDRESS_SAMPLE: u64 = (1 << 1) | (1 << 2) | (1 << 3);
+
+// Linux UAPI include/uapi/linux/perf_event.h: event type and software events.
+const PERF_TYPE_SOFTWARE: u32 = 1;
+const PERF_COUNT_SW_CPU_CLOCK: u64 = 0;
+const PERF_COUNT_SW_CONTEXT_SWITCHES: u64 = 3;
+const PERF_COUNT_SW_PAGE_FAULTS_MIN: u64 = 5;
+const PERF_COUNT_SW_PAGE_FAULTS_MAJ: u64 = 6;
+
+// Bit positions in perf_event_attr's packed flags.
+const PERF_ATTR_EXCLUDE_KERNEL: u64 = 1 << 5;
+const PERF_ATTR_EXCLUDE_HV: u64 = 1 << 6;
+const PERF_ATTR_FREQ: u64 = 1 << 10;
+const PERF_ATTR_PRECISE_IP_2: u64 = 2 << 15;
+const PERF_ATTR_SAMPLE_ID_ALL: u64 = 1 << 18;
+const PERF_ATTR_USE_CLOCKID: u64 = 1 << 25;
+const PERF_ATTR_CONTEXT_SWITCH: u64 = 1 << 26;
+
+const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
+
+const PERF_SAMPLE_TID: u64 = 1 << 1;
+const PERF_SAMPLE_TIME: u64 = 1 << 2;
+const PERF_SAMPLE_ADDR: u64 = 1 << 3;
+const PERF_SAMPLE_CPU: u64 = 1 << 7;
+const PERF_SAMPLE_REGS_USER: u64 = 1 << 12;
+const PERF_SAMPLE_STACK_USER: u64 = 1 << 13;
 const PERF_SAMPLE_DATA_SRC: u64 = 1 << 15;
+
+const SAMPLE_TYPE: u64 = PERF_SAMPLE_TID
+    | PERF_SAMPLE_TIME
+    | PERF_SAMPLE_CPU
+    | PERF_SAMPLE_REGS_USER
+    | PERF_SAMPLE_STACK_USER;
+const ADDRESS_SAMPLE: u64 = PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_ADDR;
 
 // Linux UAPI include/uapi/linux/perf_event.h: sizeof(struct perf_event_header).
 const PERF_EVENT_HEADER_SIZE: usize = 8;
@@ -57,7 +86,7 @@ const PERF_RECORD_MISC_SWITCH_OUT_PREEMPT: u16 = 1 << 14;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Attr {
-    kind: u32,
+    r#type: u32,
     size: u32,
     config: u64,
     period: u64,
@@ -170,13 +199,13 @@ fn user_stack_bytes() -> u32 {
 
 pub(super) fn open_perf_event_reader(tid: i32) -> Result<PerfEventReader> {
     let attr = Attr {
-        kind: 1,
+        r#type: PERF_TYPE_SOFTWARE,
         size: std::mem::size_of::<Attr>() as u32,
-        config: 0,
+        config: PERF_COUNT_SW_CPU_CLOCK,
         period: 10_000_000,
         sample_type: SAMPLE_TYPE,
         // CPU clock, 100 Hz of scheduled user CPU time, CLOCK_MONOTONIC.
-        flags: (1 << 5) | (1 << 6) | (1 << 25),
+        flags: PERF_ATTR_EXCLUDE_KERNEL | PERF_ATTR_EXCLUDE_HV | PERF_ATTR_USE_CLOCKID,
         wakeup: 1,
         regs: PERF_REGS_MASK,
         stack: user_stack_bytes(),
@@ -190,12 +219,12 @@ pub(super) fn context_switch_perf_event_reader(tid: i32) -> Result<PerfEventRead
     open_attr_perf_event_reader(
         tid,
         Attr {
-            kind: 1,
+            r#type: PERF_TYPE_SOFTWARE,
             size: std::mem::size_of::<Attr>() as u32,
-            config: 3, // PERF_COUNT_SW_CONTEXT_SWITCHES, including kernel switch-out.
+            config: PERF_COUNT_SW_CONTEXT_SWITCHES, // Includes kernel switch-out.
             period: 1,
             sample_type: SAMPLE_TYPE,
-            flags: (1 << 18) | (1 << 25) | (1 << 26),
+            flags: PERF_ATTR_SAMPLE_ID_ALL | PERF_ATTR_USE_CLOCKID | PERF_ATTR_CONTEXT_SWITCH,
             wakeup: 1,
             regs: PERF_REGS_MASK,
             stack: user_stack_bytes(),
@@ -211,12 +240,16 @@ pub(super) fn open_fault_reader(pid: i32, tid: i32, major: bool) -> Result<PerfE
         pid,
         tid,
         Attr {
-            kind: 1,
+            r#type: PERF_TYPE_SOFTWARE,
             size: std::mem::size_of::<Attr>() as u32,
-            config: if major { 6 } else { 5 },
+            config: if major {
+                PERF_COUNT_SW_PAGE_FAULTS_MAJ
+            } else {
+                PERF_COUNT_SW_PAGE_FAULTS_MIN
+            },
             period: 1,
             sample_type: ADDRESS_SAMPLE,
-            flags: 1 << 25,
+            flags: PERF_ATTR_USE_CLOCKID,
             clock: libc::CLOCK_MONOTONIC,
             ..Attr::default()
         },
@@ -238,7 +271,16 @@ fn open_attr_perf_event_reader(
     attr: Attr,
     context_switch: bool,
 ) -> Result<PerfEventReader> {
-    let fd = unsafe { libc::syscall(libc::SYS_perf_event_open, &attr, tid, -1, -1, 8) };
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_perf_event_open,
+            &attr,
+            tid,
+            -1,
+            -1,
+            PERF_FLAG_FD_CLOEXEC,
+        )
+    };
     if fd < 0 {
         return Err(std::io::Error::last_os_error())
             .context("perf_event_open (check CAP_PERFMON / perf_event_paranoid)");
