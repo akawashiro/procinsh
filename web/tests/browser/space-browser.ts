@@ -6,11 +6,10 @@ import {
   launch as spawnCaptured,
   delay,
   until,
-  repositoryPath,
   type TestProcess,
 } from "../support/runtime.js";
 import { connectPage, pages } from "./harness.js";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -520,11 +519,6 @@ try {
   assert.ok(hoverText, "process hover retains name and PID");
   assert.match(hoverText, /424242/);
   await delay(300);
-  const socketPortsPng = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-ipc-ports.png"),
-    Buffer.from(socketPortsPng.data, "base64"),
-  );
   assert.deepEqual(
     await evaluate(
       "window.spaceTestFetches.filter(path=>path==='/api/processes/memory'||path.startsWith('/slug-core/')||path.startsWith('/fonts/')||path.startsWith('/wasm/'))",
@@ -740,11 +734,6 @@ try {
   for (const [check, passed] of Object.entries(familyChecks))
     assert.equal(passed, true, check);
   await delay(150);
-  const familyPng = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-family.png"),
-    Buffer.from(familyPng.data, "base64"),
-  );
   await evaluate(`(async()=>{
     const m=await import(window.spaceTestModule);
     document.getElementById('reset').click();
@@ -895,11 +884,6 @@ try {
   );
   await evaluate("document.getElementById('reset').click()");
   await delay(800);
-  const png = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space.png"),
-    Buffer.from(png.data, "base64"),
-  );
   await evaluate(`(async()=>{
     const {renderSystemSnapshot,renderActivity,fitScene}=await import(window.spaceTestModule);
     const nodes=Array.from({length:1000},(_,i)=>({identity:{pid:100000+i,start_time_ticks:1},name:'load-'+i,uid:99999,username:'fixture',maps_epoch:1,maps:Array.from({length:16},(_,j)=>({start:'0x'+(4096+j*8192).toString(16),end:'0x'+(8192+j*8192).toString(16),readable:true,private:true,writable:true,executable:false,pathname:j===0?'[heap]':null}))}));

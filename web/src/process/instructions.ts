@@ -2,7 +2,7 @@ import type { ProcessMemoryWindow, ThreadSample } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { rangeAt, type MemoryBand } from "./address-space.js";
 
-export interface InstructionRow {
+interface InstructionRow {
   start: bigint;
   text: string;
 }
@@ -81,10 +81,10 @@ export function focusedInstructionRows(
   return rows;
 }
 
-export function instructionRows(
+function instructionRows(
   window: Pick<ProcessMemoryWindow, "address" | "bytes" | "instructions">,
   limit: bigint,
-  maxRows = Infinity,
+  maxRows: number,
 ): InstructionRow[] {
   const start = parseAddress(window.address);
   if (start === null) return [];
