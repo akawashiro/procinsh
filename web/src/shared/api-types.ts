@@ -212,7 +212,6 @@ export interface MemoryActivity {
 export interface ProcessSceneSample {
   process_id: ProcessId;
   captured_at: number;
-  pcs: { tid: number; pc: string }[];
   memory_activity?: MemoryActivity;
   page_faults: PageFaultBatch;
 }

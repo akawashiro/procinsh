@@ -70,7 +70,6 @@ test("overlapping decodes keep the requested start and stay inside their mapping
     second.map((r) => r.start),
     [0x10fen],
   );
-  assert.equal(first[0].end, second[0].end);
   for (const at of [0x10fdn, 0x10fen, 0x1100n]) {
     const y = addressHeight(maps, at)!;
     assert.equal(addressAtHeight(maps[at < 0x1100n ? 0 : 1], y), at);

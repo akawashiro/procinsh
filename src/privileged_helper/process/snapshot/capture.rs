@@ -387,21 +387,12 @@ fn finish_fault_batch(faults: FaultAccumulator, threads: &BTreeMap<i32, Thread>)
 pub(in crate::privileged_helper::process) fn take_scene_sample(
     state: &mut Sampler,
 ) -> Option<ProcessSceneSample> {
-    use crate::ipc::registers::pc_register_set;
-
     let scene = state.scene.as_mut()?;
     let faults = std::mem::take(&mut scene.faults);
     Some(ProcessSceneSample {
         process_id: state.id,
         captured_at: crate::privileged_helper::timestamp_ms(),
         executable_header: state.executable_header,
-        pcs: state
-            .threads
-            .iter()
-            .filter_map(|(&tid, thread)| {
-                Some((tid, pc_register_set(thread.latest.raw_registers.as_ref()?)))
-            })
-            .collect(),
         page_faults: finish_fault_batch(faults, &state.threads),
         memory_activity: MemoryActivity {
             samples: std::mem::take(&mut scene.samples).into_values().collect(),
