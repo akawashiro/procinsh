@@ -92,6 +92,21 @@ try {
     null,
   );
   const buildRevision = await checkBuildHeader(evaluate);
+  async function checkProcessHeaderLinks() {
+    assert.equal(
+      await evaluate(`(() => {
+        const header = document.querySelector('header');
+        const space = header.querySelector('#space-link').getBoundingClientRect();
+        const github = header.querySelector('.github-link').getBoundingClientRect();
+        const right = header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
+        return space.width > 0 && github.width > 0 && space.left >= 0 &&
+          space.right <= github.left && space.top === github.top &&
+          Math.abs(github.right - right) < 1;
+      })()`),
+      true,
+      "Space view and GitHub are visible together at the right edge",
+    );
+  }
   async function choose(pid: number) {
     await cdp("Page.navigate", { url: url + "/process/" + pid });
     await waitFor(
@@ -103,6 +118,7 @@ try {
       "initial SSE recovers",
     );
     assert.deepEqual(await checkBuildHeader(evaluate), buildRevision);
+    await checkProcessHeaderLinks();
     return evaluate<string>("location.pathname + location.search");
   }
   const recursiveHref = await choose(recursive.pid!);
@@ -255,7 +271,7 @@ try {
   );
   assert.equal(
     await evaluate("document.querySelector('header #space-link').textContent"),
-    "Go to space view",
+    "Space view",
   );
   assert.equal(await evaluate("document.title"), "procinsh");
   await checkProcessSessions({
@@ -841,6 +857,7 @@ try {
     "document.querySelectorAll('.thread-card').length >= 6",
     "simultaneous thread cards",
   );
+  await checkProcessHeaderLinks();
 
   await waitFor(
     "document.querySelectorAll('.thread-stack').length === 1 && document.querySelector('.stack-list li')",
