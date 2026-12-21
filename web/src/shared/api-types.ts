@@ -127,12 +127,22 @@ export interface MemoryMap {
   inode: string;
   pathname: string | null;
 }
+export interface Instruction {
+  address: string;
+  bytes: number[];
+  text: string;
+}
+
+export interface SampledInstruction extends Instruction {
+  current: boolean;
+}
+
 export interface ProcessDisassembly {
   process_id: ProcessId;
   address: string;
   architecture: "x86_64" | "aarch64" | null;
-  instructions: { address: string; bytes: number[]; text: string }[];
-  previous_instructions: ProcessDisassembly["instructions"];
+  instructions: Instruction[];
+  previous_instructions: Instruction[];
   read_error: string | null;
   decode_error: string | null;
 }
@@ -266,21 +276,11 @@ export interface ThreadSample {
     }[];
   }[];
   disassembly: {
-    previous_instructions?: {
-      address: string;
-      bytes: number[];
-      text: string;
-      current: boolean;
-    }[];
+    previous_instructions?: SampledInstruction[];
     address: string;
     bytes: number[];
     error: string | null;
-    instructions: {
-      address: string;
-      bytes: number[];
-      text: string;
-      current: boolean;
-    }[];
+    instructions: SampledInstruction[];
   } | null;
 }
 interface ProcessDetail {

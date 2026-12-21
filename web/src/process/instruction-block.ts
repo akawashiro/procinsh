@@ -1,5 +1,4 @@
-import { rangeAt, type MemoryBand } from "./address-space.js";
-import { hex, mapName } from "./memory.js";
+import { hex, mapName, rangeAt, type MemoryBand } from "./address-space.js";
 import type { InstructionFocus } from "./instructions.js";
 
 // Both a sampled PC and a caller's return address use the same code column.

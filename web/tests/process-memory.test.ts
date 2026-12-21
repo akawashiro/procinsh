@@ -8,7 +8,7 @@ import {
   residency,
   residentPercent,
 } from "../src/process/address-space.js";
-import { createFrameInspector } from "../src/process/memory.js";
+import { createFrameInspector } from "../src/process/frame-inspector.js";
 import { createThreadColumn } from "../src/process/thread-cards.js";
 import { overviewBands } from "../src/process/tower.js";
 import type { ProcessDisassembly } from "../src/shared/api-types.js";
@@ -79,7 +79,7 @@ function setup() {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("fetch", fetch);
   const inspector = createFrameInspector("remote & host", () => {});
-  inspector.update(target, bands, 1);
+  inspector.update(target, bands);
   return { inspector, fetch };
 }
 afterEach(() => {
@@ -146,7 +146,6 @@ test("the pinned selection follows the recursive frame only on its original thre
     column.stackList.firstElementChild,
   );
   expect(fetch).toHaveBeenCalledTimes(1);
-  inspector.dispose();
   column.reset();
 });
 
@@ -186,7 +185,6 @@ test("a pinned caller has four instructions on either side of the return address
   });
   expect(inspector.frame?.rows.at(-1)?.start).toBe(0x1014n);
   expect(fetch).toHaveBeenCalledTimes(1);
-  inspector.dispose();
 });
 
 test("late caller reads cannot replace a newer selection or the live block", async () => {
@@ -208,6 +206,7 @@ test("late caller reads cannot replace a newer selection or the live block", asy
     .mockResolvedValueOnce(result("0x1001"));
   const first = inspector.inspect(0x1000n, 1);
   await inspector.inspect(0x1001n, 2);
+  expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
   finish(result("0x1000"));
   await first;
   expect(inspector.frame?.index).toBe(2);
@@ -223,35 +222,24 @@ test("late caller reads cannot replace a newer selection or the live block", asy
   finish(result("0x1000"));
   await pending;
   expect(inspector.frame).toBeUndefined();
-  inspector.dispose();
 });
 
-test("only an explicit readable executable selection fetches disassembly and late results cannot replace it", async () => {
+test("only an explicit readable executable selection fetches disassembly and mapping changes clear the selection", async () => {
   const { inspector, fetch } = setup();
   await inspector.inspect(0x2000n, 1);
-  inspector.update(target, layoutMemory([{ ...mapping, readable: false }]), 1);
+  inspector.update(target, layoutMemory([{ ...mapping, readable: false }]));
   await inspector.inspect(0x1000n, 1);
   expect(inspector.frame?.message).toMatch(/not readable/);
-  inspector.update(
-    target,
-    layoutMemory([{ ...mapping, executable: false }]),
-    1,
-  );
+  inspector.update(target, layoutMemory([{ ...mapping, executable: false }]));
   await inspector.inspect(0x1000n, 1);
   expect(inspector.frame?.message).toMatch(/not executable/);
-  inspector.update(target, bands, 1);
+  inspector.update(target, bands);
   expect(fetch).not.toHaveBeenCalled();
-  let finish!: (r: Response) => void;
-  fetch
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    )
-    .mockResolvedValueOnce(Response.json({ ...sample, address: "0x00001001" }));
-  const old = inspector.inspect(0x1000n, 1);
+  fetch.mockResolvedValueOnce(
+    Response.json({ ...sample, address: "0x00001001" }),
+  );
   await inspector.inspect(0x1001n, 1);
-  const [url, options] = fetch.mock.calls[1];
+  const [url, options] = fetch.mock.calls[0];
   expect(
     Object.fromEntries(new URL(String(url), "http://localhost").searchParams),
   ).toEqual({
@@ -263,16 +251,12 @@ test("only an explicit readable executable selection fetches disassembly and lat
     address: "0x1001",
   });
   expect(options?.cache).toBe("no-store");
-  expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
-  finish(Response.json(sample));
-  await old;
   expect(inspector.frame?.message).toContain("Partial read");
-  inspector.update(target, layoutMemory([{ ...mapping, rss_bytes: 0 }]), 1);
+  inspector.update(target, layoutMemory([{ ...mapping, rss_bytes: 0 }]));
   expect(inspector.frame?.address).toBe(0x1001n);
-  inspector.update(target, layoutMemory([{ ...mapping, inode: "2" }]), 1);
+  inspector.update(target, layoutMemory([{ ...mapping, inode: "2" }]));
   expect(inspector.frame).toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  inspector.dispose();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("reject mismatched disassembly, clear the selected caller on exit and never read an exited process", async () => {
@@ -287,9 +271,8 @@ test("reject mismatched disassembly, clear the selected caller on exit and never
   expect(inspector.frame?.rows).toEqual([]);
   await inspector.inspect(0x1000n, 1);
   expect(inspector.frame?.address).toBe(0x1000n);
-  inspector.update({ ...target, exited: true }, bands, 1);
+  inspector.update({ ...target, exited: true }, bands);
   await inspector.inspect(0x1000n, 1);
   expect(inspector.frame).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(2);
-  inspector.dispose();
 });

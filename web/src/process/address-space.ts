@@ -12,6 +12,10 @@ export interface MemoryBand {
   swapDelta?: number;
 }
 
+export const hex = (address: bigint) => "0x" + address.toString(16);
+export const mapName = ({ map }: MemoryBand) =>
+  map.pathname?.split("/").pop() || "[anonymous]";
+
 export const towerHeight = 72;
 export const historyMs = 4000;
 

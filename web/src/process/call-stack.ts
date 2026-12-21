@@ -1,7 +1,6 @@
 import type { ThreadSample } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
-import { rangeAt, type MemoryBand } from "./address-space.js";
-import { hex, mapName } from "./memory.js";
+import { hex, mapName, rangeAt, type MemoryBand } from "./address-space.js";
 
 type Frame = ThreadSample["call_stack"][number];
 

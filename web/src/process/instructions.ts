@@ -1,6 +1,17 @@
-import type { ProcessDisassembly, ThreadSample } from "../shared/api-types.js";
+import type { Instruction, ThreadSample } from "../shared/api-types.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { rangeAt, type MemoryBand } from "./address-space.js";
+
+export interface InstructionSequence {
+  address: string;
+  bytes?: number[];
+  instructions: Instruction[];
+  previous_instructions?: Instruction[];
+}
+
+export function sampledSP(sample: ThreadSample | undefined) {
+  return parseAddress(sample?.registers.find((r) => r.role === "sp")?.value);
+}
 
 export interface InstructionRow {
   start: bigint;
@@ -55,7 +66,7 @@ export function sampledInstructions(
 // Keep the focus at the exact sampled PC or return address. Only a contiguous
 // suffix ending there can extend the block backwards.
 export function focusedInstructionRows(
-  code: ProcessDisassembly | NonNullable<ThreadSample["disassembly"]>,
+  code: InstructionSequence,
   band: MemoryBand,
 ): InstructionRow[] {
   const context = 4;
@@ -79,13 +90,13 @@ export function focusedInstructionRows(
 }
 
 function instructionRows(
-  window: ProcessDisassembly | NonNullable<ThreadSample["disassembly"]>,
+  window: InstructionSequence,
   limit: bigint,
   maxRows: number,
 ): InstructionRow[] {
   const start = parseAddress(window.address);
   if (start === null) return [];
-  const end = "bytes" in window ? start + BigInt(window.bytes.length) : limit;
+  const end = window.bytes ? start + BigInt(window.bytes.length) : limit;
   let next = start;
   const rows: InstructionRow[] = [];
   for (const instruction of window.instructions) {
