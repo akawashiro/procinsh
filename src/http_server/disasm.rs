@@ -5,7 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`decode_response`] | `pub(super)` | `fn decode_response(response: &mut `[`MonitorResponse`]`) -> `[`Result`]`<()>` |
-//! | [`decode_memory_window`] | `pub(super)` | `fn decode_memory_window(window: `[`MemoryWindow`]`) -> `[`Result`]`<`[`Value`]`> |
+//! | [`decode_instruction_window`] | `pub(super)` | `fn decode_instruction_window(window: `[`InstructionWindow`]`) -> `[`Result`]`<`[`Value`]`> |
 //!
 //! The response envelope is [`MonitorResponse`].
 
@@ -13,7 +13,7 @@ use crate::http_server::analysis::snapshot::architecture::{
     Architecture, architecture_from_elf_header,
 };
 use crate::http_server::protocol::{MonitorEvent, MonitorResponse};
-use crate::ipc::schema::{FRAME_CONTEXT_INSTRUCTIONS, MemoryWindow};
+use crate::ipc::schema::{DISASSEMBLY_RADIUS, FRAME_CONTEXT_INSTRUCTIONS, InstructionWindow};
 use anyhow::Result;
 use capstone::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -170,7 +170,7 @@ fn decode_instructions(
 }
 
 /// Decode linearly from the requested address inside an executable mapping.
-pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
+pub(super) fn decode_instruction_window(window: InstructionWindow) -> Result<Value> {
     let architecture = window
         .executable_header
         .as_ref()
@@ -190,18 +190,23 @@ pub(super) fn decode_memory_window(window: MemoryWindow) -> Result<Value> {
         instructions: Vec::new(),
         error: None,
     };
-    if window.executable {
-        decode_instructions(&mut code, architecture, MAX_BYTES, false)?;
-    }
+    decode_instructions(&mut code, architecture, DISASSEMBLY_RADIUS + 1, false)?;
+    // A caller address is not a sampled PC. Only live samples mark a current instruction.
+    let row = |instruction: &Instruction| {
+        serde_json::json!({
+            "address": instruction.address,
+            "bytes": instruction.bytes,
+            "text": instruction.text,
+        })
+    };
+    let previous = &code.previous_instructions;
+    let start = previous.len().saturating_sub(DISASSEMBLY_RADIUS);
     Ok(serde_json::json!({
         "process_id": window.process_id,
         "address": code.address,
-        "bytes": code.bytes,
-        "requested_length": window.requested_length,
-        "executable": window.executable,
         "architecture": architecture,
-        "previous_instructions": code.previous_instructions,
-        "instructions": code.instructions,
+        "previous_instructions": previous[start..].iter().map(row).collect::<Vec<_>>(),
+        "instructions": code.instructions.iter().map(row).collect::<Vec<_>>(),
         "read_error": read_error,
         "decode_error": code.error,
     }))
@@ -245,7 +250,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn memory_windows_decode_both_architectures_and_preserve_partial_reads() {
+    fn instruction_windows_decode_both_architectures_and_preserve_partial_reads() {
         let id = crate::ipc::schema::ProcessId {
             pid: 1,
             start_time_ticks: 1,
@@ -257,32 +262,33 @@ mod tests {
             let mut header = [0; 20];
             header[..6].copy_from_slice(b"\x7fELF\x02\x01");
             header[18..].copy_from_slice(&machine.to_le_bytes());
-            let result = super::decode_memory_window(crate::ipc::schema::MemoryWindow {
+            let result = super::decode_instruction_window(crate::ipc::schema::InstructionWindow {
                 process_id: id,
                 address: 0x1000,
                 requested_length: 256,
-                executable: true,
                 executable_header: Some(header),
                 preceding_bytes: bytes.repeat(12),
-                bytes: bytes.clone(),
+                bytes: bytes.repeat(12),
             })
             .unwrap();
-            assert_eq!(result["bytes"], serde_json::json!(bytes));
+            assert!(result.get("bytes").is_none());
+            assert_eq!(result["instructions"].as_array().unwrap().len(), 5);
+            assert_eq!(result["instructions"][0]["bytes"], serde_json::json!(bytes));
             assert_eq!(result["address"], "0x0000000000001000");
             assert!(result.get("preceding_bytes").is_none());
             let previous = result["previous_instructions"].as_array().unwrap();
-            assert_eq!(previous.len(), 8);
+            assert_eq!(previous.len(), 4);
             assert_eq!(
-                previous[7]["address"],
+                previous[3]["address"],
                 format!("0x{:016x}", 0x1000 - bytes.len())
             );
             assert!(
                 previous
                     .iter()
-                    .all(|row| row["current"] == false && row["text"] == text)
+                    .all(|row| row.get("current").is_none() && row["text"] == text)
             );
             assert_eq!(result["instructions"][0]["text"], text);
-            assert_eq!(result["instructions"][0]["current"], false);
+            assert!(result["instructions"][0].get("current").is_none());
             assert!(result["read_error"].is_string());
             assert!(result["decode_error"].is_null());
         }

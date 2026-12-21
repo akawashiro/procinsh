@@ -127,15 +127,12 @@ export interface MemoryMap {
   inode: string;
   pathname: string | null;
 }
-export interface ProcessMemoryWindow {
+export interface ProcessDisassembly {
   process_id: ProcessId;
   address: string;
-  bytes: number[];
-  requested_length: number;
-  executable: boolean;
   architecture: "x86_64" | "aarch64" | null;
   instructions: { address: string; bytes: number[]; text: string }[];
-  previous_instructions?: ProcessMemoryWindow["instructions"];
+  previous_instructions: ProcessDisassembly["instructions"];
   read_error: string | null;
   decode_error: string | null;
 }

@@ -4,7 +4,7 @@
 //!
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
-//! | [`acquire_memory_window`] | `pub(in crate::privileged_helper)` | `fn acquire_memory_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64, instruction_context: bool) -> `[`Result`]`<`[`MemoryWindow`]`>` |
+//! | [`acquire_instruction_window`] | `pub(in crate::privileged_helper)` | `fn acquire_instruction_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`Result`]`<`[`InstructionWindow`]`>` |
 //! | [`enable_privacy`] | `pub(in crate::privileged_helper)` | `fn enable_privacy()` |
 //! | [`privacy_enabled`] | `pub(in crate::privileged_helper)` | `fn privacy_enabled() -> bool` |
 //! | [`read_process_memory`] | `pub(super)` | `fn read_process_memory(pid: i32, address: u64, length: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
@@ -15,12 +15,12 @@ use super::{
 };
 use crate::ipc::{
     model::memory::memory_map_contains,
-    schema::{FRAME_CONTEXT_INSTRUCTIONS, MemoryWindow, ProcessId},
+    schema::{DISASSEMBLY_RADIUS, FRAME_CONTEXT_INSTRUCTIONS, InstructionWindow, ProcessId},
 };
 use anyhow::{Result, bail, ensure};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const WINDOW_SIZE: u64 = 256;
+const WINDOW_SIZE: u64 = 15 * (DISASSEMBLY_RADIUS as u64 + 1);
 const MAX_READ: usize = 65536;
 
 /// Set once at startup by `--privacy`: no process memory or environment is read.
@@ -89,13 +89,12 @@ pub(super) fn read_preceding_instruction_bytes(
 
 /// Read a window within the expected live mapping without stopping the target.
 /// Compare the mapping on both sides of acquisition before releasing bytes.
-pub(in crate::privileged_helper) fn acquire_memory_window(
+pub(in crate::privileged_helper) fn acquire_instruction_window(
     id: ProcessId,
     mapping_start: u64,
     mapping_end: u64,
     address: u64,
-    instruction_context: bool,
-) -> Result<MemoryWindow> {
+) -> Result<InstructionWindow> {
     ensure!(
         !privacy_enabled(),
         "Process memory is unavailable in privacy mode."
@@ -110,10 +109,11 @@ pub(in crate::privileged_helper) fn acquire_memory_window(
         .find(|map| map.start == mapping_start && map.end == mapping_end)
         .ok_or_else(|| anyhow::anyhow!("Memory mapping changed."))?;
     ensure!(map.readable, "Memory mapping is not readable.");
+    ensure!(map.executable, "Memory mapping is not executable.");
     let requested_length = (map.end - address).min(WINDOW_SIZE) as u16;
-    let executable_header = map.executable.then(|| read_executable_header(id)).flatten();
+    let executable_header = read_executable_header(id);
     let bytes = read_process_memory(id.pid, address, usize::from(requested_length));
-    let preceding_bytes = if instruction_context && executable_header.is_some() && bytes.is_ok() {
+    let preceding_bytes = if executable_header.is_some() && bytes.is_ok() {
         read_preceding_instruction_bytes(id.pid, map.start, address)
     } else {
         Vec::new()
@@ -128,11 +128,10 @@ pub(in crate::privileged_helper) fn acquire_memory_window(
     );
     let bytes = bytes?;
     ensure!(!bytes.is_empty(), "No process memory could be read.");
-    Ok(MemoryWindow {
+    Ok(InstructionWindow {
         process_id: id,
         address,
         requested_length,
-        executable: map.executable,
         executable_header,
         preceding_bytes,
         bytes,
@@ -156,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn only_requested_code_context_reads_before_the_selected_address() {
+    fn instruction_window_stays_inside_executable_mapping() {
         let id =
             crate::privileged_helper::process::read_process_id(std::process::id() as i32).unwrap();
         let maps = read_maps(id).unwrap();
@@ -164,28 +163,18 @@ mod tests {
             .iter()
             .find(|map| map.readable && map.executable)
             .unwrap();
-        let window = |offset, context| {
-            acquire_memory_window(id, code.start, code.end, code.start + offset, context).unwrap()
+        let window = |offset| {
+            acquire_instruction_window(id, code.start, code.end, code.start + offset).unwrap()
         };
-        let first = window(0, true);
+        let first = window(0);
         assert!(first.preceding_bytes.is_empty());
-        let normal = window(12, false);
-        assert!(normal.preceding_bytes.is_empty());
-        let selected = window(12, true);
+        let selected = window(12);
         assert_eq!(selected.preceding_bytes, first.bytes[..12]);
-        assert_eq!(selected.address, normal.address);
-        assert_eq!(selected.bytes, normal.bytes);
-        assert_eq!(selected.requested_length, normal.requested_length);
-        assert_eq!(window(512, true).preceding_bytes.len(), 120);
+        assert_eq!(window(512).preceding_bytes.len(), 120);
         let data = maps
             .iter()
             .find(|map| map.readable && !map.executable)
             .unwrap();
-        assert!(
-            acquire_memory_window(id, data.start, data.end, data.start + 12, true)
-                .unwrap()
-                .preceding_bytes
-                .is_empty()
-        );
+        assert!(acquire_instruction_window(id, data.start, data.end, data.start + 12).is_err());
     }
 }

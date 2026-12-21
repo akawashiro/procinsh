@@ -106,8 +106,8 @@ pub(super) async fn request_monitor_client(
         processing::{close_observation_processor, process_observation_processor},
     };
 
-    let memory = matches!(&request, MonitorRequest::ProcessMemory { .. });
-    if memory && super::privacy::privacy_enabled() {
+    let disassembly = matches!(&request, MonitorRequest::ProcessDisassembly { .. });
+    if disassembly && super::privacy::privacy_enabled() {
         bail!("Process memory is unavailable in privacy mode.");
     }
     if let Backend::Agent(link) = &*state.0 {
@@ -121,7 +121,7 @@ pub(super) async fn request_monitor_client(
     };
     let mut response =
         super::protocol::convert_monitor_response(exchange_monitor_client(state, request).await?)?;
-    if memory {
+    if disassembly {
         return Ok(response);
     }
     if let Backend::Remote {

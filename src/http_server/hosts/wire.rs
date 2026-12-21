@@ -46,7 +46,7 @@ pub(super) enum Message {
         arch: String,
         token: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        process_memory: bool,
+        process_disassembly: bool,
     },
     Welcome {
         protocol: u32,
@@ -60,8 +60,6 @@ pub(super) enum Message {
     Request {
         id: u64,
         request: MonitorRequest,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        instruction_context: bool,
     },
     Response {
         id: u64,
@@ -161,7 +159,6 @@ mod tests {
             Message::Request {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
-                instruction_context: false,
             },
         )
         .await
@@ -171,7 +168,6 @@ mod tests {
             Message::Request {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
-                instruction_context: false,
             }
         ));
         let large = json!({"processes": vec!["x".repeat(100); 100]});

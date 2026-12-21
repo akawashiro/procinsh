@@ -521,7 +521,7 @@ try {
   await delay(300);
   assert.deepEqual(
     await evaluate(
-      "window.spaceTestFetches.filter(path=>path==='/api/processes/memory'||path.startsWith('/slug-core/')||path.startsWith('/fonts/')||path.startsWith('/wasm/'))",
+      "window.spaceTestFetches.filter(path=>path==='/api/processes/disassembly'||path.startsWith('/slug-core/')||path.startsWith('/fonts/')||path.startsWith('/wasm/'))",
     ),
     [],
     "SPACE loads and hovers without memory inspection requests or glyph assets",

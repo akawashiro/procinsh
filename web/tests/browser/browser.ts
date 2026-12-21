@@ -317,7 +317,7 @@ try {
     "sampled instruction and PC mapping",
   );
   await evaluate(`(() => {
-    const reads = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?'));
+    const reads = () => window.pageRequests.filter(path => path.startsWith('/api/processes/disassembly?'));
     if (reads().length) throw Error("Initial rendering must use only the observation stream");
     if (document.querySelector('.scene-tools,#mapping-select,#thread-select,#inspect-stack,.stack-heading,#full-stack,.instruction-block button'))
       throw Error("The scene and frames must follow their headings directly");
@@ -331,7 +331,7 @@ try {
     "open the PC mapping and retain the sampled instruction",
   );
   await evaluate(`(async () => {
-    if (window.pageRequests.some(path => path.startsWith('/api/processes/memory?')))
+    if (window.pageRequests.some(path => path.startsWith('/api/processes/disassembly?')))
       throw Error('Opening a mapping should only change the 3D scene');
     document.querySelector('#scene').style.width = '390px';
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -356,7 +356,7 @@ try {
     const map = document.querySelector('#map-link');
     const code = document.querySelector('#code-link');
     const second = document.querySelector('.selected .stack-list li:nth-child(2)');
-    const reads = () => window.pageRequests.filter(p => p.startsWith('/api/processes/memory?')).length;
+    const reads = () => window.pageRequests.filter(p => p.startsWith('/api/processes/disassembly?')).length;
     const count = reads();
     const rows = [...scene.querySelectorAll('.instruction-row')];
     const selected = rows.indexOf(scene.querySelector('.instruction-current'));
@@ -364,8 +364,7 @@ try {
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const request = window.pageRequests.find(p => p.startsWith('/api/processes/memory?'));
-    if (count !== 1 || new URL(request, location.href).searchParams.get('instruction_context') !== 'true')
+    if (count !== 1)
       throw Error('Selecting a caller should request a single instruction window');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
@@ -422,7 +421,7 @@ try {
       throw Error('Opening a different layer should keep the pinned caller, instructions and connectors');
     document.querySelector('.stack-list li:first-child button').click();
     if (!document.querySelector('.stack-list li:first-child[aria-current]') || count !== reads())
-      throw Error('Frame zero must resume live instructions without an extra memory request');
+      throw Error('Frame zero must resume live instructions without an extra disassembly request');
   })()`);
   await evaluate(`(async () => {
     const source = window.targetSources.at(-1);
@@ -457,7 +456,7 @@ try {
     const row = pc => document.querySelector('.instruction-current[data-address="'+pc+'"]');
     const viewport = document.querySelector('#scene');
     const button = document.querySelector('#pc-instructions');
-    const requests = () => window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length;
+    const requests = () => window.pageRequests.filter(path => path.startsWith('/api/processes/disassembly?')).length;
     const before = requests();
     const links = viewport.querySelector('#thread-links');
     const linkCount = () => (links.getAttribute('d') || '').split('M').length - 1;
@@ -650,7 +649,7 @@ try {
         Math.abs(linkStart.y + scene.top - selectedFrame.top - selectedFrame.height/2) > 2)
       throw Error('The last stack must stay visible and connected without reordering on resize or refresh');
     if (!only('0x11d0','more sampled code') || !document.querySelector('#code-link').hasAttribute('d') || requests() !== before)
-      throw Error('Selecting a thread should show only its sampled code without a memory request');
+      throw Error('Selecting a thread should show only its sampled code without a disassembly request');
     if (!lastRow || lastRow.height < 20 || cards.left <= scene.left || cards.right >= lastRow.left || lastRow.right > scene.right)
       throw Error('Sampled instructions and thread cards should have room at narrow widths');
     await chooseThread(main);
@@ -719,7 +718,7 @@ try {
     send('observation',next);
     await paint();
     if (label().includes('Load ×') || requests() !== before || !row('0x1080'))
-      throw Error('Delayed samples must expire without a memory request or a change in focus');
+      throw Error('Delayed samples must expire without a disassembly request or a change in focus');
     send('process_scene',{...packet, captured_at:time+5010, memory_activity:{...packet.memory_activity,
       samples:[], load_threads:0, store_threads:0}});
     await paint();
@@ -745,7 +744,7 @@ try {
   await waitFor(
     `document.querySelector('.map-label.active.exposed') &&
       document.querySelector('.instruction-current[data-address="0x1080"]') &&
-      window.pageRequests.filter(path => path.startsWith('/api/processes/memory?')).length === 1`,
+      window.pageRequests.filter(path => path.startsWith('/api/processes/disassembly?')).length === 1`,
     "click the 3D mapping without reading memory or replacing the selected code",
   );
   const face = await evaluate<{

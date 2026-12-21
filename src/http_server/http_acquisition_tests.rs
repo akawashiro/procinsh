@@ -342,7 +342,7 @@ async fn api_explicit_identity_validation_and_removed_snapshot() {
         format!("{process_query}&address={:#x}&length=8", target.address),
         format!("{process_query}&mapping_start=0x1000&mapping_end=0x2000&address=0x1000&length=8"),
     ] {
-        let uri = format!("/api/processes/memory?{query}");
+        let uri = format!("/api/processes/disassembly?{query}");
         let response = app.clone().oneshot(build_http_request(&uri)).await.unwrap();
         assert_eq!(response.status(), 400);
     }
@@ -601,7 +601,7 @@ async fn gzip_sse_flushes_before_stream_ends() {
 }
 
 #[tokio::test]
-async fn memory_windows_read_live_bytes_and_validate_identity_and_mapping() {
+async fn disassembly_checks_identity_and_mapping_and_only_returns_instructions() {
     use crate::ipc::schema::ProcessId;
     use axum::http::{StatusCode, header};
 
@@ -647,9 +647,14 @@ async fn memory_windows_read_live_bytes_and_validate_identity_and_mapping() {
         unsafe { libc::mprotect(data_page.cast(), page, libc::PROT_READ | libc::PROT_WRITE) },
         0
     );
-    let value = b"procinsh memory window";
-    // SAFETY: the destination is the middle writable page and these bytes fit inside it.
-    unsafe { std::ptr::copy_nonoverlapping(value.as_ptr(), data_page, value.len()) };
+    #[cfg(target_arch = "x86_64")]
+    let nop: &[u8] = &[0x90];
+    #[cfg(target_arch = "aarch64")]
+    let nop: &[u8] = &[0x1f, 0x20, 0x03, 0xd5];
+    // SAFETY: the middle page is writable and holds an integral number of NOPs.
+    unsafe {
+        std::ptr::copy_nonoverlapping(nop.repeat(page / nop.len()).as_ptr(), data_page, page)
+    };
     let address = data_page as u64;
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     let maps: Vec<_> = maps
@@ -662,31 +667,46 @@ async fn memory_windows_read_live_bytes_and_validate_identity_and_mapping() {
         .unwrap();
     let path = |id, start, end, at| {
         format!(
-            "/api/processes/memory?{}&mapping_start={start:#x}&mapping_end={end:#x}&address={at:#x}",
+            "/api/processes/disassembly?{}&mapping_start={start:#x}&mapping_end={end:#x}&address={at:#x}",
             process_query_string(id)
         )
     };
     let request = |path: String| fixture.app.clone().oneshot(build_http_request(&path));
-    let response = request(path(id, data.start, data.end, address))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    let body = to_bytes(response.into_body(), 8192).await.unwrap();
-    let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
-        &reply["bytes"].as_array().unwrap()[..value.len()],
-        serde_json::json!(value).as_array().unwrap()
+        request(path(id, data.start, data.end, address))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
     );
-    assert_eq!(reply["requested_length"], 256);
-    let last = request(path(id, data.start, data.end, data.end - 1))
-        .await
-        .unwrap();
-    assert_eq!(last.status(), StatusCode::OK);
-    let final_bytes: serde_json::Value =
-        serde_json::from_slice(&to_bytes(last.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(final_bytes["requested_length"], 1);
-    assert_eq!(final_bytes["bytes"].as_array().unwrap().len(), 1);
+    // SAFETY: this test owns the page and never executes its contents.
+    assert_eq!(
+        unsafe { libc::mprotect(data_page.cast(), page, libc::PROT_READ | libc::PROT_EXEC) },
+        0
+    );
+    for (at, before, forward) in [
+        (address, 0, 5),
+        (address + 128, 4, 5),
+        (data.end - nop.len() as u64, 4, 1),
+    ] {
+        let response = request(path(id, data.start, data.end, at)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        for field in ["bytes", "preceding_bytes"] {
+            assert!(reply.get(field).is_none());
+        }
+        assert_eq!(
+            reply["previous_instructions"].as_array().unwrap().len(),
+            before
+        );
+        assert_eq!(reply["instructions"].as_array().unwrap().len(), forward);
+        assert_eq!(
+            reply["instructions"][0],
+            serde_json::json!({"address":format!("0x{at:016x}"), "bytes":nop, "text":"nop"})
+        );
+    }
     let reused = ProcessId {
         start_time_ticks: id.start_time_ticks + 1,
         ..id

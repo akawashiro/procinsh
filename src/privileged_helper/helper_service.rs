@@ -131,20 +131,13 @@ pub(super) fn dispatch_helper_ipc_service(
             mapping_start,
             ranges,
         } => process::acquire_process_elf_ranges(id, mapping_start, ranges),
-        MonitorRequest::ProcessMemory {
+        MonitorRequest::ProcessDisassembly {
             id,
             mapping_start,
             mapping_end,
             address,
-            instruction_context,
-        } => Ok(MonitorResponse::MemoryWindow(
-            process::acquire_memory_window(
-                id,
-                mapping_start,
-                mapping_end,
-                address,
-                instruction_context,
-            )?,
+        } => Ok(MonitorResponse::InstructionWindow(
+            process::acquire_instruction_window(id, mapping_start, mapping_end, address)?,
         )),
         MonitorRequest::Processes => Ok(MonitorResponse::Data(AcquiredData::Processes(
             process::collect_processes()?,

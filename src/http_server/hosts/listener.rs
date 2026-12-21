@@ -79,12 +79,12 @@ async fn accept_agent_handshake(
         kernel,
         arch,
         token: offered,
-        process_memory,
+        process_disassembly,
     } = hello
     else {
         bail!("agent did not start with hello");
     };
-    let (link, outgoing) = super::link::create_agent_link(process_memory);
+    let (link, outgoing) = super::link::create_agent_link(process_disassembly);
     let link = Arc::new(link);
     let mut info = HostInfo {
         name: host.clone(),

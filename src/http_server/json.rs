@@ -64,14 +64,11 @@ enum MonitorRequestJson {
     ObserveProcess {
         id: crate::ipc::schema::ProcessId,
     },
-    ProcessMemory {
+    ProcessDisassembly {
         id: crate::ipc::schema::ProcessId,
         mapping_start: u64,
         mapping_end: u64,
         address: u64,
-        // The optional instruction context flag travels on the host message to keep the strict request schema compatible.
-        #[serde(skip)]
-        instruction_context: bool,
     },
     ObserveSystem,
     Poll {
