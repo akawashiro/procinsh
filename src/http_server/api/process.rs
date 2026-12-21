@@ -83,7 +83,6 @@ pub(super) async fn get_server_config(State(s): State<Arc<AppState>>) -> Json<Va
 #[serde(deny_unknown_fields)]
 pub(super) struct ProcessQuery {
     host: Option<String>,
-    scene: Option<bool>,
     pid: i32,
     start_time_ticks: u64,
 }
@@ -235,16 +234,12 @@ pub(super) async fn stream_process_events(
     use crate::http_server::client::observe_monitor_client;
 
     let id = id_process_query(&query);
-    let request = if query.scene == Some(true) {
-        MonitorRequest::ObserveProcessScene { id }
-    } else {
-        MonitorRequest::ObserveProcess { id }
-    };
+    let request = MonitorRequest::ObserveProcess { id };
     let session =
         observe_monitor_client(&(resolve_host_client(&s, query.host.as_deref())?), request).await?;
     Ok(super::stream::build_sse_response(
         s,
         session,
-        std::time::Duration::from_millis(if query.scene == Some(true) { 50 } else { 100 }),
+        std::time::Duration::from_millis(50),
     ))
 }

@@ -183,13 +183,7 @@ async fn run_agent_session(
                     let Some(message) = message else { return Ok(()) };
                     last_message = Instant::now();
                     match message? {
-                        Message::Request { id, request, process_scene, instruction_context } => {
-                            let mut request = match request {
-                                MonitorRequest::ObserveProcess { id } if process_scene => {
-                                    MonitorRequest::ObserveProcessScene { id }
-                                }
-                                request => request,
-                            };
+                        Message::Request { id, mut request, instruction_context } => {
                             if let MonitorRequest::ProcessMemory { instruction_context: flag, .. } = &mut request {
                                 *flag = instruction_context;
                             }

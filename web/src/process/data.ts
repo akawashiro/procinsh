@@ -77,7 +77,7 @@ export class ProcessDataStore {
     this.events.error(null);
     const generation = this.sourceGeneration;
     const events = this.openEvents(
-      `/api/processes/events?${query(id, this.host)}&scene=true`,
+      `/api/processes/events?${query(id, this.host)}`,
     );
     this.source = events;
     let disconnected = false;

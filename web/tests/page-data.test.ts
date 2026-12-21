@@ -43,7 +43,7 @@ test("process identity and observation lifecycle", async () => {
   await data.start("/process/10", "");
   assert.match(
     sources[0].url,
-    /^\/api\/processes\/events\?pid=10&start_time_ticks=100&scene=true$/,
+    /^\/api\/processes\/events\?pid=10&start_time_ticks=100$/,
   );
   const sample = threadSample({ tid: 10, sample_age_ms: 5 });
   const target = targetInfo({
