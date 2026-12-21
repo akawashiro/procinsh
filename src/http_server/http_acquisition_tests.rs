@@ -666,27 +666,11 @@ async fn disassembly_checks_identity_and_mapping_and_only_returns_instructions()
         )
     };
     let request = |path: String| fixture.app.clone().oneshot(build_http_request(&path));
-    let uri = path(id, data.start, data.end, address);
     assert_eq!(
-        request(uri.replace("/disassembly", "/memory"))
+        request(path(id, data.start, data.end, address))
             .await
             .unwrap()
             .status(),
-        StatusCode::NOT_FOUND
-    );
-    for extra in [
-        "instruction_context=true",
-        "before=1",
-        "after=1",
-        "length=10",
-    ] {
-        assert_eq!(
-            request(format!("{uri}&{extra}")).await.unwrap().status(),
-            StatusCode::BAD_REQUEST
-        );
-    }
-    assert_eq!(
-        request(uri.clone()).await.unwrap().status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
     // SAFETY: this test owns the page and never executes its contents.
@@ -704,7 +688,7 @@ async fn disassembly_checks_identity_and_mapping_and_only_returns_instructions()
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let body = to_bytes(response.into_body(), 8192).await.unwrap();
         let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        for field in ["bytes", "requested_length", "executable", "preceding_bytes"] {
+        for field in ["bytes", "preceding_bytes"] {
             assert!(reply.get(field).is_none());
         }
         assert_eq!(

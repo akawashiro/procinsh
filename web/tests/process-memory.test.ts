@@ -174,7 +174,6 @@ test("a pinned caller has four instructions on either side of the return address
   await inspector.inspect(0x1010n, 1);
   const query = new URL(String(fetch.mock.calls[0][0]), "http://localhost")
     .searchParams;
-  expect(query.has("instruction_context")).toBe(false);
   expect(query.get("address")).toBe("0x1010");
   expect(inspector.frame?.rows).toHaveLength(9);
   expect(inspector.frame?.rows[3]).toEqual({

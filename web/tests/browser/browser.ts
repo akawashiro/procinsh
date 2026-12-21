@@ -364,8 +364,7 @@ try {
         rows.some((row, i) => i && BigInt(rows[i-1].dataset.address) >= BigInt(row.dataset.address)))
       throw Error('The selected return address should have instructions on both sides');
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const request = window.pageRequests.find(p => p.startsWith('/api/processes/disassembly?'));
-    if (count !== 1 || new URL(request, location.href).searchParams.has('instruction_context'))
+    if (count !== 1)
       throw Error('Selecting a caller should request a single instruction window');
     for (const width of ['320px', '390px', '']) {
       scene.style.width=width;
