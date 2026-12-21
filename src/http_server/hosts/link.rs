@@ -72,10 +72,7 @@ pub(in crate::http_server) async fn request_agent_link(
         pending.insert(id, reply);
     }
     // Older agents ignore the flags and serve full observations and forward-only windows.
-    let (request, process_scene) = match request {
-        MonitorRequest::ObserveProcessScene { id } => (MonitorRequest::ObserveProcess { id }, true),
-        request => (request, false),
-    };
+    let process_scene = matches!(request, MonitorRequest::ObserveProcess { .. });
     let instruction_context = matches!(
         &request,
         MonitorRequest::ProcessMemory {

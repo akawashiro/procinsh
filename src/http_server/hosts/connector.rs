@@ -12,10 +12,13 @@ use super::listener::{IDLE_TIMEOUT, PING_INTERVAL};
 use super::wire::AgentResponse;
 use super::wire::{self, Message};
 use crate::http_server::client::MonitorClient;
-use crate::{http_server::protocol::MonitorResponse, ipc::schema::MonitorRequest};
+use crate::{
+    http_server::protocol::{MonitorEvent, MonitorResponse},
+    ipc::schema::MonitorRequest,
+};
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -68,16 +71,19 @@ pub(in crate::http_server) async fn run_hub_connector(
 /// Observation sessions this link started. The hub may poll and close only these,
 /// never the sessions of this host's own viewers.
 #[derive(Default)]
-struct Sessions(Mutex<HashSet<u64>>);
-fn sessions_contains(state: &Sessions, session: u64) -> bool {
-    state.0.lock().unwrap().contains(&session)
-}
+struct Sessions(Mutex<HashMap<u64, bool>>);
 
 /// Records a started session, and forgets `used` once it is closed or failed.
-fn update_sessions(state: &Sessions, used: Option<u64>, closing: bool, response: &AgentResponse) {
+fn update_sessions(
+    state: &Sessions,
+    used: Option<u64>,
+    closing: bool,
+    process_scene: bool,
+    response: &AgentResponse,
+) {
     let mut sessions = state.0.lock().unwrap();
     if let Ok(MonitorResponse::Started { session, .. }) = response {
-        sessions.insert(*session);
+        sessions.insert(*session, process_scene);
     }
     let ended = closing
         || matches!(
@@ -92,13 +98,14 @@ fn update_sessions(state: &Sessions, used: Option<u64>, closing: bool, response:
 }
 
 fn drain_sessions(state: &Sessions) -> Vec<u64> {
-    state.0.lock().unwrap().drain().collect()
+    state.0.lock().unwrap().drain().map(|(id, _)| id).collect()
 }
 
 async fn answer_monitor_request(
     client: &MonitorClient,
     sessions: &Sessions,
     request: MonitorRequest,
+    process_scene: bool,
 ) -> AgentResponse {
     use crate::http_server::client::request_monitor_client;
 
@@ -107,15 +114,26 @@ async fn answer_monitor_request(
         MonitorRequest::Close { session } => (Some(*session), true),
         _ => (None, false),
     };
-    if let Some(session) = used
-        && !sessions_contains(sessions, session)
-    {
-        return Err("unknown observation session".into());
-    }
-    let response = request_monitor_client(client, request)
+    let send_scene = match used {
+        Some(session) => *sessions
+            .0
+            .lock()
+            .unwrap()
+            .get(&session)
+            .ok_or("unknown observation session")?,
+        None => process_scene,
+    };
+    let mut response = request_monitor_client(client, request)
         .await
         .map_err(|error| format!("{error:#}"));
-    update_sessions(sessions, used, closing, &response);
+    // Older hubs may only understand full process observations.
+    if !send_scene
+        && let Ok(MonitorResponse::Event { event, .. }) = &mut response
+        && matches!(event, Some(MonitorEvent::ProcessScene(_)))
+    {
+        *event = None;
+    }
+    update_sessions(sessions, used, closing, send_scene, &response);
     response
 }
 
@@ -183,13 +201,7 @@ async fn run_agent_session(
                     let Some(message) = message else { return Ok(()) };
                     last_message = Instant::now();
                     match message? {
-                        Message::Request { id, request, process_scene, instruction_context } => {
-                            let mut request = match request {
-                                MonitorRequest::ObserveProcess { id } if process_scene => {
-                                    MonitorRequest::ObserveProcessScene { id }
-                                }
-                                request => request,
-                            };
+                        Message::Request { id, mut request, process_scene, instruction_context } => {
                             if let MonitorRequest::ProcessMemory { instruction_context: flag, .. } = &mut request {
                                 *flag = instruction_context;
                             }
@@ -200,7 +212,7 @@ async fn run_agent_session(
                             let (client, sessions, outgoing) =
                                 (client.clone(), sessions.clone(), outgoing.clone());
                             tokio::spawn(async move {
-                                let response = answer_monitor_request(&client, &sessions, request).await;
+                                let response = answer_monitor_request(&client, &sessions, request, process_scene).await;
                                 let _ = outgoing.send(Message::Response { id, response }).await;
                                 drop(permit);
                             });
@@ -230,4 +242,43 @@ async fn run_agent_session(
         close_monitor_client(client, session);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{http_server::hosts_link_tests::scripted_helper, ipc::schema::ProcessId};
+
+    #[tokio::test]
+    async fn legacy_hub_only_receives_observations() {
+        let client = scripted_helper("agent", serde_json::Value::Null, Arc::default());
+        let sessions = Sessions::default();
+        let id = ProcessId {
+            pid: 7,
+            start_time_ticks: 1,
+        };
+        let MonitorResponse::Started {
+            session,
+            initial: MonitorEvent::Observation(_),
+        } = answer_monitor_request(
+            &client,
+            &sessions,
+            MonitorRequest::ObserveProcess { id },
+            false,
+        )
+        .await
+        .unwrap()
+        else {
+            panic!("expected an initial observation")
+        };
+        // The scripted helper sends a scene sample on the first poll.
+        assert!(matches!(
+            answer_monitor_request(&client, &sessions, MonitorRequest::Poll { session }, false)
+                .await,
+            Ok(MonitorResponse::Event {
+                event: None,
+                closed: false
+            })
+        ));
+    }
 }
