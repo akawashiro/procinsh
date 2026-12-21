@@ -136,7 +136,6 @@ pub(super) async fn request_monitor_client(
         }
         process_observation_processor(&mut processor, state, session, &mut response).await?;
     }
-    super::disasm::decode_response(&mut response)?;
     super::privacy::scrub_response(&mut response);
     Ok(response)
 }

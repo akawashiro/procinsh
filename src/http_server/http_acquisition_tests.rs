@@ -92,6 +92,7 @@ async fn explicit_identity_is_required_without_selection() {
         "/api/target/threads",
         "/api/target/maps",
         "/api/target/memory",
+        "/api/processes/memory",
         "/api/target/fds",
         "/api/target/environment",
         "/api/target/auxv",
@@ -339,7 +340,7 @@ async fn api_explicit_identity_validation_and_removed_snapshot() {
     }
     let process_query = process_query_string(target.id);
     for query in [
-        format!("{process_query}&address={:#x}&length=8", target.address),
+        format!("{process_query}&address={:#x}", target.address),
         format!("{process_query}&mapping_start=0x1000&mapping_end=0x2000&address=0x1000&length=8"),
     ] {
         let uri = format!("/api/processes/disassembly?{query}");

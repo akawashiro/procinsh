@@ -62,15 +62,10 @@ impl serde::Serialize for PageFaultBatch {
     }
 }
 
-fn serialize_architecture<S: serde::Serializer>(
-    header: &Option<[u8; 20]>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    use crate::http_server::analysis::snapshot::architecture::architecture_from_elf_header;
-
-    let architecture = header.as_ref().and_then(architecture_from_elf_header);
-    serde::Serialize::serialize(&architecture, serializer)
-}
+use crate::http_server::{
+    analysis::snapshot::architecture::{Architecture, architecture_from_elf_header},
+    disasm::{SampledDisassembly, decode_sample},
+};
 
 use crate::ipc::{
     activity::{CpuActivity, FileActivity, IpcActivity, RawActivity, SignalEvent},
@@ -82,7 +77,7 @@ use crate::ipc::{
     schema::ProcessId,
     stack::StackFrame,
 };
-use std::sync::Arc;
+
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::acquisition::ProcessSummary")]
@@ -143,50 +138,54 @@ impl serde::Serialize for crate::ipc::acquisition::MemoryMaps {
 }
 
 #[derive(serde::Serialize)]
-#[allow(dead_code)]
-#[serde(remote = "crate::ipc::acquisition::InstructionBytes")]
-struct InstructionBytesJson {
-    preceding_bytes: Vec<u8>,
-    #[serde(serialize_with = "crate::http_server::model::memory::hex")]
-    address: u64,
-    bytes: Vec<u8>,
-    error: Option<String>,
-}
-impl serde::Serialize for crate::ipc::acquisition::InstructionBytes {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        InstructionBytesJson::serialize(self, s)
-    }
-}
-
-#[derive(serde::Serialize)]
-#[allow(dead_code)]
-#[serde(remote = "crate::ipc::acquisition::LiveSample")]
-struct LiveSampleJson {
+struct LiveSampleJson<'a> {
     tid: i32,
-    #[serde(rename = "architecture", serialize_with = "serialize_architecture")]
-    executable_header: Option<[u8; 20]>,
+    architecture: Option<Architecture>,
     sampled_at: Option<u64>,
     sample_time_ns: Option<u64>,
-    #[cfg(test)]
-    #[serde(skip)]
-    sample_source: Option<SampleSource>,
     sample_age_ms: Option<u64>,
     cpu: Option<u32>,
     lost_samples: u64,
-    registers: Vec<Register>,
-    raw_registers: Option<RegisterSet>,
-    stack_bytes: Vec<u8>,
+    registers: &'a [Register],
+    raw_registers: &'a Option<RegisterSet>,
+    stack_bytes: &'a [u8],
     map_epoch: Option<u64>,
-    #[serde(skip)]
-    context: Option<Arc<MappingSnapshot>>,
-    call_stack: Vec<StackFrame>,
-    disassembly: Option<InstructionBytes>,
-    unwind_stop: String,
-    error: Option<String>,
+    call_stack: &'a [StackFrame],
+    disassembly: Option<SampledDisassembly<'a>>,
+    unwind_stop: &'a str,
+    error: Option<&'a str>,
 }
-impl serde::Serialize for crate::ipc::acquisition::LiveSample {
+
+impl serde::Serialize for LiveSample {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        LiveSampleJson::serialize(self, s)
+        let architecture = self
+            .executable_header
+            .as_ref()
+            .and_then(architecture_from_elf_header);
+        let disassembly = self
+            .disassembly
+            .as_ref()
+            .map(|code| decode_sample(code, architecture))
+            .transpose()
+            .map_err(serde::ser::Error::custom)?;
+        LiveSampleJson {
+            tid: self.tid,
+            architecture,
+            sampled_at: self.sampled_at,
+            sample_time_ns: self.sample_time_ns,
+            sample_age_ms: self.sample_age_ms,
+            cpu: self.cpu,
+            lost_samples: self.lost_samples,
+            registers: &self.registers,
+            raw_registers: &self.raw_registers,
+            stack_bytes: &self.stack_bytes,
+            map_epoch: self.map_epoch,
+            call_stack: &self.call_stack,
+            disassembly,
+            unwind_stop: &self.unwind_stop,
+            error: self.error.as_deref(),
+        }
+        .serialize(s)
     }
 }
 
