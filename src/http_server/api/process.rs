@@ -83,9 +83,6 @@ pub(super) async fn get_server_config(State(s): State<Arc<AppState>>) -> Json<Va
 #[serde(deny_unknown_fields)]
 pub(super) struct ProcessQuery {
     host: Option<String>,
-    // Accept the legacy query parameter without changing the subscription.
-    #[serde(rename = "scene")]
-    _scene: Option<bool>,
     pid: i32,
     start_time_ticks: u64,
 }

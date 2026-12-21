@@ -61,8 +61,6 @@ pub(super) enum Message {
         id: u64,
         request: MonitorRequest,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        process_scene: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         instruction_context: bool,
     },
     Response {
@@ -163,7 +161,6 @@ mod tests {
             Message::Request {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
-                process_scene: false,
                 instruction_context: false,
             },
         )
@@ -174,7 +171,6 @@ mod tests {
             Message::Request {
                 id: 3,
                 request: MonitorRequest::Poll { session: 42 },
-                process_scene: false,
                 instruction_context: false,
             }
         ));

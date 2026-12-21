@@ -34,7 +34,7 @@ fn create_tcp_listener(id: &str, local: (&str, u16), remote: (&str, u16)) -> Val
 }
 
 /// A helper that names its host in every reply and logs the sessions it closes.
-pub(super) fn scripted_helper(
+fn scripted_helper(
     host: &'static str,
     relation: Value,
     closed: Arc<Mutex<Vec<u64>>>,

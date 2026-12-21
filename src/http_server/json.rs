@@ -69,7 +69,7 @@ enum MonitorRequestJson {
         mapping_start: u64,
         mapping_end: u64,
         address: u64,
-        // Optional flags travel on the host message to keep the strict request schema compatible.
+        // The optional instruction context flag travels on the host message to keep the strict request schema compatible.
         #[serde(skip)]
         instruction_context: bool,
     },
