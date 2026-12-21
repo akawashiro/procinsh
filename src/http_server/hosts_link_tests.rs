@@ -88,12 +88,9 @@ fn scripted_helper(
                         )),
                     })
                 }
-                MonitorRequest::ObserveProcess { id }
-                | MonitorRequest::ObserveProcessScene { id } => {
+                MonitorRequest::ObserveProcess { id } => {
                     sessions += 1;
-                    if matches!(request, MonitorRequest::ObserveProcessScene { .. }) {
-                        scene_sessions.insert(sessions, id);
-                    }
+                    scene_sessions.insert(sessions, id);
                     Ok(MonitorResponse::Started {
                         session: sessions,
                         initial: MonitorEvent::Observation(Arc::new(process_detail_fixture(
@@ -359,7 +356,7 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     // Process events stream from the agent; leaving closes the agent's session.
     let mut body = decode_sse_events(
         &app,
-        "/api/processes/events?host=agent-a&pid=7&start_time_ticks=1&scene=true",
+        "/api/processes/events?host=agent-a&pid=7&start_time_ticks=1",
     )
     .await;
     let (name, observation) = receive_next_sse_event(&mut body).await;

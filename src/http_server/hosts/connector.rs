@@ -183,13 +183,7 @@ async fn run_agent_session(
                     let Some(message) = message else { return Ok(()) };
                     last_message = Instant::now();
                     match message? {
-                        Message::Request { id, request, process_scene } => {
-                            let request = match request {
-                                MonitorRequest::ObserveProcess { id } if process_scene => {
-                                    MonitorRequest::ObserveProcessScene { id }
-                                }
-                                request => request,
-                            };
+                        Message::Request { id, request } => {
                             let permit = permits
                                 .clone()
                                 .try_acquire_owned()

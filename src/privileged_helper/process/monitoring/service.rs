@@ -10,7 +10,7 @@
 //! | [`ObservationSession`] | `pub(in crate::privileged_helper)` | `struct ObservationSession` |
 //! | [`create_process_monitor`] | `pub(in crate::privileged_helper)` | `fn create_process_monitor(interval: `[`Duration`]`) -> `[`ProcessMonitor`] |
 //! | [`reserve_process_monitor`] | `pub(in crate::privileged_helper)` | `fn reserve_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, ) -> `[`Result`]`<`[`ObservationPermit`]`, `[`SubscribeError`]`>` |
-//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, collect_memory_activity: bool, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
+//! | [`observe_process_monitor`] | `pub(in crate::privileged_helper)` | `fn observe_process_monitor( monitor: &`[`Arc`]`<`[`ProcessMonitor`]`>, id: `[`ProcessId`]`, permit: `[`ObservationPermit`]`, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
 //! | [`stop_process_monitor`] | `pub(in crate::privileged_helper)` | `fn stop_process_monitor(state: &`[`ProcessMonitor`]`)` |
 //! | [`process_monitor_is_stopped`] | `pub(in crate::privileged_helper)` | `fn process_monitor_is_stopped(state: &`[`ProcessMonitor`]`) -> bool` |
 //! | [`join_process_collectors`] | `pub(in crate::privileged_helper)` | `fn join_process_collectors(state: &`[`ProcessMonitor`]`) -> `[`Result`]`<()>` |
@@ -65,7 +65,7 @@ impl Drop for ObservationPermit {
 }
 pub(in crate::privileged_helper) struct ObservationSession {
     pub(in crate::privileged_helper) receiver: watch::Receiver<ProcessDetailSnapshot>,
-    pub(in crate::privileged_helper) scene: Option<broadcast::Receiver<ProcessSceneSample>>,
+    pub(in crate::privileged_helper) scene: broadcast::Receiver<ProcessSceneSample>,
     _permit: ObservationPermit,
 }
 pub(in crate::privileged_helper) fn create_process_monitor(interval: Duration) -> ProcessMonitor {
@@ -105,7 +105,6 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     monitor: &Arc<ProcessMonitor>,
     id: ProcessId,
     permit: ObservationPermit,
-    collect_memory_activity: bool,
 ) -> Result<ObservationSession> {
     use crate::privileged_helper::process::snapshot::{
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
@@ -116,7 +115,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     // Cache structural mappings for the sampler, updating them at each map refresh.
     let mut structural_maps: Vec<MemoryMap> =
         target.maps.iter().map(|m| m.mapping.clone()).collect();
-    let mut sampler = create_sampler(id, collect_memory_activity);
+    let mut sampler = create_sampler(id);
     if let Err(error) = bootstrap_sampler(&mut sampler, &structural_maps) {
         target.sampling_error = Some(format!("{error:#}"));
     }
@@ -124,13 +123,8 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     target.live_samples = latest_sampler(&sampler);
     target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
     let (tx, receiver) = watch::channel(target.clone());
-    let (scene_tx, scene) = if collect_memory_activity {
-        // Bound queued activity while a client is behind.
-        let (sender, receiver) = broadcast::channel(4);
-        (Some(sender), Some(receiver))
-    } else {
-        (None, None)
-    };
+    // Bound queued activity while a client is behind.
+    let (scene_tx, scene) = broadcast::channel(4);
     let state = monitor.clone();
     let cancelled = permit.cancelled.clone();
     let mut workers = monitor.workers.lock().unwrap();
@@ -166,11 +160,8 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                     match poll_sampler(&mut sampler, &structural_maps) {
                         Ok(()) => {
                             target.sampling_error = None;
-                            if let Some(sender) = &scene_tx
-                                && Instant::now() >= scene_at
-                                && let Some(sample) = take_scene_sample(&mut sampler)
-                            {
-                                let _ = sender.send(sample);
+                            if Instant::now() >= scene_at {
+                                let _ = scene_tx.send(take_scene_sample(&mut sampler));
                                 scene_at = Instant::now() + SCENE_INTERVAL;
                             }
                         }
@@ -181,11 +172,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                     }
                     let delay = Duration::from_millis(50)
                         .min(state.interval.saturating_sub(start.elapsed()));
-                    let delay = if scene_tx.is_some() {
-                        delay.min(scene_at.saturating_duration_since(Instant::now()))
-                    } else {
-                        delay
-                    };
+                    let delay = delay.min(scene_at.saturating_duration_since(Instant::now()));
                     std::thread::sleep(delay);
                 }
                 if process_monitor_is_stopped(&state)

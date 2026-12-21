@@ -44,26 +44,32 @@ fn process_query_string(id: crate::ipc::schema::ProcessId) -> String {
     format!("pid={}&start_time_ticks={}", id.pid, id.start_time_ticks)
 }
 
-async fn read_next_sse_json(body: &mut Body) -> serde_json::Value {
+async fn read_next_observation(body: &mut Body) -> serde_json::Value {
     use axum::body::HttpBody;
-    let frame = tokio::time::timeout(
-        Duration::from_secs(3),
-        std::future::poll_fn(|cx| std::pin::Pin::new(&mut *body).poll_frame(cx)),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .unwrap()
-    .into_data()
-    .unwrap();
-    let text = std::str::from_utf8(&frame).unwrap();
-    assert!(text.contains("event: observation"));
-    serde_json::from_str(
-        text.lines()
-            .find_map(|line| line.strip_prefix("data: "))
-            .unwrap(),
-    )
-    .unwrap()
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let frame = tokio::time::timeout_at(
+            deadline,
+            std::future::poll_fn(|cx| std::pin::Pin::new(&mut *body).poll_frame(cx)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+        let text = std::str::from_utf8(&frame).unwrap();
+        if text.starts_with("event: process_scene\n") {
+            continue;
+        }
+        assert!(text.starts_with("event: observation\n"));
+        return serde_json::from_str(
+            text.lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap(),
+        )
+        .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -227,7 +233,7 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
         .unwrap()
         .into_body();
     assert_eq!(
-        read_next_sse_json(&mut a).await["history"]
+        read_next_observation(&mut a).await["history"]
             .as_array()
             .unwrap()
             .len(),
@@ -235,7 +241,7 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
     );
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
-        read_next_sse_json(&mut a).await["history"]
+        read_next_observation(&mut a).await["history"]
             .as_array()
             .unwrap()
             .len()
@@ -248,7 +254,7 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
         .unwrap()
         .into_body();
     assert_eq!(
-        read_next_sse_json(&mut b).await["history"]
+        read_next_observation(&mut b).await["history"]
             .as_array()
             .unwrap()
             .len(),
@@ -257,7 +263,7 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
     drop(a);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
-        read_next_sse_json(&mut b).await["summary"]["identity"]["pid"],
+        read_next_observation(&mut b).await["summary"]["identity"]["pid"],
         id.pid
     );
     let mut bodies = vec![b];

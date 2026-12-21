@@ -67,7 +67,7 @@ def request(address, host, path="/api/config"):
 
 def check_private_scene(address):
     ticks = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
-    path = f"/api/processes/events?pid={os.getpid()}&start_time_ticks={ticks}&scene=true"
+    path = f"/api/processes/events?pid={os.getpid()}&start_time_ticks={ticks}"
     connection = http.client.HTTPConnection(address, timeout=10)
     try:
         connection.request("GET", path)
