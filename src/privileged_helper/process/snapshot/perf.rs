@@ -130,7 +130,7 @@ pub(super) struct MemoryReaders {
 }
 
 pub(super) fn memory_events() -> Vec<MemoryEvent> {
-    if !cfg!(target_arch = "x86_64") || crate::privileged_helper::process::privacy_enabled() {
+    if !cfg!(target_arch = "x86_64") || crate::privileged_helper::privacy::privacy_enabled() {
         return Vec::new();
     }
     pmu::detect_events(|name| {
@@ -190,7 +190,7 @@ unsafe impl Send for PerfEventReader {}
 
 /// The user stack copied with each sample; none in privacy mode.
 fn user_stack_bytes() -> u32 {
-    if crate::privileged_helper::process::privacy_enabled() {
+    if crate::privileged_helper::privacy::privacy_enabled() {
         0
     } else {
         16384
