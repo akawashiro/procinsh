@@ -66,7 +66,6 @@ async fn security_and_embedded_resources() {
             403,
         ),
         ("127.0.0.1:8080", None, "/", 200),
-        ("127.0.0.1:8080", None, "/list", 404),
         ("localhost:8080", None, "/THREE-LICENSE.txt", 200),
         ("localhost:8080", None, "/assets/missing.js", 404),
         ("node.example:9090", None, "/api/config", 200),

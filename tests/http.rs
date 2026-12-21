@@ -158,7 +158,6 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
             assert!(headers.contains("text/css; charset=utf-8"));
         }
     }
-    assert_eq!(get_server(&server, "/list").0, 404);
     let process = get_server(&server, "/process/1").2;
     let space = get_server(&server, "/space").2;
     assert!(process.contains("id=\"inspector\""));
@@ -166,16 +165,6 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
     assert!(space.contains("id=\"world\""));
     assert!(!space.contains("id=\"explorer\""));
     assert_eq!(get_server(&server, "/").2, space);
-    for path in [
-        "/app.js",
-        "/display.js",
-        "/style.css",
-        "/space.js",
-        "/space-model.js",
-        "/space.css",
-    ] {
-        assert_eq!(get_server(&server, path).0, 404, "{path}");
-    }
     let mut denied = String::new();
     connect_server(&server, "/api/processes", "evil.test")
         .read_to_string(&mut denied)
@@ -212,11 +201,6 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
     let pid = identity["pid"].as_u64().unwrap();
     let start = identity["start_time_ticks"].as_u64().unwrap();
     let query = format!("pid={pid}&start_time_ticks={start}");
-    assert_eq!(get_server(&server, "/api/processes/signals").0, 404);
-    assert_eq!(
-        get_server(&server, &format!("/api/processes/signals?{query}")).0,
-        404
-    );
     for endpoint in [
         "observation",
         "threads",

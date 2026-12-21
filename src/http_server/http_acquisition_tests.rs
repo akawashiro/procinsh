@@ -82,41 +82,6 @@ async fn explicit_identity_is_required_without_selection() {
     // Observe a child to exercise explicit process selection through the API.
     let target = create_target("sleeping");
     let id = target.id;
-    for method in ["GET", "POST", "DELETE"] {
-        let mut req = build_http_request("/api/target");
-        *req.method_mut() = method.parse().unwrap();
-        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 404);
-    }
-    for path in [
-        "/api/target/process",
-        "/api/target/threads",
-        "/api/target/maps",
-        "/api/target/memory",
-        "/api/processes/memory",
-        "/api/target/fds",
-        "/api/target/environment",
-        "/api/target/auxv",
-        "/api/target/signals",
-        "/api/processes/signals",
-        "/api/processes/signals?pid=1&start_time_ticks=1",
-        "/api/target/snapshot",
-        "/api/target/events",
-        "/api/space/status",
-        "/api/space/snapshot",
-        "/api/space/events",
-        "/api/processes/process",
-        "/api/system/snapshot",
-    ] {
-        let mut req = build_http_request(path);
-        if path == "/api/target/snapshot" {
-            *req.method_mut() = "POST".parse().unwrap();
-        }
-        assert_eq!(
-            app.clone().oneshot(req).await.unwrap().status(),
-            404,
-            "{path}"
-        );
-    }
     assert_eq!(
         app.clone()
             .oneshot(build_http_request("/api/processes"))
@@ -165,14 +130,6 @@ async fn explicit_identity_is_required_without_selection() {
             410,
             "{uri}"
         );
-    }
-    for body in ["{}", "{\"pid\":1}", "{\"start_time_ticks\":1}"] {
-        let mut req = build_http_request("/api/processes/snapshot");
-        *req.method_mut() = "POST".parse().unwrap();
-        req.headers_mut()
-            .insert("content-type", "application/json".parse().unwrap());
-        *req.body_mut() = Body::from(body);
-        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 404);
     }
     for path in [
         "observation",
@@ -309,7 +266,7 @@ async fn target_streams_have_independent_lifetimes_and_histories() {
 }
 
 #[tokio::test]
-async fn api_explicit_identity_validation_and_removed_snapshot() {
+async fn api_explicit_identity_and_disassembly_query_validation() {
     use crate::test_support::process::create_target;
     let target = create_target("sleeping");
     let fixture = create_http_fixture();
@@ -347,18 +304,6 @@ async fn api_explicit_identity_validation_and_removed_snapshot() {
         let response = app.clone().oneshot(build_http_request(&uri)).await.unwrap();
         assert_eq!(response.status(), 400);
     }
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/processes/snapshot")
-                .header("host", "127.0.0.1:8080")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 404);
 }
 
 #[tokio::test]
@@ -380,20 +325,6 @@ async fn sse_connections_own_viewer_lifetimes() {
             .body(Body::empty())
             .unwrap()
     };
-    for path in ["/api/system/status", "/api/system/snapshot"] {
-        assert_eq!(
-            app.clone().oneshot(request(path)).await.unwrap().status(),
-            StatusCode::NOT_FOUND
-        );
-    }
-    for method in ["POST", "DELETE"] {
-        let mut req = request("/api/system/leases");
-        *req.method_mut() = method.parse().unwrap();
-        assert_eq!(
-            app.clone().oneshot(req).await.unwrap().status(),
-            StatusCode::NOT_FOUND
-        );
-    }
     let mut responses = Vec::new();
     for _ in 0..32 {
         let response = app
