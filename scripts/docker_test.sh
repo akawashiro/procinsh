@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: bash scripts/docker_test.sh [--distro ubuntu:24.04|ubuntu:26.04|fedora:44] [--network NETWORK] [all|ordinary|kernel|checks|browser|browser-replay|rust|web] [test filters...]"
+  echo "ordinary and checks accept 'native'; browser accepts 'live'."
 }
 distro=ubuntu:24.04
 network=bridge
@@ -24,7 +25,9 @@ esac
 suite=${1:-all}
 if [[ $# -gt 0 ]]; then shift; fi
 case "$suite" in
-  all|ordinary|kernel|checks|browser|browser-replay) [[ $# == 0 ]] || { usage >&2; exit 2; } ;;
+  all|kernel|browser-replay) [[ $# == 0 ]] || { usage >&2; exit 2; } ;;
+  ordinary|checks) [[ $# == 0 || ( $# == 1 && $1 == native ) ]] || { usage >&2; exit 2; } ;;
+  browser) [[ $# == 0 || ( $# == 1 && $1 == live ) ]] || { usage >&2; exit 2; } ;;
   rust|web) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -32,10 +35,17 @@ esac
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 key=${distro//[:.]/-}
 image="procinsh-tests:$key"
+target=test
+case "$suite" in
+  browser|browser-replay)
+    target=$suite
+    image="$image-$target"
+    ;;
+esac
 build_options=()
 # BuildKit calls its default network "default"; Docker run calls it "bridge".
 if [[ $network != bridge ]]; then build_options+=(--network "$network"); fi
-build_options+=(--file "$root/scripts/docker/Dockerfile" --build-arg "BASE_IMAGE=$distro" --tag "$image" "$root")
+build_options+=(--file "$root/scripts/docker/Dockerfile" --build-arg "BASE_IMAGE=$distro" --target "$target" --tag "$image" "$root")
 if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
   # Both base images are public. If Docker Hub rejects the hosted runner's
   # login, retry once without that login. Leave the runner config untouched.
@@ -77,11 +87,13 @@ run_suite() {
     common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
     options+=(--mount "type=bind,src=$common,dst=$common,readonly")
   fi
+  if [[ $selected != browser-replay ]]; then
+    options+=(--mount type=bind,src=/sys/kernel/btf,dst=/sys/kernel/btf,readonly
+      --mount "type=volume,src=procinsh-test-target-$key,dst=/work/target"
+      --mount type=volume,src=procinsh-test-registry,dst=/opt/cargo/registry)
+  fi
   docker run --rm --init --network "$network" "${options[@]}" \
     --mount "type=bind,src=$root,dst=/source,readonly" \
-    --mount type=bind,src=/sys/kernel/btf,dst=/sys/kernel/btf,readonly \
-    --mount "type=volume,src=procinsh-test-target-$key,dst=/work/target" \
-    --mount type=volume,src=procinsh-test-registry,dst=/opt/cargo/registry \
     "$image" "$selected" "$@"
 }
 if [[ $suite == all ]]; then

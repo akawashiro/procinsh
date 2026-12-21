@@ -49,6 +49,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: source/web/package-lock.json
+      - name: Cache cargo-modules
+        id: cargo-modules-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-modules
+          key: cargo-modules-0.27.0-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('source/rust-toolchain.toml') }}
       - name: Install documentation dependencies
         run: |
           rustup show active-toolchain
@@ -59,7 +65,10 @@ jobs:
           test ${#bpftools[@]} -gt 0
           echo "BPFTOOL=${bpftools[0]}" >> "$GITHUB_ENV"
           test -r /sys/kernel/btf/vmlinux
-          cargo install cargo-modules --version 0.27.0 --locked
+        working-directory: source
+      - name: Install cargo-modules
+        if: steps.cargo-modules-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-modules --version 0.27.0 --locked
         working-directory: source
       - name: Build versioned documentation
         run: python3 tools/scripts/build_docs.py build --source source --artifact "$RUNNER_TEMP/documentation"

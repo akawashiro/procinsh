@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   development-toc:
     name: DEVELOPMENT.md table of contents
@@ -49,8 +53,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Run all Rust and frontend tests in capable distro container
-        run: bash scripts/docker_test.sh --distro '${{ matrix.distro }}' ordinary
+      - name: Run ordinary tests in capable distro container
+        run: |
+          if [[ '${{ matrix.distro }}' == ubuntu:24.04 ]]; then
+            bash scripts/docker_test.sh ordinary
+          else
+            bash scripts/docker_test.sh --distro '${{ matrix.distro }}' ordinary native
+          fi
 
   kernel-test:
     name: Live eBPF tests (x86-64)
@@ -74,10 +83,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Run checks in Docker
-        run: bash scripts/docker_test.sh checks
-      - name: Run all Rust and frontend tests in Docker
-        run: bash scripts/docker_test.sh ordinary
+      - name: Run native checks in Docker
+        run: bash scripts/docker_test.sh checks native
+      - name: Run all Rust tests in Docker
+        run: bash scripts/docker_test.sh ordinary native
 
   arm64-kernel-test:
     name: Live eBPF tests (arm64)
@@ -100,13 +109,30 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86-64
-            suite: browser
           - runner: ubuntu-24.04-arm
             arch: arm64
-            suite: browser
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Run Chromium tests in Docker
-        run: bash scripts/docker_test.sh '${{ matrix.suite }}'
+      - name: Run live Chromium tests in Docker
+        run: bash scripts/docker_test.sh browser live
+
+  browser-replay-test:
+    name: Static SPACE replay browser tests (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86-64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test static replay in Docker
+        run: bash scripts/docker_test.sh browser-replay

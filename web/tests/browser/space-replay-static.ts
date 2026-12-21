@@ -147,32 +147,34 @@ try {
       ["Open demo", "Chromium", "Firefox", "Linux kernel build"],
     );
     assert.equal(await evaluate("location.search"), "");
-    for (const width of [1280, 390]) {
+    if (base === "/") {
+      for (const width of [1280, 390]) {
+        await cdp("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        assert.equal(
+          await evaluate(
+            "document.querySelector('.left-hud').getBoundingClientRect().width",
+          ),
+          120,
+        );
+        assert.equal(
+          await evaluate(
+            "Array.from(document.querySelectorAll('.tools input, .tools button, .tools select')).filter(e => e.getBoundingClientRect().width > 0).every(e => { const r = e.getBoundingClientRect(); const p = document.querySelector('.left-hud').getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; })",
+          ),
+          true,
+        );
+      }
       await cdp("Emulation.setDeviceMetricsOverride", {
-        width,
+        width: 1280,
         height: 900,
         deviceScaleFactor: 1,
         mobile: false,
       });
-      assert.equal(
-        await evaluate(
-          "document.querySelector('.left-hud').getBoundingClientRect().width",
-        ),
-        120,
-      );
-      assert.equal(
-        await evaluate(
-          "Array.from(document.querySelectorAll('.tools input, .tools button, .tools select')).filter(e => e.getBoundingClientRect().width > 0).every(e => { const r = e.getBoundingClientRect(); const p = document.querySelector('.left-hud').getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; })",
-        ),
-        true,
-      );
     }
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width: 1280,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
     await evaluate(
       "document.querySelector('#demo-recording').value='chromium-ubuntu26';document.querySelector('#demo-recording').dispatchEvent(new Event('change'))",
     );
@@ -189,63 +191,65 @@ try {
       "bundled recording autoplays with looping enabled",
     );
     assert.equal(await evaluate("location.href"), url);
-    if (base === "/") await checkSpaceTour(cdp, evaluate);
-    await checkReplaySliderTravel(cdp, evaluate);
-    await evaluate("document.querySelector('#play').click()");
-    await waitFor(
-      "Number(document.querySelector('#timeline').value)>200/30000",
-      "virtual playback advances",
-    );
-    await evaluate("document.querySelector('#play').click()");
-    await evaluate("document.querySelector('#tour').click()");
-    const paused = await evaluate<number>(
-      "Number(document.querySelector('#timeline').value)",
-    );
-    await delay(200);
-    assert.equal(
-      await evaluate("Number(document.querySelector('#timeline').value)"),
-      paused,
-    );
-    await evaluate(
-      "document.querySelector('#timeline').value=0.4;document.querySelector('#timeline').dispatchEvent(new Event('input'))",
-    );
-    assert.equal(
-      await evaluate("Number(document.querySelector('#timeline').value)"),
-      0.4,
-    );
-    await evaluate(
-      "document.querySelector('.replay-controls-row select').value='0.1';document.querySelector('.replay-controls-row select').dispatchEvent(new Event('change'));document.querySelector('#play').click()",
-    );
-    await delay(300);
-    const slow = await evaluate<number>(
-      "Number(document.querySelector('#timeline').value)",
-    );
-    assert.ok(
-      slow > 12000 / 30000 && slow < 12200 / 30000,
-      `slow playback advances on virtual clock: ${slow}`,
-    );
-    await evaluate(
-      "document.querySelector('#play').click();if(!document.querySelector('#loop').checked)document.querySelector('#loop').click();document.querySelector('.replay-controls-row select').value='1';document.querySelector('.replay-controls-row select').dispatchEvent(new Event('change'));document.querySelector('#timeline').value=29900/30000;document.querySelector('#timeline').dispatchEvent(new Event('input'));document.querySelector('#play').click()",
-    );
-    await waitFor(
-      "Number(document.querySelector('#timeline').value)<2000/30000 && document.querySelector('#play').textContent==='Pause'",
-      "loop restarts and keeps playing",
-    );
-    await evaluate(
-      "document.querySelector('#loop').click();document.querySelector('#timeline').value=29900/30000;document.querySelector('#timeline').dispatchEvent(new Event('input'));document.querySelector('#play').click()",
-    );
-    await waitFor(
-      "Number(document.querySelector('#timeline').value)===1 && document.querySelector('#play').textContent==='Play'",
-      "disabling loop stops at the end",
-    );
-    assert.equal(
+    if (base === "/") {
+      await checkSpaceTour(cdp, evaluate);
+      await checkReplaySliderTravel(cdp, evaluate);
+      await evaluate("document.querySelector('#play').click()");
+      await waitFor(
+        "Number(document.querySelector('#timeline').value)>200/30000",
+        "virtual playback advances",
+      );
+      await evaluate("document.querySelector('#play').click()");
+      await evaluate("document.querySelector('#tour').click()");
+      const paused = await evaluate<number>(
+        "Number(document.querySelector('#timeline').value)",
+      );
+      await delay(200);
+      assert.equal(
+        await evaluate("Number(document.querySelector('#timeline').value)"),
+        paused,
+      );
       await evaluate(
-        "document.querySelector('#tour').getAttribute('aria-pressed')",
-      ),
-      "true",
-      "tour survives replay pause, seek, loop and end",
-    );
-    await evaluate("document.querySelector('#tour').click()");
+        "document.querySelector('#timeline').value=0.4;document.querySelector('#timeline').dispatchEvent(new Event('input'))",
+      );
+      assert.equal(
+        await evaluate("Number(document.querySelector('#timeline').value)"),
+        0.4,
+      );
+      await evaluate(
+        "document.querySelector('.replay-controls-row select').value='0.1';document.querySelector('.replay-controls-row select').dispatchEvent(new Event('change'));document.querySelector('#play').click()",
+      );
+      await delay(300);
+      const slow = await evaluate<number>(
+        "Number(document.querySelector('#timeline').value)",
+      );
+      assert.ok(
+        slow > 12000 / 30000 && slow < 12200 / 30000,
+        `slow playback advances on virtual clock: ${slow}`,
+      );
+      await evaluate(
+        "document.querySelector('#play').click();if(!document.querySelector('#loop').checked)document.querySelector('#loop').click();document.querySelector('.replay-controls-row select').value='1';document.querySelector('.replay-controls-row select').dispatchEvent(new Event('change'));document.querySelector('#timeline').value=29900/30000;document.querySelector('#timeline').dispatchEvent(new Event('input'));document.querySelector('#play').click()",
+      );
+      await waitFor(
+        "Number(document.querySelector('#timeline').value)<2000/30000 && document.querySelector('#play').textContent==='Pause'",
+        "loop restarts and keeps playing",
+      );
+      await evaluate(
+        "document.querySelector('#loop').click();document.querySelector('#timeline').value=29900/30000;document.querySelector('#timeline').dispatchEvent(new Event('input'));document.querySelector('#play').click()",
+      );
+      await waitFor(
+        "Number(document.querySelector('#timeline').value)===1 && document.querySelector('#play').textContent==='Play'",
+        "disabling loop stops at the end",
+      );
+      assert.equal(
+        await evaluate(
+          "document.querySelector('#tour').getAttribute('aria-pressed')",
+        ),
+        "true",
+        "tour survives replay pause, seek, loop and end",
+      );
+      await evaluate("document.querySelector('#tour').click()");
+    }
     const timeOrigin = await evaluate<number>("performance.timeOrigin");
     await cdp("Page.reload");
     await waitFor(
@@ -334,7 +338,7 @@ try {
     await checkSpaceTourUrl(cdp, evaluate, waitFor, url);
     assert.deepEqual(errors, []);
     console.log(
-      `Static SPACE replay passed at ${deploymentBase}: demo, refresh, seek, pause, slow playback, allowlisted IDs, zero API requests.`,
+      `Static SPACE replay passed at ${deploymentBase}: demo, refresh, allowlisted IDs, zero API requests.${base === "/" ? " Playback controls and responsive layout passed." : ""}`,
     );
   }
 } finally {

@@ -1,50 +1,58 @@
 #!/bin/bash
 set -euo pipefail
 
+suite=$1
+shift
+
 # All writes, including fixture builds, stay in the container.
 tar -C /source --exclude='./target' --exclude='./web/node_modules' \
-  --exclude='./web/dist' --exclude='./tests/targets/bin' \
+  --exclude='./web/dist' --exclude='./web/dist-replay' --exclude='./tests/targets/bin' \
   --exclude='./.venv-format' --exclude='./.aws' --exclude='./.codex' \
   --exclude='./.agents' -cf - . | tar -C /work -xf -
-git config --global --add safe.directory /work
-test -r /sys/kernel/btf/vmlinux || {
-  echo 'The host kernel must expose /sys/kernel/btf/vmlinux (CONFIG_DEBUG_INFO_BTF=y).' >&2
-  exit 1
-}
-bpftool version
 npm --prefix web ci
-npm --prefix web run build
+if [[ $suite != browser-replay ]]; then
+  git config --global --add safe.directory /work
+  test -r /sys/kernel/btf/vmlinux || {
+    echo 'The host kernel must expose /sys/kernel/btf/vmlinux (CONFIG_DEBUG_INFO_BTF=y).' >&2
+    exit 1
+  }
+  bpftool version
+  npm --prefix web run build
+fi
 
 # Keep test process inspection offline. Debuginfod tests use a loopback fixture.
 export DEBUGINFOD_URLS=
-suite=$1
-shift
 case "$suite" in
   ordinary)
-    npm --prefix web run build:replay
     cargo build --locked --all-targets
     cargo test --locked --no-run
     # Use nobody (UID/GID 65534) so root-launched tests exercise a user-owned helper.
     chown 65534:65534 target/debug/procinsh-privileged-helper
     setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep target/debug/procinsh-privileged-helper
     cargo test --locked
-    npm --prefix web test
+    if [[ ${1:-} != native ]]; then
+      npm --prefix web test
+    fi
     python3 tests/listen-policy.py
     ;;
   checks)
-    bash -n scripts/docker_test.sh scripts/docker/entrypoint.sh scripts/install_chromium.sh scripts/recording-vm/*.sh \
-      scripts/dev_run.sh users/akawashiro/scripts/{main_preview,release_preview}.sh
-    node --check scripts/chromium_load.mjs
-    node --check scripts/browser_workload.mjs
-    node --check web/scripts/browser-workload.mjs
-    npm --prefix web run format:check
-    cargo fmt --all --check
-    python3 scripts/format_c.py --check
+    if [[ ${1:-} != native ]]; then
+      bash -n scripts/docker_test.sh scripts/docker/entrypoint.sh scripts/install_chromium.sh scripts/recording-vm/*.sh \
+        scripts/dev_run.sh users/akawashiro/scripts/{main_preview,release_preview}.sh
+      node --check scripts/chromium_load.mjs
+      node --check scripts/browser_workload.mjs
+      node --check web/scripts/browser-workload.mjs
+      npm --prefix web run format:check
+      cargo fmt --all --check
+      python3 scripts/format_c.py --check
+    fi
     cargo clippy --locked --all-targets -- -D warnings
     RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' \
       cargo doc --locked --workspace --no-deps --document-private-items
-    npm --prefix web run docs
-    npm --prefix web run docs:architecture
+    if [[ ${1:-} != native ]]; then
+      npm --prefix web run docs
+      npm --prefix web run docs:architecture
+    fi
     python3 scripts/check_web_package.py
     ;;
   kernel)
@@ -128,7 +136,11 @@ PYTHON
     sh tests/targets/build.sh
     CHROMIUM=$(command -v chromium || command -v chromium-browser)
     export CHROMIUM
-    npm --prefix web run test:browser
+    if [[ ${1:-} == live ]]; then
+      npm --prefix web run test:browser:live
+    else
+      npm --prefix web run test:browser
+    fi
     ;;
   browser-replay)
     CHROMIUM=$(command -v chromium || command -v chromium-browser)
