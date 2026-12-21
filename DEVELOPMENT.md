@@ -963,14 +963,14 @@ bash scripts/docker_test.sh web src/space/process-layout.ts
 
 On hosts restricting Docker bridge DNS or outbound traffic, `bash scripts/docker_test.sh --network host` uses host networking for builds and execution. The default is bridge networking without exposing test ports on the host.
 
-`ordinary` builds all targets and runs every Rust test, Vitest, listen policy tests, and Vite development-server integration tests in containers with required capabilities. Rust tests do not use `#[ignore]`; normal `cargo test --locked` also runs perf, pidfd, and network namespace tests. `checks` verifies Rust/C/TypeScript formatting, Clippy, rustdoc, TypeDoc, TypeScript dependency graphs, and crate packaging. Every suite installs web dependencies, checks types, and builds.
+`ordinary` builds all targets and runs every Rust test, Vitest, listen policy tests, and Vite development-server integration tests in containers with required capabilities. Rust tests do not use `#[ignore]`; normal `cargo test --locked` also runs perf, pidfd, and network namespace tests. `checks` verifies Rust/C/TypeScript formatting, Clippy, rustdoc, TypeDoc, TypeScript dependency graphs, and crate packaging. Every suite installs web dependencies, checks types, and builds the web assets for its tests. The `ordinary native` variant runs all Rust and listen policy tests; `checks native` runs Clippy, rustdoc, and crate packaging. CI uses these variants on the additional distributions and arm64 to avoid repeating architecture-independent checks.
 
 Helper unit tests exercise native acquisition and the IPC service, without an HTTP router or presentation modules. HTTP contracts run through the production router and `MonitorClient`: scripted native IPC peers cover response contracts, and real helper subprocesses cover acquisition, session lifetimes and main-owned interpretation. OS process fixtures are shared through `src/test_support/`; acquired snapshots have the same representation in ordinary and test builds.
 
 
 `kernel` runs live CPU/IPC, file I/O, and signal eBPF tests. `rust` passes filters and test arguments such as `--nocapture` to `cargo test --locked -- <arguments>`. Rust tests always require an environment with observation permissions; missing permissions or features cause failure.
 
-The kernel needs BTF (`CONFIG_DEBUG_INFO_BTF=y` and `/sys/kernel/btf/vmlinux`), eBPF, perf, ptrace, network namespaces, pidfd_getfd, and the application's BPF hooks. Docker Desktop VM kernels, rootless Docker, user namespace remapping, and daemons with strong LSM restrictions may not provide the required access. `ordinary`, `kernel`, `rust`, and `browser` explicitly add `BPF`, `PERFMON`, `SYS_PTRACE`, `DAC_READ_SEARCH`, and `SYS_ADMIN`. Only `kernel` and `browser`, which verify live eBPF, use `--pid=host` to align BPF event PIDs with procfs PIDs. Every suite mounts kernel BTF read-only and retains Docker's default seccomp and AppArmor. Neither `--privileged` nor unrestricted profiles are used.
+The kernel needs BTF (`CONFIG_DEBUG_INFO_BTF=y` and `/sys/kernel/btf/vmlinux`), eBPF, perf, ptrace, network namespaces, pidfd_getfd, and the application's BPF hooks. Docker Desktop VM kernels, rootless Docker, user namespace remapping, and daemons with strong LSM restrictions may not provide the required access. `ordinary`, `kernel`, `rust`, and `browser` explicitly add `BPF`, `PERFMON`, `SYS_PTRACE`, `DAC_READ_SEARCH`, and `SYS_ADMIN`. Only `kernel` and `browser`, which verify live eBPF, use `--pid=host` to align BPF event PIDs with procfs PIDs. Suites building the native application mount kernel BTF read-only. The static `browser-replay` suite requires only Node.js and Chromium. All suites retain Docker's default seccomp and AppArmor. Neither `--privileged` nor unrestricted profiles are used.
 
 The checkout is mounted read-only and source copied to `/work` inside the container. Fixtures and web output operate on that copy. Rust build caches use per-distro Docker volumes named `procinsh-test-target-*`; dependencies use `procinsh-test-registry`. No root-owned output is written to the checkout. Suites for the same distro share build caches and must run sequentially. Caches survive container exit; remove them with `docker volume rm <volume-name>` when no longer needed.
 
@@ -1055,7 +1055,7 @@ npm --prefix web run docs:architecture
 
 Open generated output at `target/doc/typescript-architecture/index.html`.
 
-CI uses the same `bash scripts/docker_test.sh` entry point. An Ubuntu 24.04, Ubuntu 26.04, and Fedora 44 matrix runs `ordinary` with `fail-fast: false` to show each result. Separate Ubuntu 24.04 jobs run `checks` and `kernel`. Distro containers share the runner's kernel/BTF and verify userspace differences, not distribution-specific kernels.
+CI uses the same `bash scripts/docker_test.sh` entry point. An Ubuntu 24.04, Ubuntu 26.04, and Fedora 44 matrix runs all Rust and listen policy tests with `fail-fast: false` to show each result. Ubuntu 24.04 x86-64 also runs Vitest and the complete `checks` suite. Arm64 runs the native `checks` and `ordinary` variants. Separate Ubuntu 24.04 jobs on both architectures run `kernel`. Distro containers share the runner's kernel/BTF and verify userspace differences, not distribution-specific kernels.
 
 Rust tests cover identities, SSE, procfs, PID reuse, memory reading, perf samples, symbols, HTTP, system-wide structure, and aggregation. Live perf fixtures verify known R12–R15 values, recursion/stack size limits, initial/periodic ptrace while sleeping and transition to perf, PIE/non-PIE/shared libraries with omitted frame pointers, multiple TIDs, churn, and target exit.
 
@@ -1063,9 +1063,11 @@ Rust tests cover identities, SSE, procfs, PID reuse, memory reading, perf sample
 
 ```sh
 bash scripts/docker_test.sh browser
+bash scripts/docker_test.sh browser live
+bash scripts/docker_test.sh browser-replay
 ```
 
-Docker images include native Chromium packages on Ubuntu and Fedora. `browser` verifies process details and SPACE inside containers. Browsers use temporary profiles and are cleaned up with test servers on exit. SPACE builds the test web fixture through [vite.browser-test.config.ts](web/vite.browser-test.config.ts), embeds it in the Cargo binary, then runs it. Generated files stay inside the container.
+The browser Docker images install native Chromium packages on Ubuntu and Fedora. `browser` verifies process details, live SPACE and standalone replay inside containers. CI runs `browser live` and `browser-replay` in separate jobs on both architectures. `browser-replay` builds and serves the standalone output at three deployment prefixes, exercising playback controls and responsive layout at the root and checking recording loading, navigation and asset requests at each prefix. Browsers use temporary profiles and are cleaned up with test servers on exit. Live SPACE builds the test web fixture through [vite.browser-test.config.ts](web/vite.browser-test.config.ts), embeds it in the Cargo binary, then runs it. Generated files stay inside the container.
 
 ### Generating communication/IPC load with Chromium
 
