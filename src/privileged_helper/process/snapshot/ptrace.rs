@@ -110,7 +110,7 @@ pub(super) fn capture_thread_snapshot(tid: i32, maps: &[MemoryMap]) -> Result<Ra
     let values = read_registers(tid)?;
     let sp = sp_register_set(&values);
     let stack = match maps.iter().find(|map| memory_map_contains(map, sp)) {
-        _ if memory::privacy_enabled() => Vec::new(),
+        _ if crate::privileged_helper::privacy::privacy_enabled() => Vec::new(),
         Some(map) => memory::read_process_memory(tid, sp, (map.end - sp).min(16 * 1024) as usize)?,
         None => Vec::new(),
     };

@@ -1,38 +1,24 @@
-//! Read bounded target-process memory and manage the acquisition privacy flag.
+//! Read bounded target-process memory.
 //!
 //! # Interface
 //!
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`acquire_instruction_window`] | `pub(in crate::privileged_helper)` | `fn acquire_instruction_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`Result`]`<`[`InstructionWindow`]`>` |
-//! | [`enable_privacy`] | `pub(in crate::privileged_helper)` | `fn enable_privacy()` |
-//! | [`privacy_enabled`] | `pub(in crate::privileged_helper)` | `fn privacy_enabled() -> bool` |
 //! | [`read_process_memory`] | `pub(super)` | `fn read_process_memory(pid: i32, address: u64, length: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
 //! | [`read_preceding_instruction_bytes`] | `pub(super)` | `fn read_preceding_instruction_bytes(pid: i32, mapping_start: u64, address: u64) -> `[`Vec`]`<u8>` |
 
 use super::{
     maps::read_maps, permission_help, procfs::read_executable_header, validate_process_id,
 };
-use crate::ipc::{
-    model::memory::memory_map_contains,
-    schema::{DISASSEMBLY_RADIUS, FRAME_CONTEXT_INSTRUCTIONS, InstructionWindow, ProcessId},
+use crate::ipc::schema::{
+    DISASSEMBLY_RADIUS, FRAME_CONTEXT_INSTRUCTIONS, InstructionWindow, ProcessId,
 };
+use crate::privileged_helper::privacy::privacy_enabled;
 use anyhow::{Result, bail, ensure};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 const WINDOW_SIZE: u64 = 15 * (DISASSEMBLY_RADIUS as u64 + 1);
 const MAX_READ: usize = 65536;
-
-/// Set once at startup by `--privacy`: no process memory or environment is read.
-static PRIVACY: AtomicBool = AtomicBool::new(false);
-
-pub(in crate::privileged_helper) fn enable_privacy() {
-    PRIVACY.store(true, Ordering::Relaxed);
-}
-
-pub(in crate::privileged_helper) fn privacy_enabled() -> bool {
-    PRIVACY.load(Ordering::Relaxed)
-}
 
 /// Read memory through a kernel task ID, including a non-leader thread TID.
 /// Callers validate the containing process identity around acquisition.
@@ -120,12 +106,7 @@ pub(in crate::privileged_helper) fn acquire_instruction_window(
     };
     let current_maps = read_maps(id);
     validate_process_id(id)?;
-    ensure!(
-        current_maps?
-            .iter()
-            .any(|current| memory_map_contains(current, address) && *current == map),
-        "Memory mapping changed."
-    );
+    ensure!(current_maps?.contains(&map), "Memory mapping changed.");
     let bytes = bytes?;
     ensure!(!bytes.is_empty(), "No process memory could be read.");
     Ok(InstructionWindow {

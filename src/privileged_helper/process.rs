@@ -10,8 +10,6 @@
 //! | [`ProcessMonitor`] | `pub(super)` | `struct ProcessMonitor` |
 //! | [`collect_processes`] | `pub(super)` | `fn collect_processes() -> `[`Result`](anyhow::Result)`<`[`Vec`]`<`[`ProcessSummary`](crate::ipc::acquisition::ProcessSummary)`>>` |
 //! | [`validate_process_id`](fn@validate_process_id) | `pub(super)` | `fn validate_process_id(id: `[`ProcessId`]`) -> `[`Result`](anyhow::Result)`<()>` |
-//! | [`enable_privacy`] | `pub(super)` | `fn enable_privacy()` |
-//! | [`privacy_enabled`] | `pub(super)` | `fn privacy_enabled() -> bool` |
 //! | [`SubscribeError`] | `pub(super)` | `enum SubscribeError` |
 //! | [`collect_file_descriptors`] | `pub(super)` | `fn collect_file_descriptors( id: `[`ProcessId`]`, ) -> `[`Result`](anyhow::Result)`<`[`crate::ipc::descriptors::FileDescriptors`]`>` |
 //! | [`collect_memory_maps`] | `pub(super)` | `fn collect_memory_maps(id: `[`ProcessId`]`) -> `[`Result`](anyhow::Result)`<`[`MemoryMaps`](crate::ipc::acquisition::MemoryMaps)`>` |
@@ -59,7 +57,7 @@ mod validate_process_id;
 use crate::ipc::schema::ProcessId;
 use collect_process::collect_process_summary;
 pub(super) use collect_process::collect_processes;
-pub(super) use memory::{acquire_instruction_window, enable_privacy, privacy_enabled};
+pub(super) use memory::acquire_instruction_window;
 #[cfg(test)]
 pub(super) use validate_process_id::read_process_id;
 pub(super) use validate_process_id::validate_process_id;
