@@ -2,15 +2,11 @@ import type { ProcessDisassembly, Target } from "../shared/api-types.js";
 import { api, errorMessage } from "../shared/api.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { query, same } from "../shared/navigation.js";
-import { rangeAt, sameMapping, type MemoryBand } from "./address-space.js";
+import { hex, rangeAt, sameMapping, type MemoryBand } from "./address-space.js";
 import {
   focusedInstructionRows,
   type InstructionFocus,
 } from "./instructions.js";
-
-export const hex = (address: bigint) => "0x" + address.toString(16);
-export const mapName = ({ map }: MemoryBand) =>
-  map.pathname?.split("/").pop() || "[anonymous]";
 
 // A pinned caller owns one instruction request. Mapping selection and live
 // observations never trigger a memory read.
@@ -23,7 +19,6 @@ export function createFrameInspector(
   let maps: readonly MemoryBand[] = [];
   let selected: MemoryBand | undefined;
   let frame: (InstructionFocus & { index: number }) | undefined;
-  let sp: bigint | null = null;
 
   function close() {
     if (!frame) return;
@@ -86,17 +81,7 @@ export function createFrameInspector(
     changed();
   }
 
-  function escape(event: KeyboardEvent) {
-    if (event.key === "Escape" && !document.querySelector(":popover-open"))
-      close();
-  }
-  document.addEventListener("keydown", escape);
-
-  function update(
-    next: Target | undefined,
-    bands: readonly MemoryBand[],
-    tid: number | undefined,
-  ) {
+  function update(next: Target | undefined, bands: readonly MemoryBand[]) {
     if (target && next && !same(target.summary.identity, next.summary.identity))
       close();
     target = next;
@@ -108,11 +93,6 @@ export function createFrameInspector(
       }
     }
     if (!target || target.exited) close();
-    sp = parseAddress(
-      target?.live_samples
-        .find((s) => s.tid === tid)
-        ?.registers.find((r) => r.role === "sp")?.value,
-    );
   }
   return {
     inspect,
@@ -120,13 +100,6 @@ export function createFrameInspector(
     close,
     get frame() {
       return frame;
-    },
-    get stackPointer() {
-      return sp;
-    },
-    dispose() {
-      close();
-      document.removeEventListener("keydown", escape);
     },
   };
 }

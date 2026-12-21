@@ -1,7 +1,7 @@
 // The stack and its single instruction block share a plane beside the address overview.
 import * as THREE from "three";
 import type { ProcessSceneSample, Target } from "../shared/api-types.js";
-import { createFrameInspector } from "./memory.js";
+import { createFrameInspector } from "./frame-inspector.js";
 import { createInstructionBlock } from "./instruction-block.js";
 import { createThreadColumn } from "./thread-cards.js";
 import { createTower } from "./tower.js";
@@ -10,6 +10,7 @@ import { layoutMemory, type MemoryBand } from "./address-space.js";
 import {
   sampledInstructions,
   sampledPC,
+  sampledSP,
   type InstructionFocus,
 } from "./instructions.js";
 
@@ -20,6 +21,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
   let selectedTid: number | undefined;
   let pressedFrame: number | undefined;
   let live: InstructionFocus = { rows: [], message: "" };
+  let sp: bigint | null = null;
   let latestTarget: Target | undefined;
   let yaw = 0;
   let pitch = 0;
@@ -95,7 +97,15 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     }
     dirty = true;
   }
+  function escape(event: KeyboardEvent) {
+    if (event.key === "Escape" && !document.querySelector(":popover-open"))
+      inspector.close();
+  }
+  document.addEventListener("keydown", escape);
+
   function selectThread(tid: number | undefined) {
+    const sample = latestTarget?.live_samples.find((s) => s.tid === tid);
+    sp = sampledSP(sample);
     // A new observation must not change the address under a finger between
     // pointerdown and click. Mapping checks and exit handling still run.
     if (
@@ -103,17 +113,16 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       tid === selectedTid &&
       !latestTarget?.exited
     ) {
-      inspector.update(latestTarget, bands, tid);
+      inspector.update(latestTarget, bands);
       return;
     }
     if (tid !== selectedTid && inspector.frame) inspector.close();
     if (selectedTid !== tid) revealThread = true;
     selectedTid = tid;
-    const sample = latestTarget?.live_samples.find((s) => s.tid === tid);
     live = sampledInstructions(bands, sample);
     if (!live.rows.length && latestTarget?.exited)
       live.message = "No recorded instructions";
-    inspector.update(latestTarget, bands, tid);
+    inspector.update(latestTarget, bands);
     refreshFocus();
   }
   function focus(tid = selectedTid) {
@@ -286,7 +295,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       : undefined;
     tower.annotate(yaw, pitch, {
       pc: live.address,
-      sp: inspector.stackPointer,
+      sp,
       selection: frame?.address,
       destination,
       frameIndex: frame?.index,
@@ -551,7 +560,8 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
     showPick(undefined);
     bands = [];
     selectedTid = undefined;
-    inspector.update(undefined, bands, undefined);
+    sp = null;
+    inspector.update(undefined, bands);
     dirty = true;
   }
   return {
@@ -566,7 +576,7 @@ export function createProcessScene(host: HTMLElement, remote: string | null) {
       host.removeEventListener("keydown", keyMap);
       cancelAnimationFrame(frame);
       resize.disconnect();
-      inspector.dispose();
+      document.removeEventListener("keydown", escape);
       stackList.onscroll = null;
       tower.dispose();
       labels.remove();

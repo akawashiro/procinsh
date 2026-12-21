@@ -4,7 +4,6 @@ import type {
   DeviceHandle,
   HardwareDevice,
   HardwarePath,
-  PcieLink,
 } from "../shared/api-types.js";
 import type { Position } from "./types.js";
 
@@ -16,10 +15,6 @@ export const HARDWARE_ROW = 3.5;
 export const HARDWARE_COLUMN = 4.8;
 /** Half the distance kept between node and process centers: 2.2 wide boxes and an aisle. */
 const CLEARANCE = 1.35;
-
-/** Usable bandwidth in GB/s after line encoding. */
-export const pcieBandwidth = (link: PcieLink) =>
-  (link.speed_gts * (link.speed_gts <= 5 ? 0.8 : 128 / 130) * link.width) / 8;
 
 /**
  * Lays out PCIe trees to the left (-x) of `anchor`, the init process (systemd):

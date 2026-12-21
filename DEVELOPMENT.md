@@ -183,7 +183,7 @@ The process detail and SPACE pages have separate HTML and TypeScript entry point
 | [process/activity.ts](web/src/process/activity.ts), [process/activity-mesh.ts](web/src/process/activity-mesh.ts) | Bounded mapping history, sampling coverage and instanced activity marks |
 | [process/thread-cards.ts](web/src/process/thread-cards.ts) | Thread selection, names, IDs and sampling diagnostics |
 | [process/call-stack.ts](web/src/process/call-stack.ts) | Stack frame selection, source locations and inline callers |
-| [process/memory.ts](web/src/process/memory.ts) | Pinned caller instructions, identity checks and read cancellation |
+| [process/frame-inspector.ts](web/src/process/frame-inspector.ts) | Pinned caller instructions, identity checks and read cancellation |
 | [process/address-space.ts](web/src/process/address-space.ts) | Virtual address mapping and compressed tower layout |
 | [space/index.html](web/space/index.html), [space/style.css](web/src/space/style.css), [space/app.ts](web/src/space/app.ts) | `/` and `/space` HTML/CSS and startup; `app.ts` connects data, scene, and interaction components; Vite bundles `space/app.ts` |
 | [space/types.ts](web/src/space/types.ts), [space/contracts.ts](web/src/space/contracts.ts) | Shared layout/activity/selection/rendering data types and component input/callback contracts |

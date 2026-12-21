@@ -137,7 +137,7 @@ export namespace Display {
   }
 }
 
-export const num = (v: number | null | undefined, digits = 1) =>
+const num = (v: number | null | undefined, digits = 1) =>
   v == null
     ? "N/A"
     : v.toLocaleString("en-US", { maximumFractionDigits: digits });

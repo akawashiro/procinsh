@@ -9,7 +9,7 @@ import type {
 } from "../shared/api-types.js";
 import type { Position, RdmaDevice, RdmaGroup, RdmaLink } from "./types.js";
 
-export const RDMA_DEVICE_PREFIX = "rdma-device:";
+const RDMA_DEVICE_PREFIX = "rdma-device:";
 const GROUP_PREFIX = "rdma-group:";
 
 /** SMI and GSI are per-port management QPs of ib_core; they carry no connection. */
@@ -22,7 +22,7 @@ export const rdmaDeviceId = (device: string, host?: string) =>
   `${RDMA_DEVICE_PREFIX}${host === undefined ? "" : `${host}@`}${device}`;
 
 /** A live owning process anchors a QP to its hull; any other QP to its device. */
-export function rdmaAnchor(endpoint: RdmaEndpoint, live: ReadonlySet<string>) {
+function rdmaAnchor(endpoint: RdmaEndpoint, live: ReadonlySet<string>) {
   const owner = endpoint.owner;
   return owner.kind === "process" && live.has(key(owner.process_id))
     ? key(owner.process_id)
@@ -36,7 +36,7 @@ export function rdmaOwnerLabel(owner: RdmaEndpointOwner) {
 }
 
 /** The consumer of a QP; a kernel CM consumer such as rpcrdma is more specific. */
-export function rdmaConsumer(relation: RdmaRelation) {
+function rdmaConsumer(relation: RdmaRelation) {
   const cm = relation.cm?.owner;
   return rdmaOwnerLabel(
     cm && cm.kind === "kernel" ? cm : relation.endpoint.owner,
@@ -44,7 +44,7 @@ export function rdmaConsumer(relation: RdmaRelation) {
 }
 
 /** The remote address of an unpaired QP, or null when only its QPN is known. */
-export function rdmaRemoteLabel(relation: RdmaRelation) {
+function rdmaRemoteLabel(relation: RdmaRelation) {
   const destination = relation.cm?.destination;
   if (destination?.kind === "inet")
     return relation.remote_hostname

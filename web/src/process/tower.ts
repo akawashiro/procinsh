@@ -13,11 +13,12 @@ import {
   addressAtFraction,
   historyMs,
   mappingDescription,
+  hex,
+  mapName,
   rangeAt,
   sameMapping,
   type MemoryBand,
 } from "./address-space.js";
-import { hex, mapName } from "./memory.js";
 import { createPagePlot } from "./page-plot.js";
 import { maxDots } from "./page-history.js";
 

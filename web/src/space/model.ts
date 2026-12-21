@@ -52,7 +52,7 @@ export const socketOwnerKey = (
   endpoint: Pick<FdEndpoint, "process_id" | "resource">,
 ) => JSON.stringify([key(endpoint.process_id), ipcKey(endpoint.resource)]);
 
-export function userColor(uid: number | null | undefined) {
+function userColor(uid: number | null | undefined) {
   if (uid === null || uid === undefined) return "#889299";
   let hash = Number(uid) >>> 0;
   hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
