@@ -101,27 +101,21 @@ fn scripted_helper(
                         ))),
                     })
                 }
-                MonitorRequest::ProcessMemory {
-                    id,
-                    address,
-                    instruction_context,
-                    ..
-                } => {
+                MonitorRequest::ProcessDisassembly { id, address, .. } => {
                     let mut header = [0; 20];
                     header[..6].copy_from_slice(b"\x7fELF\x02\x01");
                     header[18..].copy_from_slice(&62u16.to_le_bytes());
-                    let bytes = if instruction_context {
+                    let bytes = if host == "hub" {
                         vec![0xc9, 0xc3]
                     } else {
-                        host.as_bytes().to_vec()
+                        vec![0x90, 0xc3]
                     };
-                    Ok(MonitorResponse::MemoryWindow(MemoryWindow {
+                    Ok(MonitorResponse::InstructionWindow(InstructionWindow {
                         process_id: id,
                         address,
                         requested_length: bytes.len() as u16,
-                        executable: instruction_context,
-                        executable_header: instruction_context.then_some(header),
-                        preceding_bytes: vec![0x90; usize::from(instruction_context)],
+                        executable_header: Some(header),
+                        preceding_bytes: vec![0x90],
                         bytes,
                     }))
                 }
@@ -347,23 +341,19 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
         StatusCode::BAD_REQUEST
     );
 
-    for (host, expected) in [("hub", b"hub".as_slice()), ("agent-a", b"agent".as_slice())] {
+    for (host, expected) in [("hub", "leave"), ("agent-a", "nop")] {
         let path = format!(
-            "/api/processes/memory?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"
+            "/api/processes/disassembly?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"
         );
-        let (status, memory) = decode_sse_json(&app, &path).await;
+        let (status, context) = decode_sse_json(&app, &path).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(memory["bytes"], json!(expected));
-        assert_eq!(memory["address"], "0x0000000000001234");
-        assert_eq!(memory["previous_instructions"], json!([]));
-        let (status, context) =
-            decode_sse_json(&app, &format!("{path}&instruction_context=true")).await;
-        assert_eq!(status, StatusCode::OK);
+        assert!(context.get("bytes").is_none());
+        assert_eq!(context["address"], "0x0000000000001234");
         assert_eq!(
             context["previous_instructions"][0]["address"],
             "0x0000000000001233"
         );
-        assert_eq!(context["instructions"][0]["text"], "leave");
+        assert_eq!(context["instructions"][0]["text"], expected);
     }
 
     // Process events stream from the agent; leaving closes the agent's session.

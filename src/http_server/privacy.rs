@@ -228,7 +228,7 @@ pub(super) fn scrub_response(response: &mut MonitorResponse) {
         return;
     };
     let event = match response {
-        MonitorResponse::MemoryWindow(value) => {
+        MonitorResponse::InstructionWindow(value) => {
             *value = Value::Null;
             return;
         }

@@ -141,7 +141,7 @@ async fn run_agent_session(
             kernel: info.kernel.clone(),
             arch: info.arch.clone(),
             token: token.map(str::to_owned),
-            process_memory: true,
+            process_disassembly: true,
         },
     )
     .await?;
@@ -183,16 +183,13 @@ async fn run_agent_session(
                     let Some(message) = message else { return Ok(()) };
                     last_message = Instant::now();
                     match message? {
-                        Message::Request { id, request, process_scene, instruction_context } => {
-                            let mut request = match request {
+                        Message::Request { id, request, process_scene } => {
+                            let request = match request {
                                 MonitorRequest::ObserveProcess { id } if process_scene => {
                                     MonitorRequest::ObserveProcessScene { id }
                                 }
                                 request => request,
                             };
-                            if let MonitorRequest::ProcessMemory { instruction_context: flag, .. } = &mut request {
-                                *flag = instruction_context;
-                            }
                             let permit = permits
                                 .clone()
                                 .try_acquire_owned()

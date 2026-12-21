@@ -146,10 +146,10 @@ def check_listen_policy():
             assert request(address, f"localhost:{port}") == 200
             assert request(address, f"evil.test:{port}") == 403
 
-    memory = ("/api/processes/memory?pid=1&start_time_ticks=1"
+    disassembly = ("/api/processes/disassembly?pid=1&start_time_ticks=1"
               "&mapping_start=0x1000&mapping_end=0x2000&address=0x1000")
     with running_server("127.0.0.1:0", privacy=True) as address:
-        assert request(address, address, memory) == 403
+        assert request(address, address, disassembly) == 403
         check_private_scene(address)
 
 

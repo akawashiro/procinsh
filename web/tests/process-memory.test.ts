@@ -11,7 +11,7 @@ import {
 import { createFrameInspector } from "../src/process/memory.js";
 import { createThreadColumn } from "../src/process/thread-cards.js";
 import { overviewBands } from "../src/process/tower.js";
-import type { ProcessMemoryWindow } from "../src/shared/api-types.js";
+import type { ProcessDisassembly } from "../src/shared/api-types.js";
 import {
   memoryMap,
   processObservation,
@@ -21,14 +21,16 @@ import {
 } from "./support/fixtures.js";
 
 const target = targetInfo();
-const mapping = { ...memoryMap(), rss_bytes: 2048, pss_bytes: null };
+const mapping = {
+  ...memoryMap({ executable: true }),
+  rss_bytes: 2048,
+  pss_bytes: null,
+};
 const bands = layoutMemory([mapping]);
-const sample: ProcessMemoryWindow = {
+const sample: ProcessDisassembly = {
   process_id: target.summary.identity,
   address: "0x1000",
-  bytes: [0x41, 0, 0x7e, 255],
-  requested_length: 8,
-  executable: false,
+  previous_instructions: [],
   architecture: null,
   instructions: [],
   read_error: "Partial read",
@@ -159,8 +161,6 @@ test("a pinned caller has four instructions on either side of the return address
     Response.json({
       ...sample,
       address: "0x1010",
-      executable: true,
-      bytes: [0xc9, ...Array(10).fill(0x90)],
       previous_instructions: [
         ...Array.from({ length: 10 }, (_, i) => nop(0x1001 + i)),
         { address: "0x100b", bytes: [0xe8, 0, 0, 0, 0], text: "call 0x1010" },
@@ -174,7 +174,7 @@ test("a pinned caller has four instructions on either side of the return address
   await inspector.inspect(0x1010n, 1);
   const query = new URL(String(fetch.mock.calls[0][0]), "http://localhost")
     .searchParams;
-  expect(query.get("instruction_context")).toBe("true");
+  expect(query.has("instruction_context")).toBe(false);
   expect(query.get("address")).toBe("0x1010");
   expect(inspector.frame?.rows).toHaveLength(9);
   expect(inspector.frame?.rows[3]).toEqual({
@@ -196,7 +196,6 @@ test("late caller reads cannot replace a newer selection or the live block", asy
     Response.json({
       ...sample,
       address,
-      executable: true,
       read_error: null,
       instructions: [{ address, bytes: [0x41], text: "first instruction" }],
     });
@@ -228,12 +227,19 @@ test("late caller reads cannot replace a newer selection or the live block", asy
   inspector.dispose();
 });
 
-test("only an explicit readable selection fetches memory and late results cannot replace it", async () => {
+test("only an explicit readable executable selection fetches disassembly and late results cannot replace it", async () => {
   const { inspector, fetch } = setup();
   await inspector.inspect(0x2000n, 1);
   inspector.update(target, layoutMemory([{ ...mapping, readable: false }]), 1);
   await inspector.inspect(0x1000n, 1);
   expect(inspector.frame?.message).toMatch(/not readable/);
+  inspector.update(
+    target,
+    layoutMemory([{ ...mapping, executable: false }]),
+    1,
+  );
+  await inspector.inspect(0x1000n, 1);
+  expect(inspector.frame?.message).toMatch(/not executable/);
   inspector.update(target, bands, 1);
   expect(fetch).not.toHaveBeenCalled();
   let finish!: (r: Response) => void;
@@ -256,7 +262,6 @@ test("only an explicit readable selection fetches memory and late results cannot
     mapping_start: "0x1000",
     mapping_end: "0x2000",
     address: "0x1001",
-    instruction_context: "true",
   });
   expect(options?.cache).toBe("no-store");
   expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
@@ -271,7 +276,7 @@ test("only an explicit readable selection fetches memory and late results cannot
   inspector.dispose();
 });
 
-test("reject mismatched memory, clear the selected caller on exit and never read an exited process", async () => {
+test("reject mismatched disassembly, clear the selected caller on exit and never read an exited process", async () => {
   const { inspector, fetch } = setup();
   fetch
     .mockResolvedValueOnce(

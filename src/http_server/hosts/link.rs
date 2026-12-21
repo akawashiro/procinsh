@@ -5,7 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`AgentLink`] | `pub(in crate::http_server)` | `struct AgentLink` |
-//! | [`create_agent_link`] | `pub(super)` | `fn create_agent_link(process_memory: bool) -> (`[`AgentLink`]`, `[`mpsc::Receiver`]`<`[`Message`]`>)` |
+//! | [`create_agent_link`] | `pub(super)` | `fn create_agent_link(process_disassembly: bool) -> (`[`AgentLink`]`, `[`mpsc::Receiver`]`<`[`Message`]`>)` |
 //! | [`request_agent_link`] | `pub(in crate::http_server)` | `async fn request_agent_link( state: &`[`AgentLink`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`MonitorResponse`]`>` |
 //! | [`close_session_agent_link`] | `pub(in crate::http_server)` | `fn close_session_agent_link(state: &`[`AgentLink`]`, session: u64)` |
 //! | [`send_agent_link`] | `pub(super)` | `fn send_agent_link(state: &`[`AgentLink`]`, message: `[`Message`]`) -> `[`Result`]`<()>` |
@@ -35,7 +35,7 @@ const PENDING_LIMIT: usize = 64;
 const REQUEST_TIMEOUT: Duration = TIMEOUT.saturating_add(Duration::from_secs(5));
 
 pub(in crate::http_server) struct AgentLink {
-    process_memory: bool,
+    process_disassembly: bool,
     outgoing: mpsc::Sender<Message>,
     /// `None` once the link has closed; dropping the senders fails every waiter.
     pending: Mutex<Option<HashMap<u64, oneshot::Sender<AgentResponse>>>>,
@@ -43,10 +43,10 @@ pub(in crate::http_server) struct AgentLink {
 }
 
 /// A link whose messages for the agent are read from the returned receiver.
-pub(super) fn create_agent_link(process_memory: bool) -> (AgentLink, mpsc::Receiver<Message>) {
+pub(super) fn create_agent_link(process_disassembly: bool) -> (AgentLink, mpsc::Receiver<Message>) {
     let (outgoing, receiver) = mpsc::channel(PENDING_LIMIT + 8);
     let link = AgentLink {
-        process_memory,
+        process_disassembly,
         outgoing,
         pending: Mutex::new(Some(HashMap::new())),
         next: AtomicU64::new(0),
@@ -58,8 +58,8 @@ pub(in crate::http_server) async fn request_agent_link(
     state: &AgentLink,
     request: MonitorRequest,
 ) -> Result<MonitorResponse> {
-    if matches!(&request, MonitorRequest::ProcessMemory { .. }) && !state.process_memory {
-        bail!("This agent does not support process memory inspection.");
+    if matches!(&request, MonitorRequest::ProcessDisassembly { .. }) && !state.process_disassembly {
+        bail!("This agent does not support process disassembly.");
     }
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (reply, received) = oneshot::channel();
@@ -71,25 +71,17 @@ pub(in crate::http_server) async fn request_agent_link(
         }
         pending.insert(id, reply);
     }
-    // Older agents ignore the flags and serve full observations and forward-only windows.
+    // Older agents ignore the scene flag and serve full observations.
     let (request, process_scene) = match request {
         MonitorRequest::ObserveProcessScene { id } => (MonitorRequest::ObserveProcess { id }, true),
         request => (request, false),
     };
-    let instruction_context = matches!(
-        &request,
-        MonitorRequest::ProcessMemory {
-            instruction_context: true,
-            ..
-        }
-    );
     if state
         .outgoing
         .try_send(Message::Request {
             id,
             request,
             process_scene,
-            instruction_context,
         })
         .is_err()
     {
@@ -113,7 +105,6 @@ pub(in crate::http_server) fn close_session_agent_link(state: &AgentLink, sessio
         id,
         request: MonitorRequest::Close { session },
         process_scene: false,
-        instruction_context: false,
     });
 }
 
@@ -154,11 +145,11 @@ mod tests {
     use {super::*, serde_json::json};
 
     #[tokio::test]
-    async fn legacy_agent_does_not_receive_memory_requests() {
+    async fn legacy_agent_does_not_receive_disassembly_requests() {
         let (link, mut outgoing) = create_agent_link(false);
         let error = request_agent_link(
             &link,
-            MonitorRequest::ProcessMemory {
+            MonitorRequest::ProcessDisassembly {
                 id: crate::ipc::schema::ProcessId {
                     pid: 1,
                     start_time_ticks: 1,
@@ -166,7 +157,6 @@ mod tests {
                 mapping_start: 0x1000,
                 mapping_end: 0x2000,
                 address: 0x1000,
-                instruction_context: true,
             },
         )
         .await
@@ -191,7 +181,6 @@ mod tests {
             id,
             request: MonitorRequest::Processes,
             process_scene: false,
-            instruction_context: false,
         }) = outgoing.recv().await
         else {
             panic!("request expected");

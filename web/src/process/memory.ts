@@ -1,4 +1,4 @@
-import type { ProcessMemoryWindow, Target } from "../shared/api-types.js";
+import type { ProcessDisassembly, Target } from "../shared/api-types.js";
 import { api, errorMessage } from "../shared/api.js";
 import { parseAddress } from "../shared/memory-layout.js";
 import { query, same } from "../shared/navigation.js";
@@ -40,48 +40,45 @@ export function createFrameInspector(
     if (!band) return;
     controller?.abort();
     selected = band;
+    const unavailable = !band.map.readable
+      ? "This mapping is not readable."
+      : !band.map.executable
+        ? "This mapping is not executable."
+        : "";
     frame = {
       index,
       address: value,
       rows: [],
-      message: band.map.readable
-        ? "Reading instructions…"
-        : "This mapping is not readable.",
+      message: unavailable || "Reading instructions…",
     };
     changed();
-    if (!band.map.readable) return;
+    if (unavailable) return;
 
     const id = target.summary.identity;
     const params = new URLSearchParams({
       mapping_start: hex(band.start),
       mapping_end: hex(band.end),
       address: hex(value),
-      instruction_context: "true",
     });
     controller = new AbortController();
     const { signal } = controller;
     try {
-      const result = await api<ProcessMemoryWindow>(
-        `/api/processes/memory?${query(id, remote)}&${params}`,
+      const result = await api<ProcessDisassembly>(
+        `/api/processes/disassembly?${query(id, remote)}&${params}`,
         { signal },
       );
       if (signal.aborted) return;
       if (
         !same(result.process_id, id) ||
-        parseAddress(result.address) !== value ||
-        value + BigInt(result.bytes.length) > band.end
+        parseAddress(result.address) !== value
       )
-        throw Error("Memory response does not match the selection.");
-      frame.rows = result.executable
-        ? focusedInstructionRows(result, band)
-        : [];
+        throw Error("Disassembly does not match the selection.");
+      frame.rows = focusedInstructionRows(result, band);
       frame.message = frame.rows.length
         ? ""
         : result.read_error ||
           result.decode_error ||
-          (result.executable
-            ? "No instructions at this address"
-            : "This mapping is not executable");
+          "No instructions at this address";
     } catch (error) {
       if (signal.aborted) return;
       frame.message = errorMessage(error);

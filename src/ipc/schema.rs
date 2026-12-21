@@ -1,5 +1,5 @@
 //! Closed monitor operations and structured replies. Requests select a live
-//! readable mapping and a bounded memory window or a specific monitoring operation.
+//! executable mapping and an instruction address or a specific monitoring operation.
 //! Mapped ELF requests select an existing executable mapping by its start address;
 //! the helper independently verifies the process, mapped file identity and file ranges.
 //!
@@ -19,13 +19,14 @@
 //! | [`MAX_RESPONSE`] | `pub(crate)` | `const MAX_RESPONSE: usize` |
 //! | [`TIMEOUT`] | `pub(crate)` | `const TIMEOUT: Duration` |
 //! | [`SESSION_LEASE`] | `pub(crate)` | `const SESSION_LEASE: Duration` |
+//! | [`DISASSEMBLY_RADIUS`] | `pub(crate)` | `const DISASSEMBLY_RADIUS: usize` |
 //! | [`FRAME_CONTEXT_INSTRUCTIONS`] | `pub(crate)` | `const FRAME_CONTEXT_INSTRUCTIONS: usize` |
 //! | [`ProcessResource`] | `pub(crate)` | `enum ProcessResource` |
 //! | [`MonitorRequest`] | `pub(crate)` | `enum MonitorRequest` |
 //! | [`MonitorEvent`] | `pub(crate)` | `enum MonitorEvent` |
 //! | [`MonitorResponse`] | `pub(crate)` | `enum MonitorResponse` |
 //! | [`WireResponse`] | `pub(crate)` | `type WireResponse` |
-//! | [`MemoryWindow`] | `pub(crate)` | `struct MemoryWindow` |
+//! | [`InstructionWindow`] | `pub(crate)` | `struct InstructionWindow` |
 //! | [`ProcessId`] | `pub(crate)` | `struct ProcessId` |
 //! | [`HelperIdentity`] | `pub(crate)` | `struct HelperIdentity` |
 //! | [`AcquiredData`] | `pub(crate)` | `enum AcquiredData` |
@@ -39,6 +40,9 @@ pub(crate) const MAX_RESPONSE: usize = 1024 * 1024 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(15);
 pub(crate) const FRAME_CONTEXT_INSTRUCTIONS: usize = 8;
+
+/// Maximum instructions on either side of an explicitly selected address.
+pub(crate) const DISASSEMBLY_RADIUS: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProcessResource {
@@ -67,12 +71,11 @@ pub(crate) enum MonitorRequest {
     ObserveProcessScene {
         id: ProcessId,
     },
-    ProcessMemory {
+    ProcessDisassembly {
         id: ProcessId,
         mapping_start: u64,
         mapping_end: u64,
         address: u64,
-        instruction_context: bool,
     },
     ObserveSystem,
     Poll {
@@ -98,7 +101,7 @@ pub(crate) enum MonitorResponse {
     Data(AcquiredData),
     /// Requested byte ranges from the file backing a process memory mapping.
     MappedFile(Option<crate::ipc::elf::MappedFileData>),
-    MemoryWindow(MemoryWindow),
+    InstructionWindow(InstructionWindow),
     Started {
         session: u64,
         initial: MonitorEvent,
@@ -121,23 +124,20 @@ pub(crate) struct ProcessId {
     pub(crate) start_time_ticks: u64,
 }
 
-/// Bytes acquired from a single mapping. The executable header is present
-/// only when instruction decoding is applicable and the header can be read.
-pub(crate) struct MemoryWindow {
+/// Bytes from one readable executable mapping and the ELF header when available.
+pub(crate) struct InstructionWindow {
     pub(crate) process_id: ProcessId,
     pub(crate) address: u64,
     pub(crate) requested_length: u16,
-    pub(crate) executable: bool,
     pub(crate) executable_header: Option<[u8; 20]>,
     /// Optional contiguous bytes ending immediately before a caller's return address.
     pub(crate) preceding_bytes: Vec<u8>,
     pub(crate) bytes: Vec<u8>,
 }
-crate::ipc::codec::wire_struct!(MemoryWindow {
+crate::ipc::codec::wire_struct!(InstructionWindow {
     process_id,
     address,
     requested_length,
-    executable,
     executable_header,
     preceding_bytes,
     bytes
@@ -155,9 +155,9 @@ crate::ipc::codec::wire_struct!(ProcessId {
 });
 crate::ipc::codec::wire_struct!(HelperIdentity { pid, capabilities });
 crate::ipc::codec::wire_enum!(ProcessResource {0=>Observation,1=>Threads,2=>Maps,3=>Environment,4=>Auxv,5=>Fds});
-crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session},7=>ObserveProcessScene{id},8=>ProcessMemory{id,mapping_start,mapping_end,address,instruction_context}});
+crate::ipc::codec::wire_enum!(MonitorRequest {0=>Processes,1=>Process{id,resource},2=>MappedElf{id,mapping_start,ranges},3=>ObserveProcess{id},4=>ObserveSystem,5=>Poll{session},6=>Close{session},7=>ObserveProcessScene{id},8=>ProcessDisassembly{id,mapping_start,mapping_end,address}});
 crate::ipc::codec::wire_enum!(MonitorEvent {0=>Observation(value),1=>AcquiredSnapshot(value),2=>AcquisitionGap{dropped,snapshot},3=>Activity(value),4=>ProcessScene(value)});
-crate::ipc::codec::wire_enum!(MonitorResponse {0=>Data(value),1=>MappedFile(value),3=>Started{session,initial},4=>Event{event,closed},5=>Closed,6=>MemoryWindow(value)});
+crate::ipc::codec::wire_enum!(MonitorResponse {0=>Data(value),1=>MappedFile(value),3=>Started{session,initial},4=>Event{event,closed},5=>Closed,6=>InstructionWindow(value)});
 pub(crate) enum AcquiredData {
     Processes(Vec<crate::ipc::acquisition::ProcessSummary>),
     Observation(crate::ipc::acquisition::ObservationData),

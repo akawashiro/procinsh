@@ -11,7 +11,7 @@ import {
   sampledInstructions,
 } from "../src/process/instructions.js";
 import type {
-  ProcessMemoryWindow,
+  ProcessDisassembly,
   SmapsEntry,
 } from "../src/shared/api-types.js";
 
@@ -30,7 +30,7 @@ const mapping = (start: string, end: string): SmapsEntry => ({
   pss_bytes: null,
 });
 
-function memoryWindow(address: string, sizes: number[]): ProcessMemoryWindow {
+function disassembly(address: string, sizes: number[]): ProcessDisassembly {
   let at = BigInt(address);
   const instructions = sizes.map((size) => {
     const start = at;
@@ -44,9 +44,7 @@ function memoryWindow(address: string, sizes: number[]): ProcessMemoryWindow {
   return {
     process_id: { pid: 1, start_time_ticks: 1 },
     address,
-    bytes: instructions.flatMap((row) => row.bytes),
-    requested_length: Number(at - BigInt(address)),
-    executable: true,
+    previous_instructions: [],
     architecture: "x86_64",
     instructions,
     read_error: null,
@@ -59,8 +57,8 @@ test("overlapping decodes keep the requested start and stay inside their mapping
     mapping("0x1000", "0x1100"),
     mapping("0x1100", "0x1200"),
   ]);
-  const first = focusedInstructionRows(memoryWindow("0x10fd", [3, 1]), maps[0]);
-  const second = focusedInstructionRows(memoryWindow("0x10fe", [2]), maps[0]);
+  const first = focusedInstructionRows(disassembly("0x10fd", [3, 1]), maps[0]);
+  const second = focusedInstructionRows(disassembly("0x10fe", [2]), maps[0]);
   assert.deepEqual(
     first.map((r) => r.start),
     [0x10fdn],
@@ -78,8 +76,8 @@ test("overlapping decodes keep the requested start and stay inside their mapping
 
 test("caller context requires a decoded focus and never crosses a mapping boundary", () => {
   const [band] = layoutMemory([mapping("0x1000", "0x1100")]);
-  const code = memoryWindow("0x1002", [1, 2]);
-  code.previous_instructions = memoryWindow("0xffe", [2, 2]).instructions;
+  const code = disassembly("0x1002", [1, 2]);
+  code.previous_instructions = disassembly("0xffe", [2, 2]).instructions;
   assert.deepEqual(
     focusedInstructionRows(code, band).map((row) => row.start),
     [0x1000n, 0x1002n, 0x1003n],
@@ -104,7 +102,8 @@ test("a live block uses only the selected sample and contiguous preceding instru
       },
     ],
     disassembly: {
-      ...memoryWindow("0x1080", [2, 2]),
+      address: "0x1080",
+      bytes: [144, 144, 144, 144],
       error: null,
       previous_instructions: [
         {
@@ -115,7 +114,7 @@ test("a live block uses only the selected sample and contiguous preceding instru
         },
         { address: "0x107f", bytes: [144], text: "nop", current: false },
       ],
-      instructions: memoryWindow("0x1080", [2, 2]).instructions.map(
+      instructions: disassembly("0x1080", [2, 2]).instructions.map(
         (row, i) => ({ ...row, current: i === 0 }),
       ),
     },

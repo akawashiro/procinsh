@@ -28,7 +28,7 @@ pub(super) enum MonitorEvent {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MonitorResponse {
     Data(Value),
-    MemoryWindow(Value),
+    InstructionWindow(Value),
     Started {
         session: u64,
         initial: MonitorEvent,
@@ -95,8 +95,8 @@ pub(super) fn convert_monitor_response(
             AcquiredData::Auxv(v) => serde_json::to_value(v)?,
             AcquiredData::Fds(v) => serde_json::to_value(v)?,
         }),
-        schema::MonitorResponse::MemoryWindow(window) => {
-            MonitorResponse::MemoryWindow(super::disasm::decode_memory_window(window)?)
+        schema::MonitorResponse::InstructionWindow(window) => {
+            MonitorResponse::InstructionWindow(super::disasm::decode_instruction_window(window)?)
         }
         schema::MonitorResponse::MappedFile(_) => anyhow::bail!("unexpected mapped file reply"),
         schema::MonitorResponse::Started { session, initial } => MonitorResponse::Started {
