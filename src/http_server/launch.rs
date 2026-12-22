@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`launch_http_server`] | `pub(crate)` | `fn launch_http_server(config: `[`super::ServerConfig`]`) -> `[`Result`]`<()>` |
+//! - [`launch_http_server`] (`pub(crate)`) `fn launch_http_server(config: `[`super::ServerConfig`]`) -> `[`Result`]`<()>`
 
 use super::privileges;
 use crate::ipc::schema::{HelperIdentity, MAX_REQUEST};

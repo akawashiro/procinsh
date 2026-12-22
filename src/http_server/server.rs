@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`ServerConfig`] | `pub(crate)` | `struct ServerConfig` |
-//! | [`serve_http_requests`] | `pub(super)` | `async fn serve_http_requests( config: `[`ServerConfig`]`, client: `[`super::client::MonitorClient`]`, ) -> `[`Result`]`<()>` |
+//! - [`ServerConfig`] (`pub(crate)`) `struct ServerConfig`
+//! - [`serve_http_requests`] (`pub(super)`) `async fn serve_http_requests( config: `[`ServerConfig`]`, client: `[`super::client::MonitorClient`]`, ) -> `[`Result`]`<()>`
 
 use super::{hosts, router::router};
 use anyhow::{Context, Result};

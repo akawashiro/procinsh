@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`create_raw_stack_frame`] | `pub(crate)` | `fn create_raw_stack_frame(address: u64) -> `[`StackFrame`] |
+//! - [`create_raw_stack_frame`] (`pub(crate)`) `fn create_raw_stack_frame(address: u64) -> `[`StackFrame`]
 
 use crate::ipc::stack::{SourceFrame, StackFrame};
 

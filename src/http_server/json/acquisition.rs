@@ -3,8 +3,6 @@
 //! # Interface
 //!
 //! No named types or functions are exported.
-//!
-//! Serde implementations for IPC acquisition types; no named types or functions are exported.
 
 use crate::ipc::acquisition::*;
 
@@ -93,7 +91,6 @@ struct ProcessSummaryJson {
     euid: Option<u32>,
     effective_username: Option<String>,
     state: String,
-    /// Unix milliseconds derived from boot time and process start ticks; absent if unavailable.
     started_at: Option<u64>,
     cpu_percent: Option<f64>,
     rss_bytes: u64,
@@ -235,7 +232,6 @@ impl serde::Serialize for crate::ipc::acquisition::SystemActivity {
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::acquisition::SystemMonitorStatus")]
-/// State and collection health of the system monitoring sensors.
 struct SystemMonitorStatusJson {
     active: bool,
     ipc: SensorState,

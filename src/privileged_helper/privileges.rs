@@ -1,4 +1,4 @@
-//! Privileges data and operations.
+//! Restrict the helper to inspection capabilities and report its effective set.
 //!
 //! # Interface
 //!

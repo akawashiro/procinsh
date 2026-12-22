@@ -3,9 +3,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`run_hub_connector`] | `pub(in crate::http_server)` | `async fn run_hub_connector( address: `[`String`]`, info: `[`HostInfo`]`, token: `[`Option`]`<`[`Arc`]`<str>>, client: `[`MonitorClient`]`, mut shutdown: `[`watch::Receiver`]`<bool>, )` |
+//! - [`run_hub_connector`] (`pub(in crate::http_server)`) `async fn run_hub_connector( address: `[`String`]`, info: `[`HostInfo`]`, token: `[`Option`]`<`[`Arc`]`<str>>, client: `[`MonitorClient`]`, mut shutdown: `[`watch::Receiver`]`<bool>, )`
 
 use super::identity::HostInfo;
 use super::listener::{IDLE_TIMEOUT, PING_INTERVAL};

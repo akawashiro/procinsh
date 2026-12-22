@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`deserialize_hex`] | `pub(crate)` | `fn deserialize_hex<'de, D: `[`serde::Deserializer`]`<'de>>(deserializer: D) -> `[`Result`]`<u64, D::Error>` |
-//! | [`hex`] | `pub(crate)` | `fn hex<S: `[`serde::Serializer`]`>(value: &u64, serializer: S) -> `[`Result`]`<S::Ok, S::Error>` |
+//! - [`deserialize_hex`] (`pub(crate)`) `fn deserialize_hex<'de, D: `[`serde::Deserializer`]`<'de>>(deserializer: D) -> `[`Result`]`<u64, D::Error>`
+//! - [`hex`] (`pub(crate)`) `fn hex<S: `[`serde::Serializer`]`>(value: &u64, serializer: S) -> `[`Result`]`<S::Ok, S::Error>`
 
 use crate::ipc::model::memory::MemoryMap;
 use crate::{http_server::model::resource::decimal, ipc::model::resource::DeviceId};
@@ -44,7 +42,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::memory::MemoryKind {
     }
 }
 
-/// Structural mapping without RSS/PSS measurements.
 /// Addresses and file offsets serialize as hexadecimal strings; inodes as decimal strings.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
@@ -80,7 +77,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::memory::MemoryMap {
     }
 }
 
-/// A mapping with optional resident, proportional and swap usage measured from smaps.
 /// Serialization flattens the structural mapping alongside the usage measurements.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
@@ -108,7 +104,6 @@ pub(crate) fn hex<S: serde::Serializer>(value: &u64, serializer: S) -> Result<S:
     serializer.serialize_str(&format!("0x{value:016x}"))
 }
 
-/// One captured mapping context shared by all thread samples from that epoch.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::memory::MappingSnapshot")]

@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`observation_thread_sample`] | `pub(super)` | `fn observation_thread_sample(sample: &`[`ThreadSample`]`) -> `[`ThreadObservation`] |
+//! - [`observation_thread_sample`] (`pub(super)`) `fn observation_thread_sample(sample: &`[`ThreadSample`]`) -> `[`ThreadObservation`]
 
 use crate::ipc::model::threads::{CpuRange, SchedulerPolicy, ThreadObservation, ThreadSample};
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -33,7 +31,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::threads::SchedulerPolic
     }
 }
 
-/// Inclusive range of CPU indices in a thread's affinity mask.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::threads::CpuRange")]
@@ -81,7 +78,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::threads::ThreadObservat
     }
 }
 
-/// Raw thread metadata and counters; CPU percentages are derived between observations.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::threads::ThreadSample")]

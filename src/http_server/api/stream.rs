@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`encode_sse_events`] | `pub(super)` | `fn encode_sse_events( event: `[`MonitorEvent`]`, delivery: &mut `[`SnapshotEncoder`]`, ) -> (`[`Vec`]`<(&'static str, `[`String`]`)>, `[`Option`]`<`[`Arc`]`<`[`Value`]`>>)` |
-//! | [`build_sse_response`] | `pub(super)` | `fn build_sse_response( state: `[`Arc`]`<`[`AppState`]`>, mut session: `[`ObservationSession`]`, idle_delay: `[`Duration`]`, ) -> `[`Response`] |
+//! - [`encode_sse_events`] (`pub(super)`) `fn encode_sse_events( event: `[`MonitorEvent`]`, delivery: &mut `[`SnapshotEncoder`]`, ) -> (`[`Vec`]`<(&'static str, `[`String`]`)>, `[`Option`]`<`[`Arc`]`<`[`Value`]`>>)`
+//! - [`build_sse_response`] (`pub(super)`) `fn build_sse_response( state: `[`Arc`]`<`[`AppState`]`>, mut session: `[`ObservationSession`]`, idle_delay: `[`Duration`]`, ) -> `[`Response`]
 
 use super::super::{AppState, client::ObservationSession, delivery::SnapshotEncoder};
 use crate::http_server::protocol::MonitorEvent;

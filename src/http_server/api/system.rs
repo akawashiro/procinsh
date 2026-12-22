@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`stream_system_events`] | `pub(super)` | `async fn stream_system_events( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`HostQuery`]`>, ) -> `[`Result`](anyhow::Result)`<`[`Response`]`, `[`ApiError`]`>` |
+//! - [`stream_system_events`] (`pub(super)`) `async fn stream_system_events( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`HostQuery`]`>, ) -> `[`Result`](anyhow::Result)`<`[`Response`]`, `[`ApiError`]`>`
 
 use super::super::{AppState, hosts::ALL_HOSTS};
 use super::hosts::{HostQuery, resolve_host_client};
