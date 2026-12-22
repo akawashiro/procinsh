@@ -35,3 +35,22 @@ pub(in crate::privileged_helper) use service::{
     join_system_monitor_workers, snapshot_system_monitor, stop_system_monitor,
     subscribe_system_monitor,
 };
+
+fn poll_event_ring(ring: &libbpf_rs::RingBuffer<'_>) -> anyhow::Result<()> {
+    let consumed = ring.consume_raw_n(8192);
+    if consumed < 0 {
+        return Err(std::io::Error::from_raw_os_error(-consumed).into());
+    }
+    Ok(())
+}
+
+fn lost_bpf_events(obj: &libbpf_rs::Object) -> u64 {
+    use libbpf_rs::{MapCore, MapFlags};
+
+    obj.maps()
+        .find(|m| m.name() == "lost")
+        .and_then(|m| m.lookup(&0u32.to_ne_bytes(), MapFlags::ANY).ok().flatten())
+        .and_then(|v| v.try_into().ok())
+        .map(u64::from_ne_bytes)
+        .unwrap_or(0)
+}
