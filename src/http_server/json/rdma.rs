@@ -172,15 +172,9 @@ impl<'de> serde::Deserialize<'de> for RdmaPortInfo {
 #[serde(remote = "crate::ipc::rdma::RdmaEndpointOwner")]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RdmaEndpointOwnerJson {
-    Process {
-        process_id: ProcessId,
-    },
-    Kernel {
-        name: String,
-    },
-    Unknown {
-        pid: Option<u32>,
-    },
+    Process { process_id: ProcessId },
+    Kernel { name: String },
+    Unknown { pid: Option<u32> },
 }
 impl serde::Serialize for RdmaEndpointOwner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
