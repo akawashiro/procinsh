@@ -848,10 +848,10 @@ export type SpaceRenderer = ReturnType<typeof createSpaceRenderer>;
 
 if (import.meta.vitest) {
   const { test } = import.meta.vitest;
-  test("adaptive render scale", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  const assert: typeof import("node:assert/strict") = (
+    await import("node:assert/strict")
+  ).default;
+  test("adaptive render scale", () => {
     {
       const resolution = new AdaptiveRenderScale(1);
       const sample = (fps: number, count: number) => {
@@ -941,10 +941,7 @@ if (import.meta.vitest) {
       }
     }
   });
-  test("label placement fades and keeps shown labels", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("label placement fades and keeps shown labels", () => {
     const label = (name: string, depth: number, x = 100, active = false) => ({
       name,
       x,
@@ -994,10 +991,7 @@ if (import.meta.vitest) {
       "priority labels are placed before nearer ordinary ones",
     );
   });
-  test("IPC particle plan and CPU glow", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("IPC particle plan and CPU glow", () => {
     assert.deepEqual(ipcParticlePlan(1), { duration: 2000, offsets: [0, 100] });
     assert.deepEqual(ipcParticlePlan(2).offsets, [0, 100, 200]);
     assert.equal(ipcParticlePlan(4).offsets.length, 4);
