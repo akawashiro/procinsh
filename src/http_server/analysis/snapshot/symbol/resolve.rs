@@ -1,4 +1,4 @@
-//! Resolve.
+//! Translate runtime addresses into ELF offsets and resolve frame symbols.
 //!
 //! # Interface
 //!

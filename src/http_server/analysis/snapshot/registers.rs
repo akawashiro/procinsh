@@ -1,10 +1,8 @@
-//! Registers.
+//! Classify native registers by mapping and format them for process observations.
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`classify_sample_registers`] | `pub(crate)` | `fn classify_sample_registers(r: &`[`RegisterSet`]`, maps: &[`[`MemoryMap`]`]) -> `[`Vec`]`<`[`Register`]`>` |
+//! - [`classify_sample_registers`] (`pub(crate)`) `fn classify_sample_registers(r: &`[`RegisterSet`]`, maps: &[`[`MemoryMap`]`]) -> `[`Vec`]`<`[`Register`]`>`
 
 use crate::ipc::model::memory::{MemoryKind, MemoryMap};
 use crate::ipc::registers::{Register, RegisterMapping, RegisterRole, RegisterSet};

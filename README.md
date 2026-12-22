@@ -15,33 +15,26 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 ## Usage
 
-Requires Linux x86-64 or AArch64. Both installation methods compile native code and require
-Rust, a C compiler, clang with the BPF backend, bpftool, pkg-config, libelf and
-zlib development files, and BTF information at `/sys/kernel/btf/vmlinux`.
-
-Support on WSL2 is very limited, I recommend building procinsh from source rather than installing it from crates.io.
+ProcInSh runs on Linux x86-64 and AArch64. Both installation methods need Rust, a C compiler, clang with BPF support, bpftool, pkg-config, libelf and zlib development files, and kernel BTF at `/sys/kernel/btf/vmlinux`. WSL2 support is limited. Use the [WSL2 source build](#wsl2-ubuntu) there.
 
 **ProcInSh exposes sensitive information, including process memory and environment variables. Restrict access to trusted users when sharing it beyond localhost.**
 
-### Install from crates.io
+### Ubuntu prerequisites
 
-Install [procinsh from crates.io](https://crates.io/crates/procinsh) and run it:
+Install these packages for either installation method.
 
-(Sorry, we assume you are using Ubuntu, please reinterpret not so)
 ```sh
 sudo apt-get install --yes --no-install-recommends \
          build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
          linux-tools-common linux-tools-generic
-cargo install procinsh --locked
 ```
 
-Cargo installs two executables. Grant inspection capabilities only to the
-helper, then run the main executable as your ordinary user:
+### Install from crates.io
 
-ProcInSh should work even if you drop some capability (for example, you may want not to pass `CAP_SYS_ADMIN` because it is very strong).
-However, the appearance will be worse comparing to full capabilities.
+With [Rust](https://rustup.rs/) installed, build and run [procinsh](https://crates.io/crates/procinsh) as your ordinary user. Grant inspection capabilities only to the helper. Omitting a capability such as `CAP_SYS_ADMIN` limits what ProcInSh can display.
 
 ```sh
+cargo install procinsh --locked
 sudo setcap \
   cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
   "$HOME/.cargo/bin/procinsh-privileged-helper"
@@ -131,31 +124,27 @@ are not matched by address in this mode.
 
 ### Self build on Linux
 
+Clone this repository and run the commands from its root. Install Rust via rustup and Node.js 22.12 or newer with npm. Rustup selects the pinned toolchain automatically.
+
 #### Ubuntu
 
-Also requires Node.js 22.12 or newer with npm and Rust via rustup. The Rust version
-and components are pinned in `rust-toolchain.toml`; rustup installs them
-automatically when needed.
+Install the [Ubuntu prerequisites](#ubuntu-prerequisites), then follow [Build and run](#build-and-run).
 
-Clone this repository and run the following from its root:
+#### WSL2 (Ubuntu)
 
-```sh
-sudo apt-get install --yes --no-install-recommends \
-         build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
-         linux-tools-common linux-tools-generic
-npm --prefix web ci
-npm --prefix web run build
-cargo build --release --locked
-```
-
-Then run:
+Install the [Ubuntu prerequisites](#ubuntu-prerequisites). If Ubuntu's bpftool wrapper cannot find a matching kernel package, select the packaged executable directly and check that it can read kernel BTF.
 
 ```sh
-sudo setcap \
-  cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
-  ./target/release/procinsh-privileged-helper
-./target/release/procinsh --listen 127.0.0.1:9090
+for tool in /usr/lib/linux-tools/*/bpftool; do
+    if [ -x "$tool" ]; then
+        export BPFTOOL="$tool"
+        break
+    fi
+done
+"${BPFTOOL:?No packaged bpftool found}" btf dump file /sys/kernel/btf/vmlinux format c >/dev/null
 ```
+
+Continue with [Build and run](#build-and-run) in the same shell.
 
 #### NixOS
 
@@ -169,55 +158,19 @@ pkgs.mkShell {
 }
 ```
 
-Build the web assets and binary inside the Nix shell:
-
-```sh
-nix-shell --run 'npm --prefix web ci --no-audit --no-fund && npm --prefix web run build && cargo build --release --locked'
-```
-
-The binary links to libraries such as `libelf` in `/nix/store`. Create a GC root
-to keep these dependencies from being removed by `nix-collect-garbage`:
+Keep a GC root so `nix-collect-garbage` preserves linked libraries such as libelf. Enter the shell for the following build.
 
 ```sh
 nix-build shell.nix -A inputDerivation -o .nix-gcroot
+nix-shell
 ```
 
-Keep `.nix-gcroot` while using the binary. Then run:
+#### Build and run
 
 ```sh
-sudo setcap \
-  cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
-  ./target/release/procinsh-privileged-helper
-./target/release/procinsh --listen 127.0.0.1:9090
-```
-
-### Building on WSL2 (Ubuntu)
-
-Ubuntu's `bpftool` wrapper may fail with `bpftool not found for kernel ...`
-because the WSL2 kernel version differs from the Ubuntu tools package. Set
-`BPFTOOL` to the packaged executable directly, bypassing the wrapper:
-
-```sh
-sudo apt-get update
-sudo apt-get install --yes --no-install-recommends \
-         build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
-         linux-tools-common linux-tools-generic
-for tool in /usr/lib/linux-tools/*/bpftool; do
-    if [ -x "$tool" ]; then
-        export BPFTOOL="$tool"
-        break
-    fi
-done
-"${BPFTOOL:?No packaged bpftool found; install linux-tools-generic}" version
-"$BPFTOOL" btf dump file /sys/kernel/btf/vmlinux format c >/tmp/procinsh-vmlinux.h
 npm --prefix web ci
 npm --prefix web run build
 cargo build --release --locked
-```
-
-Then run:
-
-```sh
 sudo setcap \
   cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
   ./target/release/procinsh-privileged-helper

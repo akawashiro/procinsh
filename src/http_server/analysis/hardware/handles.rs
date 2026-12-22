@@ -23,15 +23,11 @@ use std::{
 #[serde(remote = "crate::ipc::hardware::DeviceHandleKind")]
 #[serde(rename_all = "snake_case")]
 enum DeviceHandleKindJson {
-    /// `/dev/nvidiaN`.
     Nvidia,
     DrmRender,
     DrmCard,
-    /// `/dev/infiniband/uverbsN`.
     Uverbs,
-    /// `/dev/infiniband/umadN`.
     Umad,
-    /// `/dev/accel/accelN`.
     Accel,
 }
 impl serde::Serialize for crate::ipc::hardware::DeviceHandleKind {
@@ -55,7 +51,6 @@ struct DeviceHandleJson {
     process_id: ProcessId,
     device: String,
     kind: DeviceHandleKind,
-    /// The lowest descriptor number.
     fd: u32,
     fd_count: usize,
 }
