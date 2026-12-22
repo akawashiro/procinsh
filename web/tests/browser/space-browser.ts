@@ -2,23 +2,15 @@ import type { SystemSnapshot } from "../../src/shared/api-types.js";
 import type { createSpaceCamera } from "../../src/space/camera.js";
 type CameraView = ReturnType<ReturnType<typeof createSpaceCamera>["view"]>;
 // Browser integration via tsx and DevTools Protocol. Requires Chromium.
-import {
-  launch as spawnCaptured,
-  delay,
-  until,
-  type TestProcess,
-} from "../support/runtime.js";
-import { connectPage, pages } from "./harness.js";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delay, until } from "../support/runtime.js";
+import { createBrowserHarness } from "./harness.js";
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { checkNetlinkSpace } from "./space-netlink.js";
 import { checkFileSpace } from "./space-files.js";
 import { checkNetworkSpace } from "./space-network.js";
 import { checkSocketVisibility } from "./space-socket-visibility.js";
 import { checkRdmaSpace } from "./space-rdma.js";
-import { processEventRecording } from "./process-events.js";
 import { checkSpaceRecording } from "./space-recording.js";
 import { checkSpaceTour, checkSpaceTourUrl } from "./space-tour.js";
 import { checkBuildHeader } from "./build-header.js";
@@ -32,66 +24,11 @@ const manifest = JSON.parse(
 );
 const spaceModule = "/" + manifest["src/space/app.ts"].file;
 
-const children: TestProcess[] = [],
-  errors: string[] = [];
-function launch(program: string, args: string[]) {
-  const child = spawnCaptured(program, args, {
-    env: {
-      ...process.env,
-      PROCINSH_TEST_ENV: "value=with\nline <b>literal</b>",
-    },
-  });
-  children.push(child);
-  return child;
-}
-const profile = await mkdtemp(join(tmpdir(), "procinsh-browser-"));
-let socket: WebSocket | undefined;
+const browser = await createBrowserHarness();
 try {
-  const app = launch("./target/debug/procinsh", ["--listen", "127.0.0.1:0"]);
-  const url = await until(
-    () => app.output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],
-    "HTTP server",
+  const { app, url, errors, cdp, evaluate, waitFor } = await browser.start(
+    `window.spaceTestModule=${JSON.stringify(spaceModule)}`,
   );
-  const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
-    "--headless=new",
-    "--no-sandbox",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
-    "--disable-dev-shm-usage",
-    "--no-first-run",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
-    "about:blank",
-  ]);
-  const debugUrl = await until(
-    () =>
-      chromium.output.match(
-        /ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[\w-]+/,
-      )?.[0],
-    "Chromium DevTools",
-  );
-  const debugPort = new URL(debugUrl).port;
-  const page = (await pages(debugPort)).find((page) => page.type === "page");
-  assert.ok(page, "Chromium exposes a browser page");
-  const connection = await connectPage(page.webSocketDebuggerUrl, errors);
-  socket = connection.socket;
-  const { cdp, evaluate, waitFor } = connection;
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: `window.spaceTestModule=${JSON.stringify(spaceModule)}`,
-  });
-  await cdp("Runtime.enable");
-  await cdp("Log.enable");
-  await cdp("Page.enable");
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: processEventRecording,
-  });
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1100,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
   await cdp("Page.addScriptToEvaluateOnNewDocument", {
     source: `
     window.spaceTestFetches=[];
@@ -1021,13 +958,5 @@ try {
     "Space browser checks passed: WebGL, snapshot, minimal tools, connection details/states/links, CPU base glow/fade, stale identity, process selection, independent graph selection, mobile, SSE connection lifecycle.",
   );
 } finally {
-  socket?.close();
-  for (const child of children.reverse())
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGTERM");
-  await delay(300);
-  for (const child of children)
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  await rm(profile, { recursive: true, force: true }).catch(() => {});
+  await browser.close();
 }

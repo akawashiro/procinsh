@@ -1,84 +1,24 @@
 // Browser integration via tsx and DevTools Protocol. Requires Chromium.
-import {
-  launch as spawnCaptured,
-  delay,
-  until,
-  type TestProcess,
-} from "../support/runtime.js";
-import { connectPage, pages } from "./harness.js";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delay, until } from "../support/runtime.js";
+import { createBrowserHarness } from "./harness.js";
 import assert from "node:assert/strict";
 import { checkProcessSessions } from "./process-sessions.js";
-import { processEventRecording } from "./process-events.js";
 import { checkBuildHeader } from "./build-header.js";
 
-const children: TestProcess[] = [],
-  errors: string[] = [];
-function launch(program: string, args: string[]) {
-  const child = spawnCaptured(program, args, {
-    env: {
-      ...process.env,
-      PROCINSH_TEST_ENV: "value=with\nline <b>literal</b>",
-    },
-  });
-  children.push(child);
-  return child;
-}
-const profile = await mkdtemp(join(tmpdir(), "procinsh-browser-"));
-let socket: WebSocket | undefined;
+const browser = await createBrowserHarness();
 try {
-  const recursive = launch("tests/targets/bin/recursive", [
+  const recursive = browser.launch("tests/targets/bin/recursive", [
     "--allow-inspector",
   ]);
-  const threads = launch("tests/targets/bin/threads", ["--allow-inspector"]);
+  const threads = browser.launch("tests/targets/bin/threads", [
+    "--allow-inspector",
+  ]);
   await until(
     () => recursive.output.includes("\n") && threads.output.includes("\n"),
     "test fixtures",
   );
-  const app = launch("./target/debug/procinsh", ["--listen", "127.0.0.1:0"]);
-  const url = await until(
-    () => app.output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],
-    "HTTP server",
-  );
-  const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
-    "--headless=new",
-    "--no-sandbox",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
-    "--disable-dev-shm-usage",
-    "--no-first-run",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
-    "about:blank",
-  ]);
-  const debugUrl = await until(
-    () =>
-      chromium.output.match(
-        /ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[\w-]+/,
-      )?.[0],
-    "Chromium DevTools",
-  );
-  const debugPort = new URL(debugUrl).port;
-  const page = (await pages(debugPort)).find((page) => page.type === "page");
-  assert.ok(page, "Chromium exposes a browser page");
-  const connection = await connectPage(page.webSocketDebuggerUrl, errors);
-  socket = connection.socket;
-  const { cdp, evaluate, waitFor } = connection;
-  await cdp("Runtime.enable");
-  await cdp("Log.enable");
-  await cdp("Page.enable");
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: processEventRecording,
-  });
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1100,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  const { app, url, errors, cdp, evaluate, waitFor, debugPort } =
+    await browser.start();
   await cdp("Page.navigate", { url: url + "/space" });
   await waitFor("document.querySelector('#world') !== null", "Space opens");
   assert.equal(await evaluate("document.title"), "procinsh");
@@ -1028,13 +968,5 @@ try {
     "Browser checks passed: Space navigation, SSE initialization/direct URLs/stale events, live samples, source lines, sampled PC instructions, mobile layout, thread switching, process exit, graceful shutdown.",
   );
 } finally {
-  socket?.close();
-  for (const child of children.reverse())
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGTERM");
-  await delay(300);
-  for (const child of children)
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  await rm(profile, { recursive: true, force: true }).catch(() => {});
+  await browser.close();
 }
