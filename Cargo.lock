@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "procinsh"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "addr2line",
  "anyhow",
