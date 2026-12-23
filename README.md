@@ -11,6 +11,8 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 <img src="./images/procinsh_space.png" alt="Space view of Linux processes and their connections in the Chromium replay" width="800">
 
+<img src="./images/procinsh_process_active.png" alt="Process view of an active Python workload in an Ubuntu virtual machine" width="800">
+
 <img src="./images/procinsh_multi_host.png" alt="Space view with multiple connected hosts" width="800">
 
 ## Usage
