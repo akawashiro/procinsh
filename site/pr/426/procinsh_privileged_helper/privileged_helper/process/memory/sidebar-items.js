@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_READ","WINDOW_SIZE"],"fn":["acquire_instruction_window","read_preceding_instruction_bytes","read_process_memory"]};

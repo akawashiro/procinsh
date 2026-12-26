@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["active_process","build_html","embedded_asset","local_processes","redirect_to_active_process","router","versioned_html"],"struct":["WebAssets"]};

@@ -1,0 +1,20 @@
+{
+  "versions": {
+    "main": {
+      "run_url": "https://github.com/akawashiro/procinsh/actions/runs/51891103051",
+      "sha": "e0503ff6d7a767a948786af12af81dfa3bcf11df"
+    },
+    "pr-408": {
+      "run_url": "https://github.com/akawashiro/procinsh/actions/runs/51909449219",
+      "sha": "e0503ff6d7a767a948786af12af81dfa3bcf11df"
+    },
+    "pr-418": {
+      "run_url": "https://github.com/akawashiro/procinsh/actions/runs/50832703830",
+      "sha": "a2abbf99ed2cab69b22a2270ac6565822f5f8489"
+    },
+    "pr-426": {
+      "run_url": "https://github.com/akawashiro/procinsh/actions/runs/51949985697",
+      "sha": "eda0a419a6e0289d777391f364b2986dce54bf42"
+    }
+  }
+}

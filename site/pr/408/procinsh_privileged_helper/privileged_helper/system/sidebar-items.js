@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["lost_bpf_events","poll_event_ring"],"mod":["activity","files","hardware_capture","ipc","ipoib","rdma","sched","service","signals","snapshot","status"]};
