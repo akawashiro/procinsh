@@ -38,6 +38,23 @@ with TraceProcessor(trace=str(trace)) as tp:
         raise RuntimeError("REALTIME clock snapshot missing")
     origin = round(started.timestamp() * 1e9) - clock.offset_ns
     tp.query("INCLUDE PERFETTO MODULE slices.with_context")
+    with (run / "flows.tsv").open("w") as out:
+        for row in tp.query("""
+            SELECT tx.ts AS sent, rx.ts AS received, tx.pid AS sender,
+                   rx.pid AS receiver, rx.name AS method,
+                   EXTRACT_ARG(rx.arg_set_id, 'chrome_mojo_event_info.payload_size') AS payload
+            FROM flow
+            JOIN thread_slice tx ON tx.id = flow.slice_out
+            JOIN thread_slice rx ON rx.id = flow.slice_in
+            WHERE tx.name = 'Send mojo message' AND rx.name GLOB 'Receive *'
+              AND tx.pid != rx.pid
+            ORDER BY tx.ts
+        """):
+            ms = (row.sent - origin) / 1e6
+            if 0 <= ms <= space["duration_ms"]:
+                delay = (row.received - row.sent) / 1e6
+                print(f"{ms:.3f}", row.sender, row.receiver, row.method,
+                      f"{delay:.3f}", row.payload, sep="\t", file=out)
     with (run / "events.tsv").open("w") as out:
         for row in tp.query("""
             SELECT ts, pid, category, name, arg_set_id FROM thread_slice
@@ -62,6 +79,6 @@ with (run / "ipc.tsv").open("w") as out:
                 print(event["at_ms"], pid, role, resource["kind"], resource["inode"],
                       "write" if item["write"] else "read", item["bytes"], item["count"],
                       sep="\t", file=out)
-for name in ("events.tsv", "ipc.tsv"):
+for name in ("events.tsv", "ipc.tsv", "flows.tsv"):
     if not (run / name).stat().st_size:
         raise RuntimeError(f"{name} に対応する記録がありません")
