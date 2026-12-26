@@ -3,28 +3,52 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>procinsh</title>
+  <link rel="icon" href="/icons/procinsh-192.png" type="image/png">
+  <link rel="manifest" href="/procinsh.webmanifest">
   <link rel="stylesheet" href="/src/shared/style.css"><link rel="stylesheet" href="/src/process/style.css"><script type="module" src="/src/process/app.ts"></script>
 </head>
 <body>
-  <header><div class="brand"><a href="/" id="brand">procinsh v{{PROCINSH_VERSION}}</a>{{PROCINSH_BUILD_REVISION}}</div><div id="host-picker"></div><a href="/list" id="back" class="view-link">Go to list view</a><a href="/space" id="space-link" class="view-link">Go to space view</a><a href="https://github.com/akawashiro/procinsh" class="github-link" target="_blank" rel="noopener noreferrer">GitHub</a></header>
+  <header><div class="brand"><a href="/" id="brand">procinsh v{{PROCINSH_VERSION}}</a>{{PROCINSH_BUILD_REVISION}}</div><div id="host-picker"></div><nav class="header-links"><a href="/space" id="space-link" class="view-link">Space view</a><a href="https://github.com/akawashiro/procinsh" class="github-link" target="_blank" rel="noopener noreferrer">GitHub</a></nav></header>
   <main>
     <div id="error" role="alert" hidden></div>
     <p id="loading" class="muted" role="status">Connecting to process…</p>
     <section id="inspector" hidden>
-      <div class="heading inspector-heading"><div class="target-heading"><p class="eyebrow" id="identity"></p><h1 id="target-name"></h1><p class="muted command" id="command"></p></div><div class="capture-heading"><span class="badge" id="target-status"></span></div></div>
-      <p id="target-error" class="notice" hidden></p>
-      <div id="metrics" class="metrics"></div>
-      <div class="panel history"><div class="panel-heading"><h2>CPU &amp; memory history</h2><span class="muted">Last 60 seconds · CPU per core</span></div><canvas id="history" height="200" role="img" aria-label="CPU and RSS history over the last 60 seconds"></canvas><div class="legend"><span>● CPU</span><span>● RSS</span><span id="history-scale"></span></div></div>
-      <div class="inspector-grid">
-        <section class="panel"><div class="panel-heading"><h2>Threads</h2><span id="thread-count" class="muted"></span></div><div class="scroll thread-scroll"><table><thead><tr><th>TID / NAME</th><th>CPU %</th><th>CPU</th><th>STATE</th><th>SAMPLE AGE</th></tr></thead><tbody id="threads"></tbody></table></div><div id="thread-detail" class="detail muted"></div></section>
-        <section class="panel"><div class="panel-heading"><h2>Registers</h2></div><div class="scroll register-scroll"><table><tbody id="registers"></tbody></table></div></section>
-        <section class="panel call-stack-panel"><div class="panel-heading"><h2>Call Stack</h2><span id="stack-tid" class="muted">Frame pointer</span></div><div id="call-stack" class="stack"><p class="muted">Waiting for sample</p></div></section>
+      <div class="inspector-heading">
+        <div class="target-line"><h1 id="target-name"></h1><span id="identity"></span><span id="target-status" hidden></span></div>
+        <p class="muted command" id="command"></p>
       </div>
-      <section class="panel disassembly"><div class="panel-heading"><h2>Disassembly</h2><span class="muted" id="disasm-time">Live best-effort</span></div><p class="notice detail" id="disasm-error" hidden></p><div class="scroll disasm-scroll"><table><thead><tr><th>POSITION</th><th>ADDRESS</th><th>BYTES</th><th>INSTRUCTION</th></tr></thead><tbody id="disassembly"></tbody></table></div></section>
-      <section class="panel maps"><div class="panel-heading"><h2>Memory Maps</h2><span class="muted" id="maps-info">Refresh every 5s</span></div><div class="scroll maps-scroll"><table><thead><tr><th>START / END</th><th>PERM</th><th>RSS</th><th>PSS</th><th>FILE OFFSET</th><th>OBJECT</th></tr></thead><tbody id="maps"></tbody></table></div></section>
-      <details class="panel process-detail" id="fds-panel"><summary>Pipe / Socket · Peer processes</summary><div class="toolbar detail"><input type="search" id="fds-search" placeholder="Search FD, PID, protocol, address…" aria-label="Search pipe and socket"><span class="muted" id="fds-info" role="status">Not captured</span></div><p class="notice detail" id="fds-error" hidden></p><p class="muted detail" id="fds-warnings" hidden></p><div class="scroll process-detail-scroll"><table><thead><tr><th>FD</th><th>TYPE / ACCESS</th><th>RESOURCE / ADDRESS</th><th>PEER PID / FD</th></tr></thead><tbody id="fds-entries"></tbody></table></div></details>
-      <details class="panel process-detail" id="environment-panel"><summary>Environment</summary><div class="toolbar detail"><input type="search" id="environment-search" placeholder="Search name or value…" aria-label="Search environment"><span class="muted" id="environment-info" role="status">Not captured</span></div><p class="notice detail" id="environment-error" hidden></p><div class="scroll process-detail-scroll"><table><thead><tr><th>NAME</th><th>VALUE</th></tr></thead><tbody id="environment-entries"></tbody></table></div></details>
-      <details class="panel process-detail" id="auxv-panel"><summary>Auxiliary Vector</summary><div class="toolbar detail"><span class="muted" id="auxv-info" role="status">Not captured</span></div><p class="notice detail" id="auxv-error" hidden></p><div class="scroll process-detail-scroll"><table><thead><tr><th>TYPE</th><th>HEX VALUE</th><th>DECIMAL</th><th>DESCRIPTION / STRING</th></tr></thead><tbody id="auxv-entries"></tbody></table></div></details>
+      <div id="scene" aria-label="Process address space" aria-description="Wheel to zoom · Drag to rotate · Right-drag to pan · 0 to reset">
+        <svg id="trace" aria-hidden="true">
+          <g id="time-axis"><text>−4s</text><path/><text text-anchor="end">now</text></g>
+          <path id="thread-links"/>
+          <g id="focus-trace">
+            <path id="map-face"/><path id="map-link"/><circle r="4"/>
+            <path id="code-link"/>
+          </g>
+        </svg>
+        <div id="map-labels"></div>
+        <p id="scene-status" role="status"></p><output id="pick" hidden></output>
+      </div>
+      <div id="tower-legend">
+        <span>↓ Address</span><span>Height · log size</span>
+        <span>Depth · Page offset</span>
+        <span class="key code">Code</span><span class="key data">Writable</span><span class="key other">Other</span>
+        <span class="key heap">Heap</span><span class="key stack">Stack</span>
+        <button id="activity-key" popovertarget="activity-guide">Last 4 s</button>
+        <span class="key pc">PC</span><span class="key load">Load</span><span class="key store">Store</span>
+        <span class="key minor">Minor fault</span><span class="key major">Major fault</span>
+        <span class="gestures">Drag to rotate · Shift-drag to pan · Scroll to zoom</span>
+      </div>
+      <div id="activity-guide" popover>
+        <strong>Activity on each mapping</strong>
+        <p>Select a mapping to open its top. Larger mappings are deeper. Addresses increase from front to back.</p>
+        <p>The right edge shows the latest samples. They move left over four seconds. The side lights up when a new sample arrives.</p>
+        <p><span class="key pc">PC</span> marks a fresh instruction pointer from a CPU or context switch sample.</p>
+        <p><span class="key load">Load</span> and <span class="key store">Store</span> mark sampled reads and writes. Brighter marks mean more samples. Hardware captures only a fraction of all accesses.</p>
+        <p><span class="key minor">Minor</span> and <span class="key major">Major</span> dots show page faults. Major faults can involve files or swap.</p>
+        <p>RSS and Swap changes compare two readings of the same mapping about five seconds apart.</p>
+        <p id="activity-coverage"></p>
+      </div>
     </section>
   </main>
 </body>

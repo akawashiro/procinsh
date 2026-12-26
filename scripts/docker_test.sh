@@ -35,9 +35,21 @@ image="procinsh-tests:$key"
 build_options=()
 # BuildKit calls its default network "default"; Docker run calls it "bridge".
 if [[ $network != bridge ]]; then build_options+=(--network "$network"); fi
-docker build "${build_options[@]}" --file "$root/scripts/docker/Dockerfile" \
-  --build-arg "BASE_IMAGE=$distro" \
-  --tag "$image" "$root"
+build_options+=(--file "$root/scripts/docker/Dockerfile" --build-arg "BASE_IMAGE=$distro" --tag "$image" "$root")
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+  # Both base images are public. If Docker Hub rejects the hosted runner's
+  # login, retry once without that login. Leave the runner config untouched.
+  build_log=$(mktemp "$RUNNER_TEMP/procinsh-build.XXXXXXXX")
+  docker build "${build_options[@]}" 2>&1 | tee "$build_log" || {
+    result=$?
+    grep -Eq 'auth\.docker\.io/token.*(401 Unauthorized|too many failed login attempts)' "$build_log" || exit "$result"
+    echo "Docker Hub rejected the runner login. Retrying the public images anonymously." >&2
+    config=$(mktemp -d "$RUNNER_TEMP/procinsh-docker.XXXXXXXX")
+    docker --config "$config" build "${build_options[@]}"
+  }
+else
+  docker build "${build_options[@]}"
+fi
 
 run_suite() {
   local selected=$1

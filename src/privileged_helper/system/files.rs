@@ -15,7 +15,7 @@
 use crate::ipc::model::resource::DeviceId;
 use crate::ipc::{model::resource::FileIdentity, schema::ProcessId};
 use anyhow::{Context, Result};
-use libbpf_rs::{MapCore, MapFlags, ObjectBuilder, RingBufferBuilder};
+use libbpf_rs::{MapCore, ObjectBuilder, RingBufferBuilder};
 use std::sync::{Arc, Mutex};
 
 const MAX_AGGREGATES: usize = 8192;
@@ -76,11 +76,7 @@ pub(super) fn create_file_activity_collector() -> Result<FileActivityCollector> 
 }
 
 pub(super) fn poll_file_activity_collector(state: &FileActivityCollector) -> Result<()> {
-    let result = state.ring.consume_raw_n(8192);
-    if result < 0 {
-        return Err(std::io::Error::from_raw_os_error(-result).into());
-    }
-    Ok(())
+    super::poll_event_ring(&state.ring)
 }
 
 pub(super) fn drain_file_activity_collector(state: &FileActivityCollector) -> Vec<FileActivity> {
@@ -88,15 +84,7 @@ pub(super) fn drain_file_activity_collector(state: &FileActivityCollector) -> Ve
 }
 
 pub(super) fn count_lost_file_activity_events(state: &FileActivityCollector) -> u64 {
-    state
-        .obj
-        .maps()
-        .find(|m| m.name() == "lost")
-        .and_then(|m| m.lookup(&0u32.to_ne_bytes(), MapFlags::ANY).ok().flatten())
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u64::from_ne_bytes)
-        .unwrap_or(0)
-        + state.batch.lock().unwrap().dropped
+    super::lost_bpf_events(&state.obj) + state.batch.lock().unwrap().dropped
 }
 
 fn decode_file(data: &[u8]) -> Option<FileActivity> {

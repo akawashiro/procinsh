@@ -127,9 +127,29 @@ export interface MemoryMap {
   inode: string;
   pathname: string | null;
 }
+export interface Instruction {
+  address: string;
+  bytes: number[];
+  text: string;
+}
+
+export interface SampledInstruction extends Instruction {
+  current: boolean;
+}
+
+export interface ProcessDisassembly {
+  process_id: ProcessId;
+  address: string;
+  architecture: "x86_64" | "aarch64" | null;
+  instructions: Instruction[];
+  previous_instructions: Instruction[];
+  read_error: string | null;
+  decode_error: string | null;
+}
 export interface SmapsEntry extends MemoryMap {
   rss_bytes: number | null;
   pss_bytes: number | null;
+  swap_bytes?: number | null;
 }
 export interface ThreadObservation {
   tid: number;
@@ -171,7 +191,39 @@ export interface ProcessObservation extends HistoryPoint {
   nice: number;
   priority: number;
 }
+export interface PageFault {
+  tid: number;
+  page: string;
+  major: boolean;
+  count: number;
+  observed_at: number;
+}
+export interface PageFaultBatch {
+  pages: PageFault[];
+  unavailable_threads: number;
+  lost: number;
+}
+export interface MemoryActivity {
+  samples: {
+    tid: number;
+    page: string;
+    kind: "pc" | "load" | "store";
+    count: number;
+    observed_at: number;
+  }[];
+  threads: number;
+  load_threads: number;
+  store_threads: number;
+  lost: number;
+}
+export interface ProcessSceneSample {
+  process_id: ProcessId;
+  captured_at: number;
+  memory_activity?: MemoryActivity;
+  page_faults: PageFaultBatch;
+}
 export interface Target {
+  page_faults?: PageFaultBatch;
   summary: ProcessSummary;
   observation: ProcessObservation | null;
   exited: boolean;
@@ -224,15 +276,11 @@ export interface ThreadSample {
     }[];
   }[];
   disassembly: {
+    previous_instructions?: SampledInstruction[];
     address: string;
     bytes: number[];
     error: string | null;
-    instructions: {
-      address: string;
-      bytes: number[];
-      text: string;
-      current: boolean;
-    }[];
+    instructions: SampledInstruction[];
   } | null;
 }
 interface ProcessDetail {

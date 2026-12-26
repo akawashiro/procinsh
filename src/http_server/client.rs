@@ -8,7 +8,7 @@
 //! | [`ObservationSession`] | `pub(super)` | `struct ObservationSession` |
 //! | [`create_agent_monitor_client`] | `pub(super)` | `fn create_agent_monitor_client(link: `[`Arc`]`<`[`AgentLink`]`>) -> `[`MonitorClient`] |
 //! | [`create_unavailable_monitor_client`] | `pub(super)` | `fn create_unavailable_monitor_client() -> `[`MonitorClient`] |
-//! | [`create_monitor_client`] | `pub(super)` | `fn create_monitor_client(mut socket: `[`UnixStream`]`) -> `[`Result`]`<`[`MonitorClient`]`>` |
+//! | [`create_monitor_client`] | `pub(super)` | `fn create_monitor_client(mut socket: `[`UnixStream`]`, debuginfod: bool) -> `[`Result`]`<`[`MonitorClient`]`>` |
 //! | [`request_monitor_client`] | `pub(super)` | `async fn request_monitor_client( state: &`[`MonitorClient`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`MonitorResponse`]`>` |
 //! | [`exchange_monitor_client`] | `pub(super)` | `async fn exchange_monitor_client( state: &`[`MonitorClient`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`crate::ipc::schema::MonitorResponse`]`>` |
 //! | [`observe_monitor_client`] | `pub(super)` | `async fn observe_monitor_client( state: &`[`MonitorClient`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`ObservationSession`]`>` |
@@ -53,7 +53,10 @@ pub(super) fn create_unavailable_monitor_client() -> MonitorClient {
     MonitorClient(Arc::new(Backend::Unavailable))
 }
 
-pub(super) fn create_monitor_client(mut socket: UnixStream) -> Result<MonitorClient> {
+pub(super) fn create_monitor_client(
+    mut socket: UnixStream,
+    debuginfod: bool,
+) -> Result<MonitorClient> {
     transport::configure_ipc_socket(&socket)?;
     let shutdown = socket.try_clone()?;
     let (sender, mut receiver) = mpsc::channel::<PendingRequest>(64);
@@ -87,7 +90,9 @@ pub(super) fn create_monitor_client(mut socket: UnixStream) -> Result<MonitorCli
     Ok(MonitorClient(Arc::new(Backend::Remote {
         sender,
         shutdown,
-        processor: Box::new(tokio::sync::Mutex::new(Default::default())),
+        processor: Box::new(tokio::sync::Mutex::new(
+            super::processing::create_observation_processor(debuginfod),
+        )),
         closed_sessions: std::sync::Mutex::new(Vec::new()),
     })))
 }
@@ -101,6 +106,10 @@ pub(super) async fn request_monitor_client(
         processing::{close_observation_processor, process_observation_processor},
     };
 
+    let disassembly = matches!(&request, MonitorRequest::ProcessDisassembly { .. });
+    if disassembly && super::privacy::privacy_enabled() {
+        bail!("Process memory is unavailable in privacy mode.");
+    }
     if let Backend::Agent(link) = &*state.0 {
         let mut response = request_agent_link(link, request).await?;
         super::privacy::scrub_response(&mut response);
@@ -112,6 +121,9 @@ pub(super) async fn request_monitor_client(
     };
     let mut response =
         super::protocol::convert_monitor_response(exchange_monitor_client(state, request).await?)?;
+    if disassembly {
+        return Ok(response);
+    }
     if let Backend::Remote {
         processor,
         closed_sessions,
@@ -124,7 +136,6 @@ pub(super) async fn request_monitor_client(
         }
         process_observation_processor(&mut processor, state, session, &mut response).await?;
     }
-    super::disasm::decode_response(&mut response)?;
     super::privacy::scrub_response(&mut response);
     Ok(response)
 }

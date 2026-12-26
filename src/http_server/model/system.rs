@@ -25,7 +25,6 @@ struct ProcessSnapshotJson {
     identity: ProcessId,
     parent_id: Option<ProcessId>,
     name: String,
-    /// Complete argument vector from /proc; absent when it cannot be read.
     command_line: Option<Vec<String>>,
     uid: Option<u32>,
     username: Option<String>,
@@ -47,7 +46,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::ProcessSnapshot
     }
 }
 
-/// A process-owned file descriptor endpoint, including coalesced shared FDs.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::system::FdEndpoint")]
@@ -58,7 +56,6 @@ struct FdEndpointJson {
     resource: IpcIdentity,
     kind: FdKind,
     access: FdAccess,
-    /// Independent connection observation; null for non-socket resources.
     connection_status: Option<SocketConnectionStatus>,
 }
 impl serde::Serialize for crate::ipc::model::system::FdEndpoint {
@@ -78,14 +75,12 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::FdEndpoint {
 #[serde(remote = "crate::ipc::model::system::SocketEndpoint")]
 struct SocketEndpointJson {
     protocol: SocketProtocol,
-    /// Null when no state was observed, even if the socket kind is known.
     state: Option<SocketState>,
     local: Option<InetAddress>,
     remote: Option<InetAddress>,
     path: Option<String>,
     network_peer: bool,
     remote_hostname: Option<String>,
-    /// The remote InfiniBand port GID when the destination is an IPoIB neighbor.
     remote_gid: Option<String>,
 }
 impl serde::Serialize for crate::ipc::model::system::SocketEndpoint {
@@ -100,8 +95,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::SocketEndpoint 
     }
 }
 
-/// A socket, pipe, or shared-ownership relation between file descriptor endpoints.
-/// An absent peer represents an external or unidentified process endpoint.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::system::FdRelation")]
@@ -126,11 +119,9 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::FdRelation {
     }
 }
 
-/// A system-wide observation of processes and their file descriptor relations.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::system::SystemSnapshot")]
-// Re-exported by system for subscription consumers.
 struct SystemSnapshotJson {
     captured_at: u64,
     processes: Vec<ProcessSnapshot>,
@@ -170,7 +161,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::system::SystemSnapshot 
     }
 }
 
-/// Neighbor observations scoped to the collector network namespace.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::system::NeighborSnapshot")]

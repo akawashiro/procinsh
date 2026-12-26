@@ -10,6 +10,7 @@ use serde_json::Value;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MonitorEvent {
     Observation(Value),
+    ProcessScene(Value),
     Snapshot(Value),
     Activity(Value),
     Gap {
@@ -27,6 +28,7 @@ pub(super) enum MonitorEvent {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum MonitorResponse {
     Data(Value),
+    InstructionWindow(Value),
     Started {
         session: u64,
         initial: MonitorEvent,
@@ -43,6 +45,32 @@ fn convert_monitor_event(raw: crate::ipc::schema::MonitorEvent) -> Result<Monito
     Ok(match raw {
         schema::MonitorEvent::Observation(value) => {
             MonitorEvent::Observation(serde_json::to_value(&*value)?)
+        }
+        schema::MonitorEvent::ProcessScene(mut sample) => {
+            use crate::http_server::analysis::snapshot::architecture::{
+                Architecture, architecture_from_elf_header,
+            };
+
+            let architecture = sample
+                .executable_header
+                .as_ref()
+                .and_then(architecture_from_elf_header);
+            #[cfg(target_arch = "x86_64")]
+            let native = Architecture::X86_64;
+            #[cfg(target_arch = "aarch64")]
+            let native = Architecture::Aarch64;
+            if architecture != Some(native) {
+                sample
+                    .memory_activity
+                    .samples
+                    .retain(|s| s.kind != crate::ipc::acquisition::MemorySampleKind::Pc);
+            }
+            MonitorEvent::ProcessScene(serde_json::json!({
+                "process_id": sample.process_id,
+                "captured_at": sample.captured_at,
+                "memory_activity": sample.memory_activity,
+                "page_faults": sample.page_faults,
+            }))
         }
         schema::MonitorEvent::Activity(value) => {
             MonitorEvent::Activity(serde_json::to_value(&*value)?)
@@ -67,6 +95,9 @@ pub(super) fn convert_monitor_response(
             AcquiredData::Auxv(v) => serde_json::to_value(v)?,
             AcquiredData::Fds(v) => serde_json::to_value(v)?,
         }),
+        schema::MonitorResponse::InstructionWindow(window) => {
+            MonitorResponse::InstructionWindow(super::disasm::decode_instruction_window(window)?)
+        }
         schema::MonitorResponse::MappedFile(_) => anyhow::bail!("unexpected mapped file reply"),
         schema::MonitorResponse::Started { session, initial } => MonitorResponse::Started {
             session,

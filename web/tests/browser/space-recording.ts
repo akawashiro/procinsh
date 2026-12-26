@@ -195,7 +195,7 @@ export async function checkSpaceRecording(
   }
   assert.equal(
     await evaluate(
-      'document.querySelectorAll(\'a[href^="/process/"],a[href="/list"],a[href="/space"]\').length',
+      'document.querySelectorAll(\'a[href^="/process/"],a[href="/space"]\').length',
     ),
     0,
   );

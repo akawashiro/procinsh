@@ -1,4 +1,4 @@
-//! Socket observations used by acquisition and main-side relation construction.
+//! JSON representation of socket observations.
 //!
 //! # Interface
 //!
@@ -9,8 +9,6 @@ use std::net::SocketAddr;
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::sockets::SocketInfo")]
-/// Socket kind and independently observed connection metadata.
-/// A known protocol does not imply a known state, address or peer.
 struct SocketInfoJson {
     protocol: SocketProtocol,
     state: Option<SocketState>,

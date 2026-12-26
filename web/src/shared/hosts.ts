@@ -1,4 +1,4 @@
-// The `?host=` selection shared by the list, process, and SPACE pages.
+// The `?host=` selection shared by the process and SPACE pages.
 import { api } from "./api.js";
 import type { HostsResponse } from "./api-types.js";
 

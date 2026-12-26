@@ -8,6 +8,7 @@
 //! | [`page_size`] | `pub(super)` | `fn page_size() -> u64` |
 //! | [`ticks_per_second`] | `pub(in crate::privileged_helper)` | `fn ticks_per_second() -> f64` |
 //! | [`read_bounded_bytes`] | `pub(super)` | `fn read_bounded_bytes(reader: impl `[`Read`]`, limit: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
+//! | [`read_executable_header`] | `pub(super)` | `fn read_executable_header(id: `[`ProcessId`]`) -> Option<[u8; 20]>` |
 //! | [`read_procfs_text`] | `pub(super)` | `fn read_procfs_text(path: &str) -> `[`Result`]`<`[`String`]`>` |
 //! | [`read_process_stat`] | `pub(super)` | `fn read_process_stat(path: &str) -> `[`Result`]`<`[`Stat`]`>` |
 //! | [`read_procfs_fields`] | `pub(in crate::privileged_helper)` | `fn read_procfs_fields(path: &str) -> `[`Result`]`<`[`HashMap`]`<`[`String`]`, `[`String`]`>>` |
@@ -135,6 +136,15 @@ pub(super) fn read_process_io_stats(id: ProcessId) -> Result<IoStats> {
         write_bytes: parse_procfs_u64_field(&f, "write_bytes")
             .ok_or_else(|| anyhow!("missing write_bytes"))?,
     })
+}
+
+pub(super) fn read_executable_header(id: ProcessId) -> Option<[u8; 20]> {
+    let pid = id.pid;
+    let mut header = [0; 20];
+    fs::File::open(format!("/proc/{pid}/exe"))
+        .and_then(|mut file| file.read_exact(&mut header))
+        .ok()?;
+    Some(header)
 }
 
 #[cfg(test)]

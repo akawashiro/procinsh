@@ -2,7 +2,7 @@
 //!
 //! # Interface
 //! - [`launch_http_server`] (`pub(crate)`): `fn launch_http_server(config: ServerConfig) -> anyhow::Result<()>`.
-//! - [`ServerConfig`] (`pub(crate)`): listeners, agent links, the host name and privacy mode.
+//! - [`ServerConfig`] (`pub(crate)`): listeners, agent links, the host name, symbol lookups and privacy mode.
 //! - [`valid_host_name`] (`pub(crate)`): `fn valid_host_name(name: &str) -> bool`.
 #[path = "analysis/root.rs"]
 mod analysis;

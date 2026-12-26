@@ -1,13 +1,13 @@
+use super::super::fixtures::{compile_fixture, create_fixture};
+use super::super::image::{
+    ElfImage, create_elf_image, extend_elf_image, names_elf_image, sections_elf_image,
+    tables_elf_image,
+};
 use super::super::{SymbolInfo, elf_address, instruction_address, resolve_frame};
 use super::*;
+use crate::ipc::elf::{FileChunk, FileRange, MappedFileData};
 use crate::ipc::model::memory::parse_map;
-use std::process::Command;
-use std::{
-    fs,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{fs, os::unix::fs::MetadataExt, path::Path, sync::Arc};
 
 fn empty_elf() -> ElfSymbols {
     ElfSymbols {
@@ -15,6 +15,8 @@ fn empty_elf() -> ElfSymbols {
         segments: vec![(0x1100, 0x800, 0x2100)],
         symbols: vec![],
         dwarf: None,
+        retained_bytes: 0,
+        debug_id: None,
     }
 }
 
@@ -51,61 +53,20 @@ fn addresses_account_for_load_bias_offsets_pages_and_returns() {
 fn absent_and_symbol_only_frames_respect_symbol_bounds() {
     let mut elf = empty_elf();
     assert_eq!(resolve_frame(0x100, &elf), None);
-    elf.symbols.push((0x100, 0x20, "function".into()));
-    let expected = SymbolInfo {
-        name: Some("function".into()),
-        offset: Some(3),
-        ..Default::default()
-    };
-    assert_eq!(resolve_frame(0x103, &elf), Some(expected));
-    assert_eq!(resolve_frame(0x120, &elf), None);
-}
-
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+    for (raw, display) in [
+        ("function", "function"),
+        ("_ZN4demo3run17h0123456789abcdefE", "demo::run"),
+        ("_ZN4demo3runEi", "demo::run(int)"),
+    ] {
+        elf.symbols = vec![(0x100, 0x20, raw.into())];
+        let expected = SymbolInfo {
+            name: Some(display.into()),
+            offset: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(resolve_frame(0x103, &elf), Some(expected));
+        assert_eq!(resolve_frame(0x120, &elf), None);
     }
-}
-fn create_fixture() -> Fixture {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "procinsh-symbol-tests-{}-{serial}",
-        std::process::id()
-    ));
-    fs::create_dir(&dir).unwrap();
-    Fixture(dir)
-}
-
-fn compile_fixture(state: &Fixture, debug: &str, name: &str) -> PathBuf {
-    let source = state.0.join("fixture.c");
-    fs::write(
-        &source,
-        r#"
-static inline __attribute__((always_inline)) int inner(int x) {
-    volatile int y = x + 7;
-    return y * 3;
-}
-__attribute__((noinline)) int outer(int x) { return inner(x) + 1; }
-int main(int argc, char **argv) { return outer(argc); }
-"#,
-    )
-    .unwrap();
-    let path = state.0.join(name);
-    let output = Command::new("clang")
-        .args([debug, "-O2", "-fPIE", "-pie"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&path)
-        .output()
-        .expect("clang is required for DWARF fixtures");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    path
 }
 
 fn file_map(path: &Path) -> MemoryMap {
@@ -194,7 +155,10 @@ fn compressed_debug_sections_reject_decompression_bombs() {
     bytes[offset + 8..offset + 16].copy_from_slice(&(MAX_SECTION_SIZE + 1).to_le_bytes());
     bytes[offset + 16..offset + 24].copy_from_slice(&1_u64.to_le_bytes());
     fs::write(&path, bytes).unwrap();
-    assert!(load_elf_symbols(&path).is_none());
+    let elf = load_elf_symbols(&path).unwrap();
+    assert!(elf.dwarf.is_none());
+    assert!(elf.unwind.eh_frame.is_some());
+    assert!(elf.symbols.iter().any(|s| s.2 == "outer"));
 }
 
 fn load_elf_symbols(path: &Path) -> Option<ElfSymbols> {
@@ -208,7 +172,7 @@ fn load_cached_elf_symbols(cache: &mut ElfCache, map: &MemoryMap) -> Option<Arc<
 
     let path = Path::new(map.pathname.as_deref()?);
     let meta = fs::metadata(path).ok()?;
-    if meta.len() > MAX_FILE_SIZE {
+    if meta.len() > crate::ipc::elf::MAX_READ_SIZE {
         return None;
     }
     cache_elf_symbols_from_bytes(
@@ -247,53 +211,54 @@ fn rejected_file_versions_do_not_reuse_stale_symbols() {
     assert_eq!(rejected.2, 10);
 }
 
+fn capture_image(bytes: &[u8], identity: ElfFileId) -> (ElfImage, u64) {
+    let capture = |ranges: Vec<FileRange>| MappedFileData {
+        identity,
+        chunks: ranges
+            .into_iter()
+            .map(|range| FileChunk {
+                offset: range.offset,
+                bytes: bytes[range.offset as usize..(range.offset + range.length) as usize]
+                    .to_vec(),
+            })
+            .collect(),
+    };
+    let mut image = create_elf_image(capture(vec![FileRange {
+        offset: 0,
+        length: 64,
+    }]))
+    .unwrap();
+    let mut transferred = 64;
+    for stage in 0..3 {
+        let ranges = match stage {
+            0 => tables_elf_image(&image).unwrap(),
+            1 => names_elf_image(&image).unwrap(),
+            _ => sections_elf_image(&image).unwrap(),
+        };
+        transferred += ranges.iter().map(|range| range.length).sum::<u64>();
+        extend_elf_image(&mut image, capture(ranges)).unwrap();
+    }
+    (image, transferred)
+}
+
 #[test]
 fn selected_elf_ranges_preserve_symbols_sources_and_unwind_data() {
-    use crate::http_server::analysis::snapshot::symbol::{
-        cache::{parse_elf_symbols, parse_reader_elf_symbols},
-        create_elf_image, extend_elf_image, names_elf_image, sections_elf_image, tables_elf_image,
-    };
-
-    use crate::ipc::elf::{FileChunk, FileRange, MappedFileData};
     let fixture = create_fixture();
     for flag in ["-g", "-gline-tables-only"] {
         let path = compile_fixture(&fixture, flag, "sparse");
         let bytes = fs::read(&path).unwrap();
         let identity = (1, 2, bytes.len() as u64, 3, 4);
-        let capture = |ranges: Vec<FileRange>| MappedFileData {
-            identity,
-            chunks: ranges
-                .into_iter()
-                .map(|range| FileChunk {
-                    offset: range.offset,
-                    bytes: bytes[range.offset as usize..(range.offset + range.length) as usize]
-                        .to_vec(),
-                })
-                .collect(),
-        };
-        let mut image = create_elf_image(capture(vec![FileRange {
-            offset: 0,
-            length: 64,
-        }]))
-        .unwrap();
-        let mut transferred = 64;
-        for stage in 0..3 {
-            let ranges = match stage {
-                0 => tables_elf_image(&image).unwrap(),
-                1 => names_elf_image(&image).unwrap(),
-                _ => sections_elf_image(&image).unwrap(),
-            };
-            transferred += ranges.iter().map(|range| range.length).sum::<u64>();
-            extend_elf_image(&mut image, capture(ranges)).unwrap();
-        }
+        let (mut image, transferred) = capture_image(&bytes, identity);
         assert!(
             transferred < bytes.len() as u64,
             "unneeded file bytes should stay in helper"
         );
         let complete = parse_elf_symbols(&bytes).unwrap();
-        let sparse = parse_reader_elf_symbols(&image).unwrap();
+        let sparse = parse_reader_elf_symbols(&image, None).unwrap();
         assert_eq!(complete.symbols, sparse.symbols);
         assert_eq!(complete.segments, sparse.segments);
+        assert!(complete.debug_id.is_some());
+        assert_eq!(complete.debug_id, sparse.debug_id);
         assert_eq!(complete.unwind.eh_frame, sparse.unwind.eh_frame);
         assert_eq!(complete.unwind.eh_frame_hdr, sparse.unwind.eh_frame_hdr);
         for (start, size, _) in &complete.symbols {
@@ -304,8 +269,53 @@ fn selected_elf_ranges_preserve_symbols_sources_and_unwind_data() {
                 );
             }
         }
-        let mut changed = capture(vec![]);
+        let mut changed = MappedFileData {
+            identity,
+            chunks: vec![],
+        };
         changed.identity.4 += 1;
         assert!(extend_elf_image(&mut image, changed).is_err());
     }
+}
+
+#[test]
+fn large_elf_with_oversized_dwarf_retains_names_cfi_and_other_cache_entries() {
+    let fixture = create_fixture();
+    let path = compile_fixture(&fixture, "-g", "large");
+    let mut bytes = fs::read(&path).unwrap();
+    let file = object::File::parse(bytes.as_slice()).unwrap();
+    let index = file.section_by_name(".debug_info").unwrap().index().0;
+    let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let header = table + index * 64;
+    // Model a large file without allocating the unused DWARF section. The
+    // range fixture panics on any read outside the original small binary.
+    bytes[header + 24..header + 32].copy_from_slice(&(160_u64 << 20).to_le_bytes());
+    bytes[header + 32..header + 40].copy_from_slice(&(48_u64 << 20).to_le_bytes());
+    let map = file_map(&path);
+    let meta = fs::metadata(&path).unwrap();
+    let identity = (
+        meta.dev(),
+        meta.ino(),
+        256 << 20,
+        meta.mtime(),
+        meta.mtime_nsec(),
+    );
+    let (image, total) = capture_image(&bytes, identity);
+    assert!(total < bytes.len() as u64);
+    let mut cache = ElfCache::default();
+    let elf = cache_elf_symbols_from_image(&mut cache, &map, &image).unwrap();
+    assert!(elf.dwarf.is_none());
+    assert!(elf.unwind.eh_frame.is_some());
+    assert!(elf.retained_bytes < 1024 * 1024);
+    let address = elf.symbols.iter().find(|s| s.2 == "outer").unwrap().0;
+    assert_eq!(
+        resolve_frame(address, &elf).unwrap().name.as_deref(),
+        Some("outer")
+    );
+    let small = compile_fixture(&fixture, "-g", "small");
+    assert!(load_cached_elf_symbols(&mut cache, &file_map(&small)).is_some());
+    assert!(Arc::ptr_eq(
+        &elf,
+        &lookup_elf_symbols(&cache, &map).unwrap()
+    ));
 }

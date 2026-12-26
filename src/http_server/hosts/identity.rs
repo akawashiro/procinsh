@@ -135,7 +135,7 @@ mod privacy_tests {
         assert!(!json.contains("private-agent"));
         assert!(!json.contains("private-machine-id"));
         let registry = create_host_registry(super::local_host_info(Some("hub".into())));
-        let link = std::sync::Arc::new(create_agent_link().0);
+        let link = std::sync::Arc::new(create_agent_link(true).0);
         let id = admit_host_registry(&registry, info.clone(), link).unwrap();
         assert!(matches!(
             remote_host_registry(&registry, &info.name),

@@ -1,4 +1,4 @@
-//! Collect IPC activity records and track loss and unresolved resource identities.
+//! Collect IPC activity records and track dropped events.
 //!
 //! # Interface
 //!
@@ -7,13 +7,12 @@
 //! | [`IpcActivityCollector`] | `pub(super)` | `struct IpcActivityCollector` |
 //! | [`create_ipc_activity_collector`] | `pub(super)` | `fn create_ipc_activity_collector() -> `[`Result`]`<`[`IpcActivityCollector`]`>` |
 //! | [`lost_ipc_activity_collector`] | `pub(super)` | `fn lost_ipc_activity_collector(state: &`[`IpcActivityCollector`]`) -> u64` |
-//! | [`poll_ipc_activity_collector`] | `pub(super)` | `fn poll_ipc_activity_collector( state: &mut `[`IpcActivityCollector`]`, _snapshot: &`[`crate::ipc::model::system::SystemSnapshot`]`, ) -> `[`Result`]`<()>` |
+//! | [`poll_ipc_activity_collector`] | `pub(super)` | `fn poll_ipc_activity_collector(state: &mut `[`IpcActivityCollector`]`) -> `[`Result`]`<()>` |
 //! | [`drain_ipc_activity_collector`] | `pub(super)` | `fn drain_ipc_activity_collector(state: &mut `[`IpcActivityCollector`]`) -> `[`Vec`]`<`[`IpcEvent`]`>` |
-//! | [`unresolved_ipc_activity_collector`] | `pub(super)` | `fn unresolved_ipc_activity_collector(_state: &`[`IpcActivityCollector`]`) -> u64` |
 
 use crate::ipc::activity::IpcEvent;
 use anyhow::{Context, Result};
-use libbpf_rs::{MapCore, MapFlags, ObjectBuilder, RingBufferBuilder};
+use libbpf_rs::{MapCore, ObjectBuilder, RingBufferBuilder};
 use std::sync::{Arc, Mutex};
 /// Owns BPF resources and captures bounded raw IPC observations.
 pub(super) struct IpcActivityCollector {
@@ -90,34 +89,15 @@ pub(super) fn create_ipc_activity_collector() -> Result<IpcActivityCollector> {
 }
 
 pub(super) fn lost_ipc_activity_collector(state: &IpcActivityCollector) -> u64 {
-    state
-        .obj
-        .maps()
-        .find(|m| m.name() == "lost")
-        .and_then(|m| m.lookup(&0u32.to_ne_bytes(), MapFlags::ANY).ok().flatten())
-        .and_then(|v| v.try_into().ok())
-        .map(u64::from_ne_bytes)
-        .unwrap_or(0)
-        + state.drops.load(std::sync::atomic::Ordering::Relaxed)
+    super::lost_bpf_events(&state.obj) + state.drops.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub(super) fn poll_ipc_activity_collector(
-    state: &mut IpcActivityCollector,
-    _snapshot: &crate::ipc::model::system::SystemSnapshot,
-) -> Result<()> {
-    let consumed = state.ring.consume_raw_n(8192);
-    if consumed < 0 {
-        return Err(std::io::Error::from_raw_os_error(-consumed).into());
-    }
-    Ok(())
+pub(super) fn poll_ipc_activity_collector(state: &mut IpcActivityCollector) -> Result<()> {
+    super::poll_event_ring(&state.ring)
 }
 
 pub(super) fn drain_ipc_activity_collector(state: &mut IpcActivityCollector) -> Vec<IpcEvent> {
     state.queue.lock().unwrap().drain(..).collect()
-}
-
-pub(super) fn unresolved_ipc_activity_collector(_state: &IpcActivityCollector) -> u64 {
-    0
 }
 
 fn decode_ipc(bytes: &[u8]) -> Option<IpcEvent> {

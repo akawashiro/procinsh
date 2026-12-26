@@ -131,6 +131,14 @@ pub(super) fn dispatch_helper_ipc_service(
             mapping_start,
             ranges,
         } => process::acquire_process_elf_ranges(id, mapping_start, ranges),
+        MonitorRequest::ProcessDisassembly {
+            id,
+            mapping_start,
+            mapping_end,
+            address,
+        } => Ok(MonitorResponse::InstructionWindow(
+            process::acquire_instruction_window(id, mapping_start, mapping_end, address)?,
+        )),
         MonitorRequest::Processes => Ok(MonitorResponse::Data(AcquiredData::Processes(
             process::collect_processes()?,
         ))),
@@ -202,7 +210,16 @@ pub(super) fn dispatch_helper_ipc_service(
                             closed = data.exited;
                             Some(MonitorEvent::Observation(Arc::new(data)))
                         }
-                        Ok(false) => None,
+                        Ok(false) => {
+                            use tokio::sync::broadcast::error::TryRecvError;
+                            loop {
+                                match subscription.scene.try_recv() {
+                                    Ok(sample) => break Some(MonitorEvent::ProcessScene(sample)),
+                                    Err(TryRecvError::Lagged(_)) => continue,
+                                    Err(TryRecvError::Empty | TryRecvError::Closed) => break None,
+                                }
+                            }
+                        }
                         Err(_) => {
                             // watch::has_changed reports closure even if the
                             // final value has not been consumed. Forward it

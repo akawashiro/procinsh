@@ -269,7 +269,7 @@ mod tests {
     fn agent_link_fixture() -> Arc<AgentLink> {
         use crate::http_server::hosts::link::create_agent_link;
 
-        Arc::new(create_agent_link().0)
+        Arc::new(create_agent_link(true).0)
     }
 
     #[test]

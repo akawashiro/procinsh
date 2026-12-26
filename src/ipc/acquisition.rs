@@ -9,6 +9,12 @@
 //! | [`MemoryMaps`] | `pub(crate)` | `struct MemoryMaps` |
 //! | [`InstructionBytes`] | `pub(crate)` | `struct InstructionBytes` |
 //! | [`LiveSample`] | `pub(crate)` | `struct LiveSample` |
+//! | [`PageFaultSample`] | `pub(crate)` | `struct PageFaultSample` |
+//! | [`PageFaultBatch`] | `pub(crate)` | `struct PageFaultBatch` |
+//! | [`MemorySampleKind`] | `pub(crate)` | `enum MemorySampleKind` |
+//! | [`MemorySample`] | `pub(crate)` | `struct MemorySample` |
+//! | [`MemoryActivity`] | `pub(crate)` | `struct MemoryActivity` |
+//! | [`ProcessSceneSample`] | `pub(crate)` | `struct ProcessSceneSample` |
 //! | [`ProcessDetailSnapshot`] | `pub(crate)` | `struct ProcessDetailSnapshot` |
 //! | [`SystemActivity`] | `pub(crate)` | `struct SystemActivity` |
 //! | [`SystemMonitorStatus`] | `pub(crate)` | `struct SystemMonitorStatus` |
@@ -64,6 +70,7 @@ pub(crate) struct MemoryMaps {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct InstructionBytes {
+    pub(crate) preceding_bytes: Vec<u8>,
     pub(crate) address: u64,
     pub(crate) bytes: Vec<u8>,
     pub(crate) error: Option<String>,
@@ -92,8 +99,96 @@ pub(crate) struct LiveSample {
     pub(crate) unwind_stop: String,
     pub(crate) error: Option<String>,
 }
+/// Page-aligned fault observations within one delivery interval.
+#[derive(Clone, Debug)]
+pub(crate) struct PageFaultSample {
+    pub(crate) tid: i32,
+    pub(crate) page: u64,
+    pub(crate) major: bool,
+    pub(crate) count: u64,
+    pub(crate) observed_at: u64,
+}
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PageFaultBatch {
+    pub(crate) pages: Vec<PageFaultSample>,
+    pub(crate) lost: u64,
+    pub(crate) unavailable_threads: u32,
+}
+crate::ipc::codec::wire_struct!(PageFaultSample {
+    tid,
+    page,
+    major,
+    count,
+    observed_at
+});
+crate::ipc::codec::wire_struct!(PageFaultBatch {
+    pages,
+    lost,
+    unavailable_threads
+});
+
+/// PCs are fresh instruction samples. Only data PMU events produce loads and stores.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum MemorySampleKind {
+    Pc,
+    Load,
+    Store,
+}
+crate::ipc::codec::wire_enum!(MemorySampleKind {0=>Pc, 1=>Load, 2=>Store});
+
+/// A virtual page and the number of samples seen on it during one interval.
+#[derive(Clone, Debug)]
+pub(crate) struct MemorySample {
+    pub(crate) tid: i32,
+    pub(crate) page: u64,
+    pub(crate) kind: MemorySampleKind,
+    pub(crate) count: u64,
+    pub(crate) observed_at: u64,
+}
+crate::ipc::codec::wire_struct!(MemorySample {
+    tid,
+    page,
+    kind,
+    count,
+    observed_at
+});
+
+/// Coverage counts threads with open events, including those idle in this interval.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MemoryActivity {
+    pub(crate) samples: Vec<MemorySample>,
+    pub(crate) threads: u32,
+    pub(crate) load_threads: u32,
+    pub(crate) store_threads: u32,
+    pub(crate) lost: u64,
+}
+crate::ipc::codec::wire_struct!(MemoryActivity {
+    samples,
+    threads,
+    load_threads,
+    store_threads,
+    lost
+});
+
+/// Lightweight activity for the process address-space scene.
+#[derive(Clone, Debug)]
+pub(crate) struct ProcessSceneSample {
+    pub(crate) process_id: ProcessId,
+    pub(crate) captured_at: u64,
+    pub(crate) executable_header: Option<[u8; 20]>,
+    pub(crate) memory_activity: MemoryActivity,
+    pub(crate) page_faults: PageFaultBatch,
+}
+crate::ipc::codec::wire_struct!(ProcessSceneSample {
+    process_id,
+    captured_at,
+    executable_header,
+    memory_activity,
+    page_faults
+});
+
 /// SSE observation state with detailed maps and independently aged live samples.
-/// Map entries flatten structural mappings with optional RSS/PSS measurements.
+/// Map entries flatten structural mappings with optional RSS, PSS and swap measurements.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessDetailSnapshot {
     pub(crate) summary: ProcessSummary,
@@ -106,6 +201,7 @@ pub(crate) struct ProcessDetailSnapshot {
     pub(crate) rollup: Option<MemoryRollup>,
     pub(crate) live_samples: Vec<LiveSample>,
     pub(crate) mapping_snapshots: Vec<MappingSnapshot>,
+    pub(crate) page_faults: PageFaultBatch,
     pub(crate) sampling_error: Option<String>,
 }
 #[derive(Clone)]
@@ -213,6 +309,7 @@ crate::ipc::codec::wire_struct!(MemoryMaps {
 });
 
 crate::ipc::codec::wire_struct!(InstructionBytes {
+    preceding_bytes,
     address,
     bytes,
     error
@@ -273,6 +370,7 @@ impl crate::ipc::codec::Wire for ProcessDetailSnapshot {
         crate::ipc::codec::Wire::write(&self.rollup, o)?;
         crate::ipc::codec::Wire::write(&self.live_samples, o)?;
         crate::ipc::codec::Wire::write(&self.mapping_snapshots, o)?;
+        crate::ipc::codec::Wire::write(&self.page_faults, o)?;
         crate::ipc::codec::Wire::write(&self.sampling_error, o)?;
         Ok(())
     }
@@ -288,6 +386,7 @@ impl crate::ipc::codec::Wire for ProcessDetailSnapshot {
             rollup: crate::ipc::codec::Wire::read(i)?,
             live_samples: crate::ipc::codec::Wire::read(i)?,
             mapping_snapshots: crate::ipc::codec::Wire::read(i)?,
+            page_faults: crate::ipc::codec::Wire::read(i)?,
             sampling_error: crate::ipc::codec::Wire::read(i)?,
         })
     }

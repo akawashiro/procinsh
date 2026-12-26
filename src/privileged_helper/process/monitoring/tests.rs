@@ -44,7 +44,7 @@ fn discovery_rates_history_and_process_exit() {
     assert!(!other.receiver.borrow().exited);
     assert_eq!(other.receiver.borrow().summary.identity, other_id);
     assert!(
-        observe_process_monitor(&app, target.id, reserve_process_monitor(&app).unwrap()).is_err()
+        observe_process_monitor(&app, target.id, reserve_process_monitor(&app).unwrap(),).is_err()
     );
     stop_process_monitor(&app);
     drop(session);

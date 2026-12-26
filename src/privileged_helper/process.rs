@@ -5,12 +5,11 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`acquire_process_elf_ranges`] | `pub(super)` | `fn acquire_process_elf_ranges( id: `[`ProcessId`]`, mapping_start: u64, ranges: `[`Vec`]`<`[`crate::ipc::elf::FileRange`]`>, ) -> `[`anyhow::Result`]`<`[`crate::ipc::schema::MonitorResponse`]`>` |
+//! | [`acquire_instruction_window`] | `pub(super)` | `fn acquire_instruction_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`anyhow::Result`]`<`[`InstructionWindow`](crate::ipc::schema::InstructionWindow)`>` |
 //! | [`ObservationSession`] | `pub(super)` | `struct ObservationSession` |
 //! | [`ProcessMonitor`] | `pub(super)` | `struct ProcessMonitor` |
 //! | [`collect_processes`] | `pub(super)` | `fn collect_processes() -> `[`Result`](anyhow::Result)`<`[`Vec`]`<`[`ProcessSummary`](crate::ipc::acquisition::ProcessSummary)`>>` |
 //! | [`validate_process_id`](fn@validate_process_id) | `pub(super)` | `fn validate_process_id(id: `[`ProcessId`]`) -> `[`Result`](anyhow::Result)`<()>` |
-//! | [`enable_privacy`] | `pub(super)` | `fn enable_privacy()` |
-//! | [`privacy_enabled`] | `pub(super)` | `fn privacy_enabled() -> bool` |
 //! | [`SubscribeError`] | `pub(super)` | `enum SubscribeError` |
 //! | [`collect_file_descriptors`] | `pub(super)` | `fn collect_file_descriptors( id: `[`ProcessId`]`, ) -> `[`Result`](anyhow::Result)`<`[`crate::ipc::descriptors::FileDescriptors`]`>` |
 //! | [`collect_memory_maps`] | `pub(super)` | `fn collect_memory_maps(id: `[`ProcessId`]`) -> `[`Result`](anyhow::Result)`<`[`MemoryMaps`](crate::ipc::acquisition::MemoryMaps)`>` |
@@ -58,7 +57,7 @@ mod validate_process_id;
 use crate::ipc::schema::ProcessId;
 use collect_process::collect_process_summary;
 pub(super) use collect_process::collect_processes;
-pub(super) use memory::{enable_privacy, privacy_enabled};
+pub(super) use memory::acquire_instruction_window;
 #[cfg(test)]
 pub(super) use validate_process_id::read_process_id;
 pub(super) use validate_process_id::validate_process_id;

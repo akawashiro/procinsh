@@ -33,9 +33,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
-use crate::ipc::acquisition::ProcessDetailSnapshot;
+use crate::ipc::acquisition::{ProcessDetailSnapshot, ProcessSceneSample};
+
+const SCENE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Failure to reserve a process observation subscription.
 #[derive(Debug, PartialEq, Eq)]
@@ -63,6 +65,7 @@ impl Drop for ObservationPermit {
 }
 pub(in crate::privileged_helper) struct ObservationSession {
     pub(in crate::privileged_helper) receiver: watch::Receiver<ProcessDetailSnapshot>,
+    pub(in crate::privileged_helper) scene: broadcast::Receiver<ProcessSceneSample>,
     _permit: ObservationPermit,
 }
 pub(in crate::privileged_helper) fn create_process_monitor(interval: Duration) -> ProcessMonitor {
@@ -105,6 +108,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
 ) -> Result<ObservationSession> {
     use crate::privileged_helper::process::snapshot::{
         bootstrap_sampler, create_sampler, latest_sampler, mapping_snapshots_sampler, poll_sampler,
+        take_page_faults, take_scene_sample,
     };
 
     let mut target = capture_target(id)?;
@@ -115,9 +119,12 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     if let Err(error) = bootstrap_sampler(&mut sampler, &structural_maps) {
         target.sampling_error = Some(format!("{error:#}"));
     }
+    target.page_faults = take_page_faults(&mut sampler);
     target.live_samples = latest_sampler(&sampler);
     target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
     let (tx, receiver) = watch::channel(target.clone());
+    // Bound queued activity while a client is behind.
+    let (scene_tx, scene) = broadcast::channel(4);
     let state = monitor.clone();
     let cancelled = permit.cancelled.clone();
     let mut workers = monitor.workers.lock().unwrap();
@@ -143,6 +150,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                 id.start_time_ticks
             );
             let mut maps_at = Instant::now();
+            let mut scene_at = maps_at + SCENE_INTERVAL;
             loop {
                 let start = Instant::now();
                 while start.elapsed() < state.interval
@@ -150,13 +158,22 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                     && !cancelled.load(Ordering::Relaxed)
                 {
                     match poll_sampler(&mut sampler, &structural_maps) {
-                        Ok(()) => target.sampling_error = None,
-                        Err(e) => target.sampling_error = Some(e.to_string()),
+                        Ok(()) => {
+                            target.sampling_error = None;
+                            if Instant::now() >= scene_at {
+                                let _ = scene_tx.send(take_scene_sample(&mut sampler));
+                                scene_at = Instant::now() + SCENE_INTERVAL;
+                            }
+                        }
+                        Err(e) => {
+                            target.sampling_error = Some(e.to_string());
+                            scene_at = Instant::now() + SCENE_INTERVAL;
+                        }
                     }
-                    std::thread::sleep(
-                        Duration::from_millis(50)
-                            .min(state.interval.saturating_sub(start.elapsed())),
-                    );
+                    let delay = Duration::from_millis(50)
+                        .min(state.interval.saturating_sub(start.elapsed()));
+                    let delay = delay.min(scene_at.saturating_duration_since(Instant::now()));
+                    std::thread::sleep(delay);
                 }
                 if process_monitor_is_stopped(&state)
                     || cancelled.load(Ordering::Relaxed)
@@ -188,6 +205,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
                             .is_some_and(|e| e.to_string().starts_with("Process exited"));
                     }
                 }
+                target.page_faults = take_page_faults(&mut sampler);
                 target.live_samples = latest_sampler(&sampler);
                 target.mapping_snapshots = mapping_snapshots_sampler(&sampler);
                 tx.send_replace(target.clone());
@@ -201,6 +219,7 @@ pub(in crate::privileged_helper) fn observe_process_monitor(
     workers.push(worker);
     Ok(ObservationSession {
         receiver,
+        scene,
         _permit: permit,
     })
 }
@@ -242,6 +261,7 @@ fn capture_target(id: ProcessId) -> Result<ProcessDetailSnapshot> {
         rollup: None,
         live_samples: Vec::new(),
         mapping_snapshots: Vec::new(),
+        page_faults: Default::default(),
         sampling_error: None,
     };
     refresh_maps(&mut target);

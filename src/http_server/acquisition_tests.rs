@@ -124,7 +124,7 @@ async fn live_samples_are_interpreted_by_main() {
         else {
             panic!("expected mappings")
         };
-        let client = create_monitor_client(helper.socket.try_clone().unwrap()).unwrap();
+        let client = create_monitor_client(helper.socket.try_clone().unwrap(), false).unwrap();
         let mut session =
             observe_monitor_client(&client, MonitorRequest::ObserveProcess { id: target.id })
                 .await
@@ -154,12 +154,11 @@ async fn live_samples_are_interpreted_by_main() {
                         "{sample}"
                     );
                     assert_eq!(sample["architecture"], std::env::consts::ARCH);
-                    assert!(
-                        !sample["disassembly"]["bytes"]
-                            .as_array()
-                            .unwrap()
-                            .is_empty()
-                    );
+                    let code = &sample["disassembly"];
+                    assert!(!code["bytes"].as_array().unwrap().is_empty());
+                    assert!(code.get("preceding_bytes").is_none());
+                    assert_eq!(code["instructions"][0]["address"], code["address"]);
+                    assert_eq!(code["instructions"][0]["current"], true);
                     let frames = sample["call_stack"].as_array().unwrap();
                     let main = frames.iter().any(|f| f["symbol"] == "main");
                     interpreted |= match name {

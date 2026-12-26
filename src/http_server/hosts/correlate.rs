@@ -7,10 +7,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`CrossHostLinks`] | `pub(in crate::http_server)` | `struct CrossHostLinks` |
-//! | [`correlate_host_connections`] | `pub(in crate::http_server)` | `fn correlate_host_connections( hosts: &[(&str, &`[`Value`]`)], ) -> `[`CrossHostLinks`] |
+//! - [`CrossHostLinks`] (`pub(in crate::http_server)`) `struct CrossHostLinks`
+//! - [`correlate_host_connections`] (`pub(in crate::http_server)`) `fn correlate_host_connections( hosts: &[(&str, &`[`Value`]`)], ) -> `[`CrossHostLinks`]
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

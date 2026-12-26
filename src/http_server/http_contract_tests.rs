@@ -24,7 +24,7 @@ fn build_test_app() -> Router {
 async fn headers_report_the_binary_revision_on_all_pages() {
     let sha = env!("PROCINSH_BUILD_GIT_SHA");
     let dirty = env!("PROCINSH_BUILD_GIT_DIRTY") == "true";
-    for path in ["/", "/list", "/process/1", "/space"] {
+    for path in ["/", "/process/1", "/space"] {
         let response = build_test_app()
             .oneshot(
                 Request::builder()
@@ -44,8 +44,6 @@ async fn headers_report_the_binary_revision_on_all_pages() {
         if path == "/" || path == "/space" {
             assert!(html.contains("id=\"world\""), "{path} displays SPACE");
             assert!(!html.contains("id=\"process-list\""));
-        } else if path == "/list" {
-            assert!(html.contains("id=\"process-list\""));
         }
         if sha.is_empty() {
             assert!(!html.contains("id=\"build-commit\""));
@@ -68,7 +66,6 @@ async fn security_and_embedded_resources() {
             403,
         ),
         ("127.0.0.1:8080", None, "/", 200),
-        ("127.0.0.1:8080", None, "/list", 200),
         ("localhost:8080", None, "/THREE-LICENSE.txt", 200),
         ("localhost:8080", None, "/assets/missing.js", 404),
         ("node.example:9090", None, "/api/config", 200),
@@ -202,7 +199,7 @@ async fn gzip_negotiation_and_resources() {
         "/space".to_owned(),
         "/api/processes".to_owned(),
     ]);
-    for page in ["/list", "/process/1", "/space"] {
+    for page in ["/process/1", "/space"] {
         let response = build_test_app()
             .oneshot(
                 Request::builder()
@@ -350,7 +347,7 @@ async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
             }
         }
     });
-    let client = create_monitor_client(application).unwrap();
+    let client = create_monitor_client(application, false).unwrap();
     let hosts = Arc::new(create_host_registry(super::host_info_fixture("local")));
     let app = router(
         Arc::new(remote_app_state(Duration::from_millis(20), client, hosts)),
@@ -376,4 +373,27 @@ async fn native_acquisition_gap_forces_full_sse_resynchronization_and_close() {
     .await;
     drop(app);
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn active_process_link_redirects_to_a_specific_identity() {
+    let response = build_test_app()
+        .oneshot(
+            Request::builder()
+                .uri("/process/active")
+                .header("host", "node.example:9090")
+                .header("sec-fetch-site", "cross-site")
+                .header("sec-fetch-mode", "navigate")
+                .header("sec-fetch-dest", "document")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 307);
+    assert_eq!(
+        response.headers()["location"],
+        "/process/7?start_time_ticks=1"
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
 }

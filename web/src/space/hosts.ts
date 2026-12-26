@@ -17,7 +17,7 @@ export const HOST_LAYER_GAP = 56;
 
 const id = (host: string, value: ProcessId): ProcessId => ({ ...value, host });
 /** A host-local ID, such as a relation ID or a PCI address, made unique across hosts. */
-export const hostId = (host: string, value: string) => `${host}@${value}`;
+const hostId = (host: string, value: string) => `${host}@${value}`;
 
 function rdmaOwner(host: string, owner: RdmaEndpointOwner): RdmaEndpointOwner {
   return owner.kind === "process"

@@ -12,7 +12,10 @@ import {
   cpuActivity,
 } from "./support/fixtures.js";
 
-function setup(scene: TourScene = { subjects: [], connections: [] }) {
+function setup(
+  scene: TourScene = { subjects: [], connections: [] },
+  random = () => 0.5,
+) {
   const camera = new T.PerspectiveCamera(45, 1.6, 0.1, 1500);
   camera.up.set(0, 0, 1);
   camera.position.set(65, -85, 70);
@@ -35,7 +38,7 @@ function setup(scene: TourScene = { subjects: [], connections: [] }) {
     () => {
       rearranges++;
     },
-    () => 0.5,
+    random,
   );
   let time = 0;
   function advance(seconds: number) {
@@ -226,7 +229,7 @@ describe("SPACE cinematic tour", () => {
   test("flythrough safely resumes after hiding and manual interruption freezes its pose", () => {
     const s = setup(busy);
     s.tour.start();
-    s.advance(52 / 1.4 + 10 / 1.4 + 3);
+    s.advance(78 / 1.4 + 10 / 1.4 + 3);
     expect(s.tour.shotKind).toBe("flythrough");
     const position = s.camera.position.clone();
     const target = s.controls.target.clone();
@@ -241,19 +244,45 @@ describe("SPACE cinematic tour", () => {
     expect(s.controls.target.distanceTo(target)).toBeLessThan(1e-9);
   });
 
-  test("hero compositions favor connected activity, then avoid the previous subject", () => {
-    const s = setup(busy);
-    s.tour.start();
-    s.advance(44 / 1.4);
-    expect(s.tour.shotKind).toBe("hero");
-    expect(s.controls.target.x).toBeCloseTo(12);
-    s.advance(83 / 1.4);
-    expect(s.tour.shotKind).toBe("hero");
-    expect(s.controls.target.x).toBeCloseTo(-12);
-    // A frozen scene does not need activity updates to keep the tour running.
-    s.advance(100);
-    expect(s.tour.active).toBe(true);
-  });
+  test.each([
+    { random: 0.25, count: 3, targets: [12, -12] },
+    { random: 0.5, count: 3, targets: [12, -12, 0] },
+    { random: 0.5, count: 1, targets: [12] },
+    { random: 0.5, count: 0, targets: [] },
+  ])(
+    "visits distinct processes before the flythrough with $count candidates and random $random",
+    ({ random, count, targets }) => {
+      const s = setup(
+        {
+          ...busy,
+          subjects: [
+            busy.subjects[1],
+            busy.subjects[0],
+            {
+              id: "idle",
+              position: { x: 0, y: 0, z: 4 },
+              activity: 0,
+              connections: 0,
+            },
+          ].slice(0, count),
+        },
+        () => random,
+      );
+      s.tour.start();
+      expect(s.tour.shotKind).toBe("overview");
+      const actualTargets: number[] = [];
+      for (let i = 0; i < 1000 && s.tour.shotKind !== "flythrough"; i++) {
+        const samples = s.samples();
+        s.advance(0.1);
+        if (s.samples() === samples || s.tour.shotKind !== "hero") continue;
+        s.advance(9);
+        actualTargets.push(s.controls.target.x);
+      }
+      expect(s.tour.shotKind).toBe("flythrough");
+      expect(actualTargets).toHaveLength(targets.length);
+      targets.forEach((x, i) => expect(actualTargets[i]).toBeCloseTo(x));
+    },
+  );
 
   test("hidden-tab resume and large frame gaps never fast-forward or retarget", () => {
     const s = setup(busy);

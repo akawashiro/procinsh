@@ -1,3 +1,4 @@
+import { layoutMaps } from "../shared/memory-layout.js";
 // Own system subscriptions, observed state, retained activity, and display updates.
 // Delegate snapshot merging and resource placement to pure transformations.
 import { mergeSnapshot } from "./snapshot-merge.js";
@@ -13,7 +14,6 @@ import {
   key,
   ipcKey,
   fileLabel,
-  layoutMaps,
   excludedSocket,
   isSpaceRelationVisible,
   socketOwnerKey,
@@ -603,6 +603,15 @@ export class SpaceDataStore {
     this.running = true;
     this.connect();
   }
+  private receiveSnapshot(data: SystemSnapshot) {
+    this.replaceSnapshot(data);
+    this.observe({ type: "snapshot", at_ms: 0, data });
+    this.events.snapshot();
+  }
+  private receiveActivity(data: SpaceActivity) {
+    this.observe({ type: "activity", at_ms: 0, data });
+    this.events.activity(this.ingestActivity(data));
+  }
   private connect() {
     if (!this.running || this.source) return;
     clearTimeout(this.retry);
@@ -621,6 +630,9 @@ export class SpaceDataStore {
       );
       if (this.running) this.retry = setTimeout(() => this.connect(), 3000);
     };
+    current.addEventListener("gap", () => {
+      if (this.source === current) this.events.gap();
+    });
     if (this.host === ALL_HOSTS) {
       this.listenMerged(current);
       return;
@@ -635,19 +647,10 @@ export class SpaceDataStore {
         this.connect();
         return;
       }
-      this.replaceSnapshot(merged);
-      this.observe({ type: "snapshot", at_ms: 0, data: merged });
-      this.events.snapshot();
+      this.receiveSnapshot(merged);
     });
     current.addEventListener("activity", (event) => {
-      if (this.source === current) {
-        const activity = JSON.parse(event.data);
-        this.observe({ type: "activity", at_ms: 0, data: activity });
-        this.events.activity(this.ingestActivity(activity));
-      }
-    });
-    current.addEventListener("gap", () => {
-      if (this.source === current) this.events.gap();
+      if (this.source === current) this.receiveActivity(JSON.parse(event.data));
     });
   }
   /** Merged view: per-host baselines composed into one layered snapshot. */
@@ -661,9 +664,7 @@ export class SpaceDataStore {
         if (this.qualified.has(host))
           ordered.set(host, this.qualified.get(host)!);
       const composed = composeHosts(ordered, this.links);
-      this.replaceSnapshot(composed);
-      this.observe({ type: "snapshot", at_ms: 0, data: composed });
-      this.events.snapshot();
+      this.receiveSnapshot(composed);
     };
     current.addEventListener("hosts", (event) => {
       if (this.source !== current) return;
@@ -708,12 +709,7 @@ export class SpaceDataStore {
       const { host, ...activity } = JSON.parse(event.data) as SpaceActivity & {
         host: string;
       };
-      const qualified = qualifyActivity(host, activity);
-      this.observe({ type: "activity", at_ms: 0, data: qualified });
-      this.events.activity(this.ingestActivity(qualified));
-    });
-    current.addEventListener("gap", () => {
-      if (this.source === current) this.events.gap();
+      this.receiveActivity(qualifyActivity(host, activity));
     });
   }
   private close() {
@@ -736,10 +732,10 @@ export class SpaceDataStore {
 
 if (import.meta.vitest) {
   const { test } = import.meta.vitest;
+  const assert: typeof import("node:assert/strict") = (
+    await import("node:assert/strict")
+  ).default;
   test("memory layout and edge direction", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
     const { processInfo, memoryMap, fdEndpoint, fdRelation, socketEndpoint } =
       await import("../../tests/support/fixtures.js");
     const regions = layoutMaps([
@@ -824,9 +820,6 @@ if (import.meta.vitest) {
     }
   });
   test("network activity direction", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
     const { fdRelation } = await import("../../tests/support/fixtures.js");
     const external = fdRelation({ peer: null, shared: false });
     assert.equal(
@@ -844,10 +837,7 @@ if (import.meta.vitest) {
       -1,
     );
   });
-  test("recent files and placement", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("recent files and placement", () => {
     {
       const files = new RecentFiles(),
         owner = { pid: 1, start_time_ticks: 1 },
@@ -955,9 +945,6 @@ if (import.meta.vitest) {
     }
   });
   test("space-data regression", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
     const { processInfo, fdEndpoint, fdRelation, spaceActivity, cpuActivity } =
       await import("../../tests/support/fixtures.js");
     type TestEventSource =

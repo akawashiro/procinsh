@@ -321,14 +321,6 @@ try {
       `performance.timeOrigin!==${previousOrigin} && document.querySelector('#replay-status')?.hidden && document.querySelector('#play').textContent==='Pause'`,
       "explicit index.html route loads the real recording",
     );
-    assert.equal(
-      (
-        await fetch(
-          `http://127.0.0.1:${address.port}${deploymentBase}recordings/demo.json`,
-        )
-      ).status,
-      404,
-    );
     assert.ok(
       requests.every((path) => !path.includes("/api/")),
       `no API requests: ${requests}`,

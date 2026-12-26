@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`resolve_descriptor_relations`] | `pub(crate)` | `fn resolve_descriptor_relations(data: &mut `[`FileDescriptors`]`)` |
+//! - [`resolve_descriptor_relations`] (`pub(crate)`) `fn resolve_descriptor_relations(data: &mut `[`FileDescriptors`]`)`
 
 use crate::ipc::descriptors::{Endpoint, FileDescriptorInfo, FileDescriptors, Key, Owner};
 use crate::ipc::{
@@ -90,7 +88,6 @@ struct FileDescriptorInfoJson {
     access: FdAccess,
     protocol: Option<SocketProtocol>,
     state: Option<SocketState>,
-    /// Socket listener/peer availability; null for non-socket descriptors.
     connection_status: Option<SocketConnectionStatus>,
     local: Option<InetAddress>,
     remote: Option<InetAddress>,

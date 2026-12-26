@@ -1,3 +1,4 @@
+import { regionColor } from "../shared/memory-layout.js";
 // Compose SPACE geometry builders and own scene updates, selection, and resource disposal.
 import * as T from "three";
 import { buildRdma, RDMA_DEVICE_HEIGHT } from "./scene-rdma.js";
@@ -350,18 +351,6 @@ export function createSpaceScene() {
   edgeSelection.name = "selected-connection";
   edgeSelection.visible = false;
   scene.add(edgeSelection);
-  function regionColor(r: Region) {
-    const p = r.pathname || "";
-    return p.includes("[stack")
-      ? 0xab8add
-      : p === "[heap]"
-        ? 0x6cda92
-        : r.executable
-          ? 0x5ddad4
-          : r.writable
-            ? 0x347d91
-            : 0x244b5e;
-  }
   function disposeGroup() {
     geometryGroup.traverse((object) => disposeObject(object, retiredMaterials));
     scene.remove(geometryGroup);

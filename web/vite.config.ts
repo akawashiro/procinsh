@@ -41,13 +41,11 @@ function applicationPages(): Plugin {
           );
           return;
         }
-        const page = /^\/list\/?$/.test(path)
-          ? "list"
-          : /^\/process\/\d+\/?$/.test(path)
-            ? "process"
-            : /^\/(?:space\/?)?$/.test(path)
-              ? "space"
-              : null;
+        const page = /^\/process\/\d+\/?$/.test(path)
+          ? "process"
+          : /^\/(?:space\/?)?$/.test(path)
+            ? "space"
+            : null;
         if (page) request.url = `/${page}/index.html${url.search}`;
         next();
       });
@@ -79,7 +77,7 @@ export default defineConfig(({ mode }) => {
       rolldownOptions: {
         input: {
           ...Object.fromEntries(
-            ["list", "process", "space", "replay/space"].map((page) => [
+            ["process", "space", "replay/space"].map((page) => [
               page,
               resolve(import.meta.dirname, page, "index.html"),
             ]),

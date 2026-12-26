@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`SnapshotEncoder`] | `pub(super)` | `struct SnapshotEncoder` |
-//! | [`encode_snapshot_encoder`] | `pub(super)` | `fn encode_snapshot_encoder( state: &mut `[`SnapshotEncoder`]`, snapshot: `[`Arc`]`<`[`Value`]`>, force_full: bool, now: `[`Instant`]`, ) -> `[`serde_json::Result`]`<`[`String`]`>` |
+//! - [`SnapshotEncoder`] (`pub(super)`) `struct SnapshotEncoder`
+//! - [`encode_snapshot_encoder`] (`pub(super)`) `fn encode_snapshot_encoder( state: &mut `[`SnapshotEncoder`]`, snapshot: `[`Arc`]`<`[`Value`]`>, force_full: bool, now: `[`Instant`]`, ) -> `[`serde_json::Result`]`<`[`String`]`>`
 
 use serde_json::{Value, json};
 use std::{

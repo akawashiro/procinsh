@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`append_history_observation`] | `pub(crate)` | `fn append_history_observation( history: &mut `[`VecDeque`]`<`[`HistoryPoint`]`>, observation: &`[`ProcessObservation`]`, )` |
+//! - [`append_history_observation`] (`pub(crate)`) `fn append_history_observation( history: &mut `[`VecDeque`]`<`[`HistoryPoint`]`>, observation: &`[`ProcessObservation`]`, )`
 
 use crate::ipc::history::HistoryPoint;
 use crate::ipc::model::process::ProcessObservation;

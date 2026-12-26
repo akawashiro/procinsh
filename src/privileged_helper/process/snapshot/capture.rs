@@ -9,10 +9,12 @@
 //! | [`bootstrap_sampler`] | `pub(in crate::privileged_helper::process)` | `fn bootstrap_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`poll_sampler`] | `pub(in crate::privileged_helper::process)` | `fn poll_sampler( state: &mut `[`Sampler`]`, maps: &[`[`MemoryMap`]`], ) -> `[`Result`]`<()>` |
 //! | [`mapping_snapshots_sampler`] | `pub(in crate::privileged_helper::process)` | `fn mapping_snapshots_sampler( state: &`[`Sampler`]`, ) -> `[`Vec`]`<`[`MappingSnapshot`]`>` |
+//! | [`take_page_faults`] | `pub(in crate::privileged_helper::process)` | `fn take_page_faults(state: &mut `[`Sampler`]`) -> `[`PageFaultBatch`] |
+//! | [`take_scene_sample`] | `pub(in crate::privileged_helper::process)` | `fn take_scene_sample(state: &mut `[`Sampler`]`) -> `[`ProcessSceneSample`] |
 //! | [`latest_sampler`] | `pub(in crate::privileged_helper::process)` | `fn latest_sampler(state: &`[`Sampler`]`) -> `[`Vec`]`<`[`LiveSample`]`>` |
 //!
 
-use super::perf::PerfEventReader;
+use super::perf::{self, PerfEventReader};
 use super::sample::monotonic_ns;
 #[cfg(test)]
 use crate::ipc::acquisition::SampleSource;
@@ -30,19 +32,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn executable_header(id: ProcessId) -> Option<[u8; 20]> {
-    let pid = id.pid;
-    use std::io::Read;
-    let mut header = [0; 20];
-    std::fs::File::open(format!("/proc/{pid}/exe"))
-        .and_then(|mut file| file.read_exact(&mut header))
-        .ok()?;
-    Some(header)
-}
-
 const PTRACE_INTERVAL: Duration = Duration::from_secs(10);
 
-use crate::ipc::acquisition::LiveSample;
+use crate::ipc::acquisition::{
+    LiveSample, MemoryActivity, MemorySample, MemorySampleKind, PageFaultBatch, PageFaultSample,
+    ProcessSceneSample,
+};
 fn create_waiting_live_sample(tid: i32, executable_header: Option<[u8; 20]>) -> LiveSample {
     LiveSample {
         tid,
@@ -69,24 +64,109 @@ struct Thread {
     start_time: u64,
     event: Option<PerfEventReader>,
     switch_event: Option<PerfEventReader>,
+    faults: [Option<PerfEventReader>; 2],
+    memory: perf::MemoryReaders,
     setup_error: Option<String>,
     ptrace_error: Option<String>,
     latest: LiveSample,
     sampled_ns: Option<u64>,
     code_pac_mask: Option<u64>,
 }
+#[derive(Default)]
+struct FaultAccumulator {
+    pages: BTreeMap<(i32, u64, bool), PageFaultSample>,
+    lost: u64,
+}
+
+fn record_fault(state: &mut FaultAccumulator, tid: i32, page: u64, major: bool, observed_at: u64) {
+    let key = (tid, page, major);
+    if let Some(entry) = state.pages.get_mut(&key) {
+        entry.count += 1;
+        entry.observed_at = observed_at;
+    } else if state.pages.len() < 1024 {
+        state.pages.insert(
+            key,
+            PageFaultSample {
+                tid,
+                page,
+                major,
+                count: 1,
+                observed_at,
+            },
+        );
+    } else {
+        state.lost += 1;
+    }
+}
+
+struct MemoryActivityCollector {
+    faults: FaultAccumulator,
+    events: Vec<perf::MemoryEvent>,
+    samples: BTreeMap<(i32, u64, MemorySampleKind), MemorySample>,
+    lost: u64,
+}
+
+fn record_memory_activity(
+    memory_activity: &mut MemoryActivityCollector,
+    maps: &[MemoryMap],
+    page_size: u64,
+    tid: i32,
+    address: u64,
+    kind: MemorySampleKind,
+    observed_at: u64,
+) {
+    // A stale maps snapshot can omit recent allocations. Do not publish an
+    // address outside the target's known user mappings or the byte offset.
+    let Some(map) = maps.get(maps.partition_point(|map| map.end <= address)) else {
+        return;
+    };
+    if address < map.start || (kind == MemorySampleKind::Pc && !map.executable) {
+        return;
+    }
+    let page = address - address % page_size;
+    let key = (tid, page, kind);
+    if let Some(sample) = memory_activity.samples.get_mut(&key) {
+        sample.count += 1;
+        sample.observed_at = sample.observed_at.max(observed_at);
+    } else if memory_activity.samples.len() < 512 {
+        memory_activity.samples.insert(
+            key,
+            MemorySample {
+                tid,
+                page,
+                kind,
+                count: 1,
+                observed_at,
+            },
+        );
+    } else {
+        memory_activity.lost += 1;
+    }
+}
+
 pub(in crate::privileged_helper::process) struct Sampler {
     id: ProcessId,
     executable_header: Option<[u8; 20]>,
     threads: BTreeMap<i32, Thread>,
+    faults: FaultAccumulator,
+    memory_activity: MemoryActivityCollector,
+    page_size: u64,
     next_ptrace: Option<Instant>,
     context: Arc<MappingSnapshot>,
 }
 pub(in crate::privileged_helper::process) fn create_sampler(id: ProcessId) -> Sampler {
     Sampler {
         id,
-        executable_header: executable_header(id),
+        executable_header: procfs::read_executable_header(id),
         threads: BTreeMap::new(),
+        faults: FaultAccumulator::default(),
+        memory_activity: MemoryActivityCollector {
+            faults: FaultAccumulator::default(),
+            events: perf::memory_events(),
+            samples: BTreeMap::new(),
+            lost: 0,
+        },
+        page_size: unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64,
         next_ptrace: None,
         context: Arc::new(MappingSnapshot {
             epoch: 0,
@@ -185,6 +265,9 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 }
             };
             Thread {
+                faults: [false, true]
+                    .map(|major| super::perf::open_fault_reader(state.id.pid, tid, major).ok()),
+                memory: perf::open_memory_readers(&state.memory_activity.events, state.id.pid, tid),
                 switch_event,
                 setup_error: latest.error.clone(),
                 ptrace_error: None,
@@ -195,6 +278,36 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
                 code_pac_mask: None,
             }
         });
+        let wall = crate::privileged_helper::timestamp_ms();
+        let now = monotonic_ns();
+        let memory_activity = &mut state.memory_activity;
+        for (index, event) in thread.faults.iter_mut().enumerate() {
+            let Some(event) = event else { continue };
+            let major = index == 1;
+            let previous_loss = event.lost;
+            let _ = super::perf::drain_fault_reader(event, |time, addr| {
+                let page = addr - addr % state.page_size;
+                let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
+                record_fault(&mut state.faults, tid, page, major, observed_at);
+                record_fault(&mut memory_activity.faults, tid, page, major, observed_at);
+            });
+            let lost = event.lost.saturating_sub(previous_loss);
+            state.faults.lost += lost;
+            memory_activity.faults.lost += lost;
+        }
+        let lost = perf::drain_memory_readers(&mut thread.memory, |time, addr, kind| {
+            let observed_at = wall.saturating_sub(now.saturating_sub(time) / 1_000_000);
+            record_memory_activity(
+                memory_activity,
+                maps,
+                state.page_size,
+                tid,
+                addr,
+                kind,
+                observed_at,
+            );
+        });
+        memory_activity.lost += lost;
         let mut newest = None;
         let mut lost = 0u64;
         thread.latest.error = match (&thread.setup_error, &thread.ptrace_error) {
@@ -223,6 +336,19 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
         if let Some(sample) = newest
             && thread.sampled_ns.is_none_or(|time| sample.time_ns > time)
         {
+            // A fresh perf PC may repeat in a tight loop. Neither retained
+            // samples nor the periodic ptrace inspection indicate activity.
+            let pc = crate::ipc::registers::pc_register_set(&sample.registers);
+            let observed_at = wall.saturating_sub(now.saturating_sub(sample.time_ns) / 1_000_000);
+            record_memory_activity(
+                memory_activity,
+                maps,
+                state.page_size,
+                tid,
+                pc,
+                MemorySampleKind::Pc,
+                observed_at,
+            );
             process_sample(state.id, thread, sample, maps, Arc::clone(&state.context));
         }
     }
@@ -235,6 +361,45 @@ pub(in crate::privileged_helper::process) fn poll_sampler(
     }
     process::validate_process_id(state.id)?;
     Ok(())
+}
+
+pub(in crate::privileged_helper::process) fn take_page_faults(
+    state: &mut Sampler,
+) -> PageFaultBatch {
+    finish_fault_batch(std::mem::take(&mut state.faults), &state.threads)
+}
+
+fn finish_fault_batch(faults: FaultAccumulator, threads: &BTreeMap<i32, Thread>) -> PageFaultBatch {
+    PageFaultBatch {
+        pages: faults.pages.into_values().collect(),
+        lost: faults.lost,
+        unavailable_threads: threads
+            .values()
+            .filter(|thread| thread.faults.iter().any(Option::is_none))
+            .count() as u32,
+    }
+}
+
+pub(in crate::privileged_helper::process) fn take_scene_sample(
+    state: &mut Sampler,
+) -> ProcessSceneSample {
+    let memory_activity = &mut state.memory_activity;
+    let faults = std::mem::take(&mut memory_activity.faults);
+    ProcessSceneSample {
+        process_id: state.id,
+        captured_at: crate::privileged_helper::timestamp_ms(),
+        executable_header: state.executable_header,
+        page_faults: finish_fault_batch(faults, &state.threads),
+        memory_activity: MemoryActivity {
+            samples: std::mem::take(&mut memory_activity.samples)
+                .into_values()
+                .collect(),
+            threads: state.threads.len() as u32,
+            load_threads: state.threads.values().filter(|s| s.memory.loads).count() as u32,
+            store_threads: state.threads.values().filter(|s| s.memory.stores).count() as u32,
+            lost: std::mem::take(&mut memory_activity.lost),
+        },
+    }
 }
 
 /// Returns each mapping context referenced by retained thread samples once.
@@ -328,6 +493,56 @@ mod live_tests {
             time::{Duration, Instant},
         },
     };
+
+    #[test]
+    fn scene_samples_are_page_aligned_bounded_and_delivered_once() {
+        use crate::ipc::model::memory::parse_map;
+        use MemorySampleKind::*;
+        let id = process::read_process_id(std::process::id() as i32).unwrap();
+        let mut sampler = create_sampler(id);
+        let memory_activity = &mut sampler.memory_activity;
+        let maps = [
+            parse_map("1000-2000 r-xp 0 00:00 0").unwrap(),
+            parse_map("4000-400000 rw-p 0 00:00 0").unwrap(),
+        ];
+        for (addr, kind) in [
+            (0x1010, Pc),
+            (0x4000, Pc),
+            (0x2000, Load),
+            (0x400000, Store),
+            (0x4001, Load),
+            (0x4ffe, Load),
+            (0x4003, Store),
+        ] {
+            record_memory_activity(memory_activity, &maps, 4096, 1, addr, kind, addr);
+        }
+        let batch = take_scene_sample(&mut sampler).memory_activity;
+        assert_eq!(batch.samples.len(), 3);
+        assert_eq!(batch.samples[0].kind, Pc);
+        let load = &batch.samples[1];
+        assert_eq!(
+            (load.kind, load.page, load.count, load.observed_at),
+            (Load, 0x4000, 2, 0x4ffe)
+        );
+        assert_eq!(batch.samples[2].kind, Store);
+        let memory_activity = &mut sampler.memory_activity;
+        for index in 0..520 {
+            record_memory_activity(
+                memory_activity,
+                &maps,
+                4096,
+                1,
+                0x4000 + index * 4096,
+                Load,
+                123,
+            );
+        }
+        let batch = take_scene_sample(&mut sampler).memory_activity;
+        assert_eq!((batch.samples.len(), batch.lost), (512, 8));
+        let empty = take_scene_sample(&mut sampler).memory_activity;
+        assert!(empty.samples.is_empty());
+        assert_eq!(empty.lost, 0);
+    }
 
     /// Commands one worker at a time and waits for readiness or completed join.
     struct ThreadController {

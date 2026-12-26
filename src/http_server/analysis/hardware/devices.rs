@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`build_hardware_device`] | `pub(super)` | `fn build_hardware_device( sources: &`[`HardwareSources`]`, node: &`[`PciNode`]`, proc: &`[`Path`]`, ) -> `[`HardwareDevice`] |
+//! - [`build_hardware_device`] (`pub(super)`) `fn build_hardware_device( sources: &`[`HardwareSources`]`, node: &`[`PciNode`]`, proc: &`[`Path`]`, ) -> `[`HardwareDevice`]
 
 use super::observation::HardwareSources;
 use crate::ipc::hardware::{GpuInfo, HardwareDevice, RdmaDeviceInfo};
@@ -18,13 +16,10 @@ use {
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::hardware::GpuInfo")]
 struct GpuInfoJson {
-    /// `nvidia`, `amd`, `intel` or the PCI vendor ID.
     vendor: String,
     model: Option<String>,
     uuid: Option<String>,
-    /// The NVIDIA device minor of `/dev/nvidiaN`.
     minor: Option<u32>,
-    /// DRM nodes such as `card1` and `renderD128`.
     drm: Vec<String>,
 }
 impl serde::Serialize for crate::ipc::hardware::GpuInfo {
@@ -63,7 +58,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::hardware::RdmaDeviceInfo {
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::hardware::HardwareDevice")]
 struct HardwareDeviceJson {
-    /// A PCI function address such as `0000:85:00.0`, or a host bridge such as `pci0000:80`.
     address: String,
     parent: Option<String>,
     role: HardwareRole,
@@ -75,7 +69,6 @@ struct HardwareDeviceJson {
     device_id: Option<String>,
     driver: Option<String>,
     numa_node: Option<u32>,
-    /// Null for host bridges and runtime-suspended devices.
     link: Option<PcieLinkInfo>,
     power_state: Option<String>,
     runtime_status: Option<String>,
@@ -83,7 +76,6 @@ struct HardwareDeviceJson {
     bars: Vec<BarInfo>,
     gpu: Option<GpuInfo>,
     rdma: Vec<RdmaDeviceInfo>,
-    /// Network interfaces of the device.
     netdevs: Vec<String>,
 }
 impl serde::Serialize for crate::ipc::hardware::HardwareDevice {
