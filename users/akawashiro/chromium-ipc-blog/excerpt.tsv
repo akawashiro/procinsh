@@ -1,0 +1,7 @@
+sent_ms	from_pid	to_pid	received_method	delay_ms	payload_bytes
+287.875	162916	162875	Receive network::mojom::URLLoaderClient::OnReceiveRedirect	0.853	62896
+295.608	162875	162916	Receive network::mojom::URLLoader::FollowRedirect	0.097	416
+427.855	162916	162875	Receive network::mojom::URLLoaderClient::OnReceiveResponse	0.611	65400
+442.831	162875	162998	Receive content::mojom::NavigationClient::CommitNavigation	12.857	112448
+1114.272	162998	162914	Receive viz::mojom::CompositorFrameSink::SubmitCompositorFrame	0.199	1832
+1114.747	162914	162998	Receive viz::mojom::CompositorFrameSinkClient::DidReceiveCompositorFrameAck	0.053	24

@@ -13,7 +13,7 @@ run = work / "run"
 trace = run / "trace.pb"
 space = json.loads((run / "space.json").read_bytes())
 started = datetime.fromisoformat(space["started_at"].replace("Z", "+00:00"))
-for line in (run / "playback.tsv").read_text().splitlines():
+for line in (run / "navigation.tsv").read_text().splitlines():
     ns, marker, position = line.split("\t")
     ms = (int(ns) - round(started.timestamp() * 1e9)) / 1e6
     if not 0 <= ms <= space["duration_ms"]:
@@ -66,6 +66,25 @@ with TraceProcessor(trace=str(trace)) as tp:
             if 0 <= ms <= space["duration_ms"]:
                 print(f"{ms:.3f}", row.pid, row.category, row.name, row.arg_set_id,
                       sep="\t", file=out)
+with (run / "peers.tsv").open("w") as out:
+    for event in space["events"]:
+        if event["type"] != "snapshot":
+            continue
+        for relation in event["data"]["fd_relations"]:
+            if relation["candidate"] or not relation.get("peer"):
+                continue
+            endpoints = [relation["endpoint"], relation["peer"]]
+            fields = []
+            for endpoint in endpoints:
+                proc = endpoint["process_id"]
+                pid = proc["pid"]
+                if (pid, proc["start_time_ticks"]) not in roles:
+                    break
+                fields.extend([pid, endpoint["fd"], endpoint["resource"]["inode"]])
+            else:
+                print(f"{event['at_ms']:.3f}", relation["label"], *fields,
+                      sep="\t", file=out)
+
 with (run / "ipc.tsv").open("w") as out:
     for event in space["events"]:
         if event["type"] != "activity":
