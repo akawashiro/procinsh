@@ -2,7 +2,6 @@ import base64
 import os
 import tempfile
 import time
-from urllib.parse import urlsplit
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -16,34 +15,13 @@ chrome = work / "src/out/IPC/chrome"
 with sync_playwright() as api, tempfile.TemporaryDirectory(dir=work) as profile:
     context = api.chromium.launch_persistent_context(
         profile, executable_path=str(chrome), headless=False, chromium_sandbox=True,
-        service_workers="block",
+        args=["--autoplay-policy=no-user-gesture-required"],
+        ignore_default_args=["--mute-audio"],
     )
     page = context.pages[0]
-    requests = []
-
-    def filter_request(route):
-        request = route.request
-        url = urlsplit(request.url)
-        allowed = (url.scheme == "https" and (
-            (url.hostname in {"youtube.com", "www.youtube.com"}
-             and request.resource_type == "document" and request.frame == page.main_frame)
-            or (url.hostname in {"www.youtube.com", "i.ytimg.com", "fonts.gstatic.com"}
-                and request.resource_type in {"script", "stylesheet", "font"}
-                and "/videoplayback" not in url.path)
-        ))
-        requests.append([request.resource_type, url.hostname, allowed])
-        if allowed:
-            route.continue_()
-        else:
-            route.abort("blockedbyclient")
-
-    context.route("**/*", filter_request)
-    def log_document(response):
-        if response.request.resource_type == "document":
-            print("response", response.status, urlsplit(response.url).hostname,
-                  response.headers.get("content-type"), flush=True)
-
-    page.on("response", log_document)
+    page.add_init_script("""document.addEventListener('playing', e => {
+        window.playingAt = performance.timeOrigin + performance.now()
+    }, {once:true, capture:true})""")
     session = context.browser.new_browser_cdp_session()
     finished = []
     session.on("Tracing.tracingComplete", finished.append)
@@ -59,17 +37,21 @@ with sync_playwright() as api, tempfile.TemporaryDirectory(dir=work) as profile:
     })
     with (run / "navigation.tsv").open("w") as out:
         print(time.time_ns(), "request", 0, sep="\t", file=out)
-        response = page.goto("https://youtube.com/watch?v=MGt25mv4-2Q",
-                             wait_until="commit", timeout=15000)
-        print(time.time_ns(), "commit", response.status, sep="\t", file=out)
+        response = page.goto("http://127.0.0.1:8425/", wait_until="commit")
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status}")
         print("commit", flush=True)
-        page.wait_for_timeout(6000)
-        print(time.time_ns(), "end", len(requests), sep="\t", file=out)
-        print("title", page.title(), "DOM", page.evaluate("document.readyState"), flush=True)
-        print("allowed", sorted({kind for kind, _, ok in requests if ok}), flush=True)
-        print("paint", page.evaluate("performance.getEntriesByType('paint').map(p => [p.name,p.startTime])"), flush=True)
+        page.wait_for_function("window.playingAt > 0", timeout=5000)
+        print(round(page.evaluate("window.playingAt") * 1e6), "playing", 0, sep="\t", file=out)
+        page.wait_for_timeout(5500)
+        position, frames, paused, muted = page.locator("video").evaluate(
+            "v => [v.currentTime, v.getVideoPlaybackQuality().totalVideoFrames, v.paused, v.muted]"
+        )
+        if paused or muted or position < 1 or frames < 2:
+            raise RuntimeError("動画の自動再生を確認できません")
+        end = time.time_ns()
+        print(end, "position", position, sep="\t", file=out)
+        print(end, "frames", frames, sep="\t", file=out)
     processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
     with (run / "pids.tsv").open("w") as out:
         for proc in processes:
