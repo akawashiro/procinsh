@@ -25,12 +25,11 @@ with sync_playwright() as api, tempfile.TemporaryDirectory(dir=work) as profile:
     session.send("Tracing.start", {
         "transferMode": "ReturnAsStream",
         "streamFormat": "proto",
-        "traceConfig": {"includedCategories": [
+        "traceConfig": {"traceBufferSizeInKb": 131072, "includedCategories": [
             "mojom", "toplevel", "mojom.flow", "toplevel.flow",
         ]},
     })
-    page.goto("https://www.youtube.com/watch?v=MGt25mv4-2Q", wait_until="commit")
-    input("CM 本編の再生中に Enter > ")
+    input("対象ページを開き、本編の再生時間が進んだら Enter > ")
     for marker in ("start", "end"):
         if marker == "end":
             page.wait_for_timeout(10000)
