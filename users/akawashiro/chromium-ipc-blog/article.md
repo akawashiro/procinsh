@@ -1,67 +1,95 @@
-# 初音ミクの Chrome の CM を再生すると、Chromium の内部では何が起きるのか
+# 初音ミクの Chrome の CM を開くと、最初の 1.5 秒に何が起きるのか
 
-> 公式 CM の計測に先立ち、無音のテスト映像で通信を記録した。以下の PID、時刻、画像はいずれもこの予備実験のものだ。
+## 1. Chromium に YouTube の URL を渡す
 
-## 1. Chromium で初音ミクの Google Chrome の CM を再生する
+[Google Chrome: Hatsune Miku](https://youtube.com/watch?v=MGt25mv4-2Q) を開く。普段の環境なら、そのまま自動再生が始まることもある。このとき Chromium は、どのプロセスにページを任せ、いつ画面に出すのだろうか。
 
-Linux のデスクトップで Chromium を新しいプロファイルから起動し、[Google Chrome: Hatsune Miku](https://youtube.com/watch?v=MGt25mv4-2Q) を開く。再生ボタンを押すと、スピーカーから音が出て、ウィンドウの中で映像が動き始める。
+今回、アドレスを渡してから約 **282 ミリ秒**で Chromium は新しいページの応答を受け入れた。最初のコンテンツが描かれたのは、ナビゲーション開始から **1.5 秒**後だった。その間、ブラウザ本体は何をほかのプロセスに頼んでいたのか。Linux の側と Chromium の側から同じ操作を追ってみた。
 
-ここで一度、動画の読み込みが進んだところで一時停止してみよう。画面には最後の絵が残る。再生を再開すると、すでに読み込んだ部分なら、新しいネットワーク応答を待たずに音が出ることもある。ネットワークから受け取る時刻、画面に出す時刻、音を鳴らす時刻はそれぞれ違う。では、その間をつなぐプロセスはどんな指示をやり取りするのだろう。
+KVM 上の Ubuntu 26.04.1 LTS で、[Chromium 162.0.8241.0 のソース](https://chromium.googlesource.com/chromium/src/+/51804cf4e764e077a99a5c037b4eab70c871fd39/)を詳細トレース付きでビルドした。新しいプロファイルで URL を開き、HTML の応答を受け入れてから 6 秒間記録した。ここではページ本体、スクリプト、スタイルシート、フォントだけを許可した。映像と音声は取得していない。自動再生を含む通常のアクセスとは、この条件が違う。
 
-## 2. ProcInSh の Space で通信相手を探す
+最初に返ってきたのは HTML ですらなかった。ホスト名が一度変わっている。
 
-最初の手掛かりは Chromium のコマンドラインだ。Space で起動した Browser の PID を控え、子プロセスの引数を開く。
+```text
+301 youtube.com application/binary
+200 www.youtube.com text/html; charset=utf-8
+```
 
-| 探す引数 | 読み取れる役割 |
-| --- | --- |
-| ブラウザ本体の起動コマンド | Browser がタブやサービスの起動を管理する |
-| `--type=renderer` | Renderer がページのスクリプトやレイアウトを処理する |
-| `--type=gpu-process` | GPU プロセス。Viz によるフレーム合成の実行先を調べる候補 |
-| `--utility-sub-type=audio.mojom.AudioService` | 音声サービスを動かす Utility |
-| `--utility-sub-type=network.mojom.NetworkService` | ネットワークサービスを動かす Utility |
+最終応答を受け入れた約 6 秒後、ページのタイトルは「Google Chrome : Hatsune Miku (初音ミク) - YouTube」で、文書の状態は `complete` だった。Chromium の Paint Timing では最初の描画が 1,044 ms、最初のコンテンツ描画が 1,500 ms だ。後者には文字の描画も含まれる。動画の最初の絵が出た時刻はこの値からは分からない。
 
-同じ引数の Renderer が複数あれば、動画を開いた時点で増えた PID を候補にする。別サイトの埋め込みフレームにも Renderer が割り当てられるため、動画のタブと PID の対応は Chromium のタスクマネージャーの「プロセス ID」列でも確かめる。サービスが Browser 内に同居する構成では、そのサービスだけの PID は現れない。[Network Service の実行形態](https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md)
+計測に使った[スクリプトと実験手順](README.md)も公開している。
 
-Space で線を選び、両端の PID、ファイル記述子、ソケットやパイプの種類を読む。線があるだけでは、再生中にデータが流れたかは分からない。記録をリプレイして、同じ端点で読み書きの回数とバイト数が増えた区間を探す。Unix ソケットの両端は異なる inode を持ち得るので、相手を決めるにはスナップショットの端点と peer の組を使う。
+## 2. Space で Chromium の通信相手を探す
 
-### 一つのタブに Renderer はいくつあるか
+ゲスト内に ProcInSh を立ち上げ、ホストのブラウザから SSH トンネルで Space を開いた。こうすると、記録画面を描くブラウザ自身が観測対象のプロセス群に紛れ込まない。
 
-Ubuntu 26.04.1 LTS の KVM ゲストで、詳細トレース付きの Chromium 162.0.8241.0 を起動した。ゲスト内の HTTP サーバーで 640×360、24 fps の WebM を配信した。映像は動くテストパターンで、音声は無音の Opus。ゲスト内で ProcInSh を動かし、ホスト側のブラウザで Space を記録した。画面の右上寄りに chrome が集まっている。
+![指定 URL を開いている間にホストで撮影したゲストの Space](space-navigation.png)
 
-![無音の WebM を開いたゲストをホストの Space で観測した画面](space-sample.png)
+画面上部に chrome が集まっている。Space で PID を検索し、ゲスト内で採取した起動引数と照合した。PID は再利用されるので、Linux の `/proc/PID/stat` にあるプロセス開始 tick も一致するものを選んだ。
 
-Browser は PID 160228。Renderer には 160296、160304、160354 の三つがあった。このうち 160354 は、ネットワーク応答を受け取り、音声再生を指示し、画面の合成用フレームを渡している。どの呼び出しからそう読めたのか、次の節で追っていく。Network Service は 160271、Audio Service は 160441、GPU は 160268 に分かれていた。Xvfb と仮想音声出力を使ったので、GPU というプロセス名からハードウェアデコードの有無や実際のスピーカー出力は判定できない。
+| 役割 | PID | 見分ける手掛かり |
+| --- | ---: | --- |
+| Browser | 162875 | ブラウザ本体。ナビゲーションの進行を管理する |
+| Network Service | 162916 | `--utility-sub-type=network.mojom.NetworkService` |
+| Renderer | 162998 | `--type=renderer`。今回の URL を受け取ったプロセス |
+| GPU / Viz | 162914 | `--type=gpu-process`。合成用フレームの受け手 |
 
-Space の記録開始から約 5.16 秒の集計を見ると、Renderer の FD 629（ソケット inode 715299）と Audio Service の FD 610（715300）が接続していた。Renderer 側で 104 バイトの書き込みと 64 バイトの読み込み、サービス側では逆向きに同じバイト数を記録した。ここまでで通信相手と方向が分かる。次に知りたいのは、その中にどんな指示が含まれていたかだ。
+Renderer はほかに 162941、163103、163105 もいた。なぜこの中から 162998 を選べたのか。次の節で見る `CommitNavigation` の引数に、指定した動画 ID を含む URL があり、その宛先が 162998 だったからだ。今回の記録終了時には Audio Service 専用の PID は見当たらなかった。
 
-## 3. Mojo のメソッドから通信の意味を読む
+### ソケットの両端で数を合わせる
 
-Chromium の Mojo は、別のプロセスにあるオブジェクトのメソッドを呼び出せる。どの引数を渡すか、結果を返すかは `.mojom` ファイルが規定する。詳細トレースを有効にしたビルドでは、その呼び出しの引数や返り値まで記録できる場合がある。[公式の抽出スクリプト](https://chromium.googlesource.com/chromium/src/+/HEAD/tools/mojo_messages_log.py)
+記録開始から約 2.12 秒後の Space のスナップショットで、Renderer と GPU の間に UNIX STREAM ソケットが見つかった。約 2.28 秒の活動記録には、次のように両端の読み書きが残った。
 
-Perfetto の flow をたどると、低水準の `Send mojo message` から、別の PID の受信メソッドへ矢印が伸びていた。下表はそのうち三件を抜き出したものだ。時刻はホストの Space 記録開始をゼロにそろえた。送信から受信までの差には、受け手が処理を始めるまでの待ち時間も入る。
+| プロセス | FD | ソケットの inode | 書き込み | 読み込み |
+| --- | ---: | ---: | ---: | ---: |
+| Renderer 162998 | 612 | 752757 | 104 B（1 回） | 64 B（1 回） |
+| GPU 162914 | 631 | 752758 | 64 B（1 回） | 104 B（1 回） |
 
-| 送信時刻 (ms) | 送信 PID → 受信 PID | 受信メソッド | 受信まで (ms) | payload_size (B) |
+同じ接続の両端に別々の inode が付いている。Space が記録した相手側の FD をたどって初めて、この二行が同じ接続だと分かる。では、この接続を持つ Renderer は GPU にどんな仕事を頼んでいたのだろう。
+
+## 3. Mojo のトレースで呼び出しを読む
+
+Chromium はプロセスをまたぐ操作を Mojo のメソッドとして定義する。ビルド時に `extended_tracing_enabled=true` を指定し、`mojom`、`toplevel`、`mojom.flow`、`toplevel.flow` を記録した。[公式の抽出スクリプト](https://chromium.googlesource.com/chromium/src/+/51804cf4e764e077a99a5c037b4eab70c871fd39/tools/mojo_messages_log.py)で引数を読み、Perfetto の flow で `Send mojo message` と受信イベントを結んだ。
+
+下表は[トレースから抜き出した6件](excerpt.tsv)を Space の記録開始からの時刻で並べた。URL を渡したのは 181.181 ms、Playwright が新しい文書の取り込みを確認したのは 463.119 ms だ。右端は受信時の Mojo ペイロード長で、受信までの時間にはスレッドが実行されるのを待つ時間も入る。
+
+| 送信時刻 (ms) | 送信 PID → 受信 PID | 受信メソッド | 受信まで (ms) | B |
 | ---: | --- | --- | ---: | ---: |
-| 2111.435 | 160271 → 160354 | URLLoaderClient.OnReceiveResponse | 0.256 | 2032 |
-| 2163.561 | 160354 → 160268 | CompositorFrameSink.SubmitCompositorFrame | 0.197 | 9624 |
-| 2594.392 | 160354 → 160441 | AudioOutputStream.Play | 0.352 | 8 |
+| 287.875 | 162916 → 162875 | `URLLoaderClient.OnReceiveRedirect` | 0.853 | 62896 |
+| 295.608 | 162875 → 162916 | `URLLoader.FollowRedirect` | 0.097 | 416 |
+| 427.855 | 162916 → 162875 | `URLLoaderClient.OnReceiveResponse` | 0.611 | 65400 |
+| 442.831 | 162875 → 162998 | `NavigationClient.CommitNavigation` | 12.857 | 112448 |
+| 1114.272 | 162998 → 162914 | `CompositorFrameSink.SubmitCompositorFrame` | 0.199 | 1832 |
+| 1114.747 | 162914 → 162998 | `CompositorFrameSinkClient.DidReceiveCompositorFrameAck` | 0.053 | 24 |
 
-公式スクリプトのログには最初の応答で `head.mime_type: text/html`、次の応答で `head.mime_type: video/webm` が現れた。同じメソッドがページの読み込みと動画の読み込みの両方に使われている。
+### 301 を受け取ってから誰が次の要求を出すのか
 
-### ネットワークから届くのは何か
+Network Service が Browser に `OnReceiveRedirect` を送り、約 7.7 ms 後に Browser が `FollowRedirect` を送り返した。最初の通知の引数 `redirect_info` はログに型名だけが残った。そこで、HTTP のステータスとホスト名はブラウザの応答ログで確かめた。[url_loader.mojom](https://chromium.googlesource.com/chromium/src/+/51804cf4e764e077a99a5c037b4eab70c871fd39/services/network/public/mojom/url_loader.mojom)
 
-`URLLoaderClient.OnReceiveResponse` の引数には応答ヘッダーの情報を持つ `head`、本文を読むための `body`、キャッシュ用のメタデータがある。ここで `body` の型に注目したい。受け手が手にするのはデータパイプの読み出し口だ。この通知の時点で動画全体を受信し終えている必要はない。読み込みの終了やエラーは別の `OnComplete` で伝わる。YouTube のページには画像やスクリプトへの要求もあるので、メソッド名だけから動画の断片とは判定できない。[url_loader.mojom](https://chromium.googlesource.com/chromium/src/+/main/services/network/public/mojom/url_loader.mojom)
+続く `OnReceiveResponse` の送信側を公式ツールで読むと、次の行があった。
 
-### 音を出し続けるのに Play は何回必要か
+```text
+head.mime_type: text/html
+```
+
+この応答を受け取ったのは Browser だ。本文を読むためのデータパイプのハンドルが一緒に渡る。表の 65,400 バイトはこの Mojo メッセージのペイロード長で、HTML 本文のダウンロード量を得るには別途転送量を調べる必要がある。
+
+### どの Renderer がページを担当したのか
+
+約 15 ms 後、Browser は `NavigationClient.CommitNavigation` を送った。ログの `common_params.url` はリダイレクト先の www 付き URL だった。Renderer 162998 に届いたこの呼び出しには応答があり、465.875 ms に逆方向の `Receive reply` へ向かう送信を確認した。ここで決まるのは新しい文書の扱いだ。描画の準備はまだ続く。[navigation_client.mojom](https://chromium.googlesource.com/chromium/src/+/51804cf4e764e077a99a5c037b4eab70c871fd39/content/common/navigation_client.mojom)
+
+### GPU に渡すフレームは動画の一コマなのか
+
+162998 が GPU に初めて `SubmitCompositorFrame` を送ったのは記録開始から 1,114.272 ms。続いて GPU が `DidReceiveCompositorFrameAck` を返している。フレームを受け付けたという通知で、モニターに表示された時刻はここからは決められない。[compositor_frame_sink.mojom](https://chromium.googlesource.com/chromium/src/+/51804cf4e764e077a99a5c037b4eab70c871fd39/services/viz/public/mojom/compositing/compositor_frame_sink.mojom)
+
+今回、動画を受信しない条件でも、この Renderer から GPU へのフレーム提出は **54 回**あった。ページの文字やボタン、読み込み中の表示を描き直すだけでもフレームは生まれる。しかも最初の提出のペイロードは 1,832 バイトで、先ほどのソケットで数えた 104 バイトとは大きく違う。Space の集計には配送の遅れがあり、Mojo のメッセージは共有メモリや複数の経路も使える。この二つを一件の通信だと断定する根拠はない。
+
+### 音声の開始指示はどこに現れるか
+
+指定 URL の記録には `AudioOutputStream.Play` が出てこなかった。そこで同じゲストで、動くテストパターンに無音の Opus トラックを付けた WebM をローカル配信して、音声出力を有効にした場合と比べた。以下はこの別の実験の PID だ。
 
 `AudioOutputStream.Play()` は出力ストリームに再生開始を指示する。引数も返信もない。対応する停止指示は `Pause()` だ。音声のサンプルを置く共有メモリと、読み書きのタイミングを知らせるソケットは ReadWriteAudioDataPipe がまとめて渡す。そのため、Play の呼び出し回数から鳴った音の長さを計算することはできない。[audio_output_stream.mojom](https://chromium.googlesource.com/chromium/src/+/main/media/mojo/mojom/audio_output_stream.mojom)・[audio_data_pipe.mojom](https://chromium.googlesource.com/chromium/src/+/main/media/mojo/mojom/audio_data_pipe.mojom)
 
-今回、Renderer 160354 から Audio Service に届いた Play は記録中に一回だった。動画内の時刻は約 10 秒の観測で 0 秒から 7.996 秒まで進んだ。受信側の payload_size は 8 バイト。Space で見た 104 バイトには集計区間内の別の操作も含まれ得るので、その全量を Play のサイズとして扱うことはできない。
+今回、Renderer 160354 から Audio Service（PID 160441）に届いた Play は記録中に一回だった。動画内の時刻は約 10 秒の観測で 0 秒から 7.996 秒まで進んだ。受信側の payload_size は 8 バイト。この対照実験で Renderer と Audio Service の間に見つかったソケットでは、一集計区間に Renderer が 104 バイトを書き込んだ。こちらも合計バイト数から Play の呼び出しを直接識別することはできない。
 
-### 画面に出すフレームを渡す
-
-`CompositorFrameSink.SubmitCompositorFrame` は、描画先を識別する LocalSurfaceId、合成するフレーム、必要に応じて入力位置の判定に使う情報を渡す。動画の周りのボタンや字幕も画面を構成する。提出されたフレームの数をそのまま動画のデコード枚数として数えると、こうした更新も混ざる。クライアントへの `DidReceiveCompositorFrameAck` は次の提出を制御する手掛かりで、モニターに映った瞬間を示すには別途表示時刻の情報が要る。[compositor_frame_sink.mojom](https://chromium.googlesource.com/chromium/src/+/main/services/viz/public/mojom/compositing/compositor_frame_sink.mojom)
-
-Space に戻ると、一つのソケットに複数の操作が重なったり、共有メモリ上のデータに対して通知だけが流れたりする。二つの記録から言える範囲を判断するには、PID と時間帯に加えて、メソッドの向き、引数の型、応答の有無まで見る必要がある。
-
-実際に 160354 から 160268 へ届いた SubmitCompositorFrame は記録全体で 74 回だった。公式ログでは LocalSurfaceId の親と子のシーケンス番号がそれぞれ 2 と 1。一方、frame の欄には型名だけが出ていた。24 fps の動画が約 8 秒進んだという情報と見比べても、特定の Mojo 呼び出しを数えただけでは再生フレーム数は復元できない。
+この比較で、ページを開くだけで発生する通信と、音声ストリームの再生指示を区別できた。Space の線を手掛かりに通信相手を絞り、Mojo の引数と返信を読む。そうすると、同じ Chromium のウィンドウを見ていても、ネットワーク応答、文書の切り替え、描画、音声出力を別々の出来事として追える。

@@ -2,6 +2,7 @@ import base64
 import os
 import tempfile
 import time
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -15,13 +16,40 @@ chrome = work / "src/out/IPC/chrome"
 with sync_playwright() as api, tempfile.TemporaryDirectory(dir=work) as profile:
     context = api.chromium.launch_persistent_context(
         profile, executable_path=str(chrome), headless=False, chromium_sandbox=True,
-        ignore_default_args=["--mute-audio"],
+        service_workers="block",
     )
     page = context.pages[0]
+    requests = []
+
+    def filter_request(route):
+        request = route.request
+        url = urlsplit(request.url)
+        allowed = (url.scheme == "https" and (
+            (url.hostname in {"youtube.com", "www.youtube.com"}
+             and request.resource_type == "document" and request.frame == page.main_frame)
+            or (url.hostname in {"www.youtube.com", "i.ytimg.com", "fonts.gstatic.com"}
+                and request.resource_type in {"script", "stylesheet", "font"}
+                and "/videoplayback" not in url.path)
+        ))
+        requests.append([request.resource_type, url.hostname, allowed])
+        if allowed:
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    context.route("**/*", filter_request)
+    def log_document(response):
+        if response.request.resource_type == "document":
+            print("response", response.status, urlsplit(response.url).hostname,
+                  response.headers.get("content-type"), flush=True)
+
+    page.on("response", log_document)
     session = context.browser.new_browser_cdp_session()
     finished = []
     session.on("Tracing.tracingComplete", finished.append)
-    input("Space の記録を開始して Enter > ")
+    print("ready", flush=True)
+    if input() != "start":
+        raise RuntimeError("Space recorder not ready")
     session.send("Tracing.start", {
         "transferMode": "ReturnAsStream",
         "streamFormat": "proto",
@@ -29,24 +57,19 @@ with sync_playwright() as api, tempfile.TemporaryDirectory(dir=work) as profile:
             "mojom", "toplevel", "mojom.flow", "toplevel.flow",
         ]},
     })
-    input("対象ページを開き、本編の再生時間が進んだら Enter > ")
-    for marker in ("start", "end"):
-        if marker == "end":
-            page.wait_for_timeout(10000)
-        state = page.evaluate("""() => {
-          const v = document.querySelector('video')
-          return [v.currentTime, v.paused, v.muted,
-                  document.querySelector('.ad-showing') !== null]
-        }""")
-        print(marker, state)
-        if state[1:] != [False, False, False]:
-            raise RuntimeError("一時停止、ミュート、または広告を検出")
-        if marker == "start":
-            position = state[0]
-        elif state[0] - position < 8:
-            raise RuntimeError("再生時間が十分に進んでいません")
-        with (run / "playback.tsv").open("a") as out:
-            print(time.time_ns(), marker, state[0], sep="\t", file=out)
+    with (run / "navigation.tsv").open("w") as out:
+        print(time.time_ns(), "request", 0, sep="\t", file=out)
+        response = page.goto("https://youtube.com/watch?v=MGt25mv4-2Q",
+                             wait_until="commit", timeout=15000)
+        print(time.time_ns(), "commit", response.status, sep="\t", file=out)
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        print("commit", flush=True)
+        page.wait_for_timeout(6000)
+        print(time.time_ns(), "end", len(requests), sep="\t", file=out)
+        print("title", page.title(), "DOM", page.evaluate("document.readyState"), flush=True)
+        print("allowed", sorted({kind for kind, _, ok in requests if ok}), flush=True)
+        print("paint", page.evaluate("performance.getEntriesByType('paint').map(p => [p.name,p.startTime])"), flush=True)
     processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
     with (run / "pids.tsv").open("w") as out:
         for proc in processes:
