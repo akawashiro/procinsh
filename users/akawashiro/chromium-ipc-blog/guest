@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/work/vm/resolute"
+exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
+  -o StrictHostKeyChecking=accept-new -p 22425 ubuntu@127.0.0.1 "$@"
