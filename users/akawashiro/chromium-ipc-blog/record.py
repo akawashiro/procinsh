@@ -30,9 +30,7 @@ with sync_playwright() as api:
             break
     else:
         raise RuntimeError("Navigation failed")
-    page.wait_for_timeout(3000)
-    page.screenshot(path=run / "space.png")
-    page.wait_for_timeout(3800)
+    page.wait_for_timeout(8200)
     if "REC" not in page.locator("#recording-status").inner_text():
         raise RuntimeError("Space の記録が中断しました")
     with page.expect_download() as download:

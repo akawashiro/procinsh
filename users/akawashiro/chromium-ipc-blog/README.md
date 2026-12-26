@@ -1,4 +1,4 @@
-# YouTube の視聴ページを開くときの IPC を記録する
+# 動画が自動再生されるときの IPC を記録する
 
 [記事](article.md)と同じ構成でゲストの Chromium と ProcInSh をホストから同時に記録する。この記事のディレクトリで作業する。生のトレースやリプレイには URL、Cookie、ほかのプロセスの情報が含まれ得る。work/ は公開しない。
 
@@ -22,43 +22,11 @@ start-build.sh はゲストの systemd で Chromium の取得とビルドを開�
 ./desktop.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright perfetto
-work/env/bin/python screenshot.py
 ```
 
-## ページを開いて計測する
+## 自動再生を記録する
 
-ホストでは /usr/bin/google-chrome を使用する。ゲストの新規プロファイルで指定の URL を開き、ページ本体と指定ホストの JavaScript、CSS、フォントだけを許可する。Service Worker、メディア、画像、XHR、fetch などは止めている。公式 CM の音源や映像は取得しない。
-
-```bash
-./guest 'date +%s%3N'
-date +%s%3N
-work/env/bin/python record.py
-work/env/bin/python analyze.py
-```
-
-ホストとゲストで時計が同期していることを確認する。record.py が capture.py をゲストに転送し、Chromium の起動を待つ。Space が記録を開始すると、ホストから SSH の標準入力を通じてトレースの開始を指示する。ブラウザが最終応答を受け入れた約 3 秒後に Space を撮影する。端末には HTTP ステータス、約 6 秒後のページタイトル、文書の状態、Paint Timing が出る。地域や同意画面の有無によってリダイレクト先が変わり得るので、記事と同じタイトルが出たか確認する。
-
-初回の解析には Perfetto trace processor の取得とホストの work/src/tools/mojo_messages_log.py が必要。ゲストだけにソースがある場合は analyze.py の実行前に同じ版を転送する。
-
-```bash
-mkdir -p work/src/tools
-./guest 'cat work/src/tools/mojo_messages_log.py' > work/src/tools/mojo_messages_log.py
-```
-
-再試行時はゲストとホスト両方の work/run を別名に退避する。Space は記録が 128 MiB に達すると停止する。実験後は `./guest 'sudo poweroff'` で停止し、次回は ./vm.sh、./space.sh、./desktop.sh の順で起動する。
-
-## 二つの記録を照合する
-
-出力先はホストの work/run。space.json は Space の Load file で開く。
-
-- navigation.tsv にはゲストの実時刻（ns）、イベント名、数値を記録する。request は遷移直前、commit は HTTP ステータス、end は要求の総数（ブロックを含む）。pids.tsv は PID、開始 tick、役割。
-- Space の started_at を原点とし、Perfetto の REALTIME スナップショットで trace.pb の時刻を実時刻に換算する。ホストとゲストの時計の差や配送の遅れがある。細かな時間差は同じ Perfetto 記録の中で計算する。
-- flows.tsv は送信時刻（ms）、送信 PID、受信 PID、受信メソッド、受信までの時間（ms）、受信側の payload_size（B）。flow が送信と受信を直接結ぶプロセス間の通信だけを抽出する。events.tsv には個々のイベントと arg_set_id を残す。公式ツールの messages.txt で PID とメソッド、引数を確認する。公式ログの時刻はトレース開始からの秒。
-- peers.tsv はスナップショット時刻（ms）、種類、両端の PID・FD・inode。相手側の端点が明示され、両方の PID と開始 tick が一致するものに絞る。ipc.tsv は活動記録の受信時刻（ms）、PID、役割、種類、inode、方向、バイト数、回数。ソケットの両端で照合する。
-
-## 音声サービスの対照実験
-
-./sample.sh はホストの ffmpeg で 640×360、24 fps のテストパターンと無音の Opus トラックを生成し、ゲストのループバックで 20 秒の WebM を配信する。記事末尾の独立した計測用。再現する場合は capture.py の URL を http://127.0.0.1:8425/ に変更し、フィルターを `url.hostname == "127.0.0.1" and url.port == 8425` に差し替える。ゲストでページを開いた直後に video 要素を再生し、観測時間を 10 秒に延ばす。その分 record.py 側も 4 秒延長する。VNC はホストの 127.0.0.1:5942。配信を停止するには `./guest 'sudo systemctl stop sample425'` を実行する。
+第1章の視聴ページの読み込みには[前回の計測コード](https://github.com/akawashiro/procinsh/tree/d70449ec/users/akawashiro/chromium-ipc-blog)を使った。以下は第2章以降のローカル WebM の実験を再現する手順。ホストに ffmpeg と /usr/bin/google-chrome が必要。
 
 Ubuntu 26.04 の AppArmor で「No usable sandbox!」が出た場合は `./guest` でゲストに入り、次の設定を適用する。対象はゲストの実験用バイナリのみ。再起動後は再適用する。
 
@@ -66,3 +34,36 @@ Ubuntu 26.04 の AppArmor で「No usable sandbox!」が出た場合は `./guest
 sed -e 's|profile chrome /opt/google/chrome/chrome|profile ipc425-chromium /home/ubuntu/work/src/out/IPC/chrome|' \
     -e '/include if exists/d' /etc/apparmor.d/chrome | sudo apparmor_parser -r
 ```
+
+
+```bash
+./sample.sh
+./guest 'date +%s%3N'
+date +%s%3N
+work/env/bin/python record.py
+```
+
+sample.sh は無音トラック付きのテスト映像と autoplay 属性を付けた HTML をゲストに置き、ループバックで配信する。両方の時計が同期していることを確かめる。record.py は Space の記録を開始してゲストの capture.py に合図を送り、Chromium でテストページを開く。再生ポリシーは実験用にユーザー操作を不要にしている。playing のあとに再生位置、フレーム数、ミュートと一時停止の状態を検証する。
+
+ホストの work/src に同じ Chromium のソースがない場合は、解析前に公式ツールをコピーする。
+
+```bash
+mkdir -p work/src/tools
+./guest 'cat work/src/tools/mojo_messages_log.py' > work/src/tools/mojo_messages_log.py
+```
+
+```bash
+work/env/bin/python analyze.py
+work/env/bin/python screenshot.py
+```
+
+screenshot.py は flows.tsv で Play の送受信 PID を特定し、リプレイを 60% の位置で止める。対象 PID を検索してカメラを寄せ、chrome で絞り込んだ画面を renderer.png と audio.png に保存する。再計測の前にゲストとホストの work/run を別名に退避する。配信の停止は `./guest 'sudo systemctl stop sample425'`、ゲストの停止は `./guest 'sudo poweroff'` で行う。
+
+## 二つの記録を照合する
+
+出力先はホストの work/run。space.json は Space の Load file で開く。
+
+- navigation.tsv の時刻はゲストの実時刻（ns）。request は遷移直前、playing は最初の再生イベント、position は動画内の秒数、frames は totalVideoFrames。pids.tsv は PID、開始 tick、役割。
+- Space の started_at を原点とし、Perfetto の REALTIME スナップショットで trace.pb の時刻を実時刻に換算する。ホストとゲストの時計の差や配送の遅れがある。細かな時間差は同じ Perfetto 記録の中で計算する。
+- flows.tsv は送信時刻（ms）、送信 PID、受信 PID、受信メソッド、受信までの時間（ms）、受信側の payload_size（B）。flow が送信と受信を直接結ぶプロセス間の通信だけを抽出する。events.tsv には個々のイベントと arg_set_id を残す。公式ツールの messages.txt で PID とメソッド、引数を確認する。公式ログの時刻はトレース開始からの秒。
+- peers.tsv はスナップショット時刻（ms）、種類、両端の PID・FD・inode。相手側の端点が明示され、両方の PID と開始 tick が一致するものに絞る。ipc.tsv は活動記録の受信時刻（ms）、PID、役割、種類、inode、方向、バイト数、回数。ソケットの両端で照合する。
