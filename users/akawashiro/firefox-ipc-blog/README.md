@@ -1,10 +1,10 @@
-# Firefox で YouTube のページ読み込みを記録する
+# Firefox で YouTube の動画を再生するまでを記録する
 
 [記事](article.md)の実験は 新規に作成した Ubuntu 26.04.1 の KVM ゲスト（4 vCPU、6 GiB RAM、32 GiB ディスク）で実施した。ゲストには marionette_driver 3.8.0 と Ubuntu の apt で導入する Snap 版 Firefox と 最新の main からビルドした ProcInSh、ホストにはGoogle Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
 
 ## ゲストの準備
 
-[記事](article.md)に KVM ホストの準備からゲストの起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。install.sh でゲストに ProcInSh、Xvfb、Firefox、Marionette クライアントを入れ、space.sh で Xvfb と ProcInSh を起動する。
+[記事](article.md)の付録に KVM ホストの準備からゲストの起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。install.sh でゲストに ProcInSh、Xvfb、Firefox、Marionette クライアントを入れ、space.sh で Xvfb と ProcInSh を起動する。
 
 ## Firefox の導入と記録
 
@@ -21,14 +21,17 @@ bash destroy_vm.sh
 
 ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、ホストで Space の録画開始を確認してからゲストで Firefox を起動する。Firefox の操作とプロファイルの保存には Marionette を使う。
 
-capture.py は Firefox の自動再生設定を既定値のまま使い、画像や追加の API 通信を許可する。動画と音声の取得を止めるため、TYPE_MEDIA のリクエスト、googlevideo.com とそのサブドメインへの通信、videoplayback を含むパスへの通信を遮断する。
+capture.py は空白のタブで 4 秒待ってから[対象動画](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く。自動再生を制限し、URL 指定から 6 秒以降に停止中のプレーヤーの再生ボタンを押す。録画は約 100 秒間。広告や同意画面などの影響で再生できないことがある。
 
-[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く前に 4 秒待ち、Space の記録開始から約 100 秒後に状態を調べる。今回の計測では document.readyState は complete、first-contentful-paint はページ側の時計で 938 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
+## 記録の読み方
 
-work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm 内の base.img を残してほかのファイルを削除する。再計測前にホストの work/run を退避する。
+ホストの work/run に以下のファイルができる。再計測するときはこのディレクトリを退避し、新しいゲストを用意する。
 
-## プロセスと通信の照合
+- space.json は ProcInSh の録画、profile.json は Firefox Profiler の記録。
+- state.json には URL 指定時刻、計測終了時刻、ページの情報、Firefox 本体の PID が入る。広告表示中と一時停止中のサンプルを除き、対象ページで再生位置とフレーム数の両方が増えたことを確認する。
+- ipc.tsv には送受信 PID、メッセージ名、通し番号が一意に対応した通信を送信順に出力する。時刻は Space の録画開始からのミリ秒。[記事の抜粋](excerpt.tsv)も同じ形式。
+- targets.json は場面ごとの PID と録画開始からのミリ秒。screenshot.py が読み込み、startup.png、empty-tab.png、navigation.png、handoff.png、render.png、playback.png を撮影する。記事冒頭の 50 秒時点の画像は別の計測で撮影した。
 
-- analyze.py は Firefox Profiler の pages で指定 URL のトップレベル文書を探す。空白タブ側は about:blank の記録があり、かつ Firefox 本体から LoadURI を受け取ったプロセスを選ぶ。各候補が一つに絞れることを前提とする。
-- Space の録画開始から 50 秒までに取得した最後のスナップショットで、Firefox 本体の identity と子の parent_id を照合し、子孫をたどる。今回のスナップショットは約 49.15 秒時点のもので、本体を含めて 13 個だった。screenshot.py は録画開始から 50 秒の位置で二つの PID を順に検索し、ホスト側から blank.png と content.png を撮る。
-- 各プロセスの meta.startTime とマーカー時刻を加え、Navigate 直前からページ状態を読み取るまでの IPC endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応した通信だけを work/run/ipc.tsv に書く。時刻は Navigate 直前を基準としたミリ秒で、Space の記録開始からこの基準点までは Firefox の起動時間と空白タブでの待ち時間を含む。プロセス間の時刻差には時計の誤差も含まれる。[記事の抜粋](excerpt.tsv)は送信時刻順に並べた。
+ゲストで Firefox を一つだけ起動し、空白タブ、対象ページ、RDD の各 PID が一つに絞れることを前提にしている。再生を確認できない場合は analyze.py が停止する。録画にはアクセス先やコマンドラインなどが含まれるため、共有前に内容を確認する。
+
+destroy_vm.sh はゲストの停止後に work/firefox-vm 内の base.img を残してほかのファイルを削除する。ホストの work/run は残る。

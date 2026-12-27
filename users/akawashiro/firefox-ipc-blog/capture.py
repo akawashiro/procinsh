@@ -12,6 +12,7 @@ os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
 deadline = time.monotonic() + 100
 with tempfile.TemporaryDirectory(dir=run) as profile:
+    Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 5);')
     args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
     with (run / "firefox.log").open("w") as log:
@@ -19,27 +20,28 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
     try:
         m = Marionette()
         m.start_session({"pageLoadStrategy": "eager"})
-        with m.using_context("chrome"):
-            m.execute_script("""
-                const p = Components.interfaces.nsIContentPolicy;
-                Services.obs.addObserver({observe(req) {
-                    const ch = req.QueryInterface(Components.interfaces.nsIHttpChannel);
-                    const host = ch.URI.asciiHost;
-                    if (ch.loadInfo.externalContentPolicyType == p.TYPE_MEDIA
-                        || host == "googlevideo.com" || host.endsWith(".googlevideo.com")
-                        || ch.URI.pathQueryRef.includes("videoplayback"))
-                        ch.cancel(Components.results.NS_BINDING_ABORTED);
-                }}, "http-on-modify-request");
-            """)
         time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
-        time.sleep(max(0, deadline - time.monotonic()))
-        state = m.execute_script("""
-            return {url: location.href, title: document.title, ready: document.readyState,
-                    paint: performance.getEntriesByType("paint").map(p => [p.name,p.startTime]),
-                    frames: document.querySelector("video")?.getVideoPlaybackQuality().totalVideoFrames}
-        """)
+        samples = []
+        clicked = False
+        while time.monotonic() < deadline:
+            sample = m.execute_script("""
+                const player = document.querySelector("#movie_player");
+                const video = player?.querySelector("video");
+                return {time: Date.now(), title: document.title, url: location.href,
+                    ad: player?.classList.contains("ad-showing"),
+                    paused: video?.paused, position: video?.currentTime,
+                    frames: video?.getVideoPlaybackQuality().totalVideoFrames};
+            """)
+            samples.append(sample)
+            if not clicked and sample.get("paused") and sample["time"] > start / 1e6 + 6000:
+                buttons = m.find_elements("css selector", "#movie_player .ytp-play-button")
+                if buttons and buttons[0].is_displayed():
+                    buttons[0].click()
+                    clicked = True
+            time.sleep(0.5)
+        state = {"url": sample["url"], "title": sample["title"], "samples": samples}
         data = [start, time.time_ns(), state, browser.pid]
         (run / "state.json").write_text(json.dumps(data))
         with m.using_context("chrome"):
