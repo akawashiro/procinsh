@@ -11,11 +11,9 @@
 ```sh
 ./install.sh
 ./space.sh
-python3 -m venv work/env
-work/env/bin/pip install playwright
 ./exec_on_guest.sh 'date +%s%3N'
 date +%s%3N
-work/env/bin/python record.py
+./record.sh
 python3 analyze.py
 work/env/bin/python screenshot.py
 bash destroy_vm.sh

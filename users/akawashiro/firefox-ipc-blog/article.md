@@ -158,18 +158,9 @@ ssh -fNT -i work/firefox-vm/key -o IdentitiesOnly=yes \
 
 ```sh
 bash space.sh
-curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
 ```
 
 ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。
-
-### ホストに Playwright を入れる
-
-ホストで次のコマンドを実行する。
-```sh
-python3 -m venv work/env
-work/env/bin/pip install playwright
-```
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
@@ -272,11 +263,24 @@ for name in ["state.json", "profile.json"]:
         subprocess.run(["./exec_on_guest.sh", "cat run/" + name], stdout=out, check=True)
 ```
 
-ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
+ホストで `record.sh` を実行すると、Playwright を仮想環境にインストールして `record.py` を起動する。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
 
 ```sh
+#!/bin/bash
+# record.sh
+set -eu
+cd "$(dirname "$0")"
+python3 -m venv work/env
+work/env/bin/pip install playwright
 work/env/bin/python record.py
 ```
+
+```sh
+chmod +x record.sh
+./record.sh
+```
+
+空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。
 
 拡張機能を動かす仕事と動画をデコードする仕事は、ずいぶん違う。では、冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` はどうだろう。どちらも Web ページを扱うのに、なぜプロセスを分けるのだろうか。
 
