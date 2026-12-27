@@ -19,7 +19,7 @@ work/env/bin/python screenshot.py
 bash destroy_vm.sh
 ```
 
-ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Firefox の操作とプロファイルの保存には Marionette を使う。
+ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、ホストで Space の録画開始を確認してからゲストで Firefox を起動する。Firefox の操作とプロファイルの保存には Marionette を使う。
 
 capture.py は Firefox の自動再生設定を既定値のまま使い、画像や追加の API 通信を許可する。動画と音声の取得を止めるため、TYPE_MEDIA のリクエスト、googlevideo.com とそのサブドメインへの通信、videoplayback を含むパスへの通信を遮断する。
 
@@ -33,4 +33,4 @@ work/run に Firefox の profile.json、URL やタイトルなどの state.json�
 
 - analyze.py は Firefox Profiler の pages で指定 URL のトップレベル文書を探す。空白タブ側は about:blank の記録があり、かつ Firefox 本体から LoadURI を受け取ったプロセスを選ぶ。各候補が一つに絞れることを前提とする。
 - Space の記録の 60% までに取得した最後のスナップショットで、Firefox 本体の identity と子の parent_id を照合し、子孫をたどる。今回は記録開始から約 3.94 秒で本体を含めて 15 個だった。screenshot.py は同じ再生位置で二つの PID を順に検索し、ホスト側から blank.png と content.png を撮る。
-- 各プロセスの meta.startTime とマーカー時刻を加え、Navigate 直前からページ状態を読み取るまでの IPC endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応した通信だけを work/run/ipc.tsv に書く。時刻は Navigate 直前を基準としたミリ秒で、Space の記録開始からこの基準点までは約 4 秒（記事の計測では約 120 ms）。プロセス間の時刻差には時計の誤差も含まれる。[記事の抜粋](excerpt.tsv)は送信時刻順に並べた。
+- 各プロセスの meta.startTime とマーカー時刻を加え、Navigate 直前からページ状態を読み取るまでの IPC endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応した通信だけを work/run/ipc.tsv に書く。時刻は Navigate 直前を基準としたミリ秒で、Space の記録開始からこの基準点までは Firefox の起動時間と空白タブでの待ち時間を含む。プロセス間の時刻差には時計の誤差も含まれる。[記事の抜粋](excerpt.tsv)は送信時刻順に並べた。

@@ -13,14 +13,9 @@ with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page()
     page.goto("http://127.0.0.1:9425/space")
-    page.locator("#record:enabled").wait_for()
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as guest:
-        if guest.stdout.readline().strip() != "ready":
-            raise RuntimeError("Firefox startup failed")
-        page.click("#record")
-        guest.communicate("start\n", timeout=180)
-        if guest.returncode:
-            raise RuntimeError("Profiler capture failed")
+    page.click("#record")
+    page.locator("#recording-status", has_text="● REC").wait_for()
+    subprocess.run(cmd, check=True, timeout=180)
     with page.expect_download() as download:
         page.click("#download-recording")
     download.value.save_as(run / "space.json")

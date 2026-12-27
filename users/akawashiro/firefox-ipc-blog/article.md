@@ -171,7 +171,7 @@ bash space.sh
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Space の記録開始後、空白のタブで 4 秒待ってから YouTube を開く。記録開始から約 100 秒後に、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Firefox の起動後、空白のタブで 4 秒待ってから YouTube を開く。記録開始から約 100 秒後に、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 # capture.py
@@ -186,6 +186,7 @@ run.mkdir()
 os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
+deadline = time.monotonic() + 100
 with tempfile.TemporaryDirectory(dir=run) as profile:
     args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
@@ -206,10 +207,6 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
                         ch.cancel(Components.results.NS_BINDING_ABORTED);
                 }}, "http-on-modify-request");
             """)
-        print("ready", flush=True)
-        if input() != "start":
-            raise RuntimeError("Recorder not ready")
-        deadline = time.monotonic() + 100
         time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
@@ -236,7 +233,7 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
 
 ### ホストから二つの記録を開始する（record.py）
 
-ホストで Space の記録を開始してからゲストに `start` を送る。記録が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報がそろう。
+ホストで Space の記録を開始してから録画中の表示を確認し、ゲストで `capture.py` を実行して Firefox を起動する。記録が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報がそろう。
 
 ```python
 # record.py
@@ -254,14 +251,9 @@ with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page()
     page.goto("http://127.0.0.1:9425/space")
-    page.locator("#record:enabled").wait_for()
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as guest:
-        if guest.stdout.readline().strip() != "ready":
-            raise RuntimeError("Firefox startup failed")
-        page.click("#record")
-        guest.communicate("start\n", timeout=180)
-        if guest.returncode:
-            raise RuntimeError("Profiler capture failed")
+    page.click("#record")
+    page.locator("#recording-status", has_text="● REC").wait_for()
+    subprocess.run(cmd, check=True, timeout=180)
     with page.expect_download() as download:
         page.click("#download-recording")
     download.value.save_as(run / "space.json")
@@ -289,7 +281,7 @@ chmod +x record.sh
 ./record.sh
 ```
 
-Space で記録を再生し、Firefox 本体の PID を検索する。再生開始から 4 秒前後で、ページを開く前後のネットワーク通信を見比べられる。
+Space で記録を再生し、Firefox 本体の PID を検索する。Firefox の起動から YouTube を開くまでのネットワーク通信を追える。
 
 拡張機能を動かす仕事と動画をデコードする仕事は、ずいぶん違う。では、冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` はどうだろう。どちらも Web ページを扱うのに、なぜプロセスを分けるのだろうか。
 

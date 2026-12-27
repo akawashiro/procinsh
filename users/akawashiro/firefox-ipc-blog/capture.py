@@ -10,6 +10,7 @@ run.mkdir()
 os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
+deadline = time.monotonic() + 100
 with tempfile.TemporaryDirectory(dir=run) as profile:
     args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
@@ -30,10 +31,6 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
                         ch.cancel(Components.results.NS_BINDING_ABORTED);
                 }}, "http-on-modify-request");
             """)
-        print("ready", flush=True)
-        if input() != "start":
-            raise RuntimeError("Recorder not ready")
-        deadline = time.monotonic() + 100
         time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
