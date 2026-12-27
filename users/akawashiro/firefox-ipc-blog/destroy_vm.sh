@@ -10,4 +10,6 @@ if [ -f "$vm/vm.pid" ]; then
     done
     [ ! -f "$vm/vm.pid" ] || { echo "QEMU is still running" >&2; exit 1; }
 fi
-rm -rf -- "$vm"
+if [ -d "$vm" ]; then
+    find "$vm" -mindepth 1 -maxdepth 1 ! -name base.img -exec rm -rf -- {} +
+fi

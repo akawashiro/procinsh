@@ -2,11 +2,17 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p work
-mkdir work/firefox-vm
+mkdir -p work/firefox-vm
 cd work/firefox-vm
+if [ -e guest.qcow2 ] || [ -e key ] || [ -e vm.pid ]; then
+    echo "Run destroy_vm.sh before creating another VM" >&2
+    exit 1
+fi
 url=https://cloud-images.ubuntu.com/releases/26.04/release
-curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
+if [ ! -f base.img ]; then
+    curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img.part
+    mv base.img.part base.img
+fi
 ssh-keygen -t ed25519 -N '' -f key
 echo 'instance-id: firefox425' >meta-data
 cat >user-data <<CLOUD
