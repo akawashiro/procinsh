@@ -159,8 +159,6 @@ curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null 
 set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
-mkdir -p ff425
-cd ff425
 sudo apt-get install -y firefox python3-venv
 python3 -m venv env
 env/bin/pip install marionette_driver==3.8.0
@@ -176,7 +174,7 @@ work/env/bin/pip install playwright
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/ff425/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 import json, os, subprocess, tempfile, time
@@ -250,9 +248,9 @@ from playwright.sync_api import sync_playwright
 os.umask(0o077)
 run = Path("work/run")
 run.mkdir()
-subprocess.run(["./exec_on_guest.sh", "cat >ff425/capture.py"], check=True,
+subprocess.run(["./exec_on_guest.sh", "cat >capture.py"], check=True,
                input=Path("capture.py").read_bytes())
-cmd = ["./exec_on_guest.sh", "cd ff425 && env/bin/python capture.py"]
+cmd = ["./exec_on_guest.sh", "env/bin/python capture.py"]
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page()
@@ -272,7 +270,7 @@ with sync_playwright() as api:
 
 for name in ["state.json", "profile.json"]:
     with (run / name).open("wb") as out:
-        subprocess.run(["./exec_on_guest.sh", "cat ff425/run/" + name], stdout=out, check=True)
+        subprocess.run(["./exec_on_guest.sh", "cat run/" + name], stdout=out, check=True)
 ```
 
 ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
