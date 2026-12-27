@@ -158,7 +158,6 @@ ssh -fNT -i work/firefox-vm/key -o IdentitiesOnly=yes \
 
 ```sh
 bash space.sh
-./exec_on_guest.sh 'systemctl is-active ipc-display ipc-space'
 curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
 ```
 
