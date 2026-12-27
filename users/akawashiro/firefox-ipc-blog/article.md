@@ -109,7 +109,7 @@ bash create_vm.sh
 
 ### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
-`install.sh` でゲストに Firefox と ProcInSh を入れる。ゲストで ProcInSh の最新の `main` をクローンし、Web UI と本体をビルドする。
+`install.sh` でゲストに Firefox と ProcInSh を入れる。
 
 ```sh
 #!/bin/bash
