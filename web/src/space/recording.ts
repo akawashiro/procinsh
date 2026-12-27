@@ -13,7 +13,7 @@ export interface SpaceRecording {
   events: RecordingEvent[];
   end_reason: string;
 }
-export const MAX_RECORDING_BYTES = 128 * 1024 * 1024;
+export const MAX_RECORDING_BYTES = 1024 ** 3;
 
 type Check = (value: unknown, path: string) => void;
 function invalid(path: string): never {
@@ -360,13 +360,17 @@ const activity = object({
 /** Unknown versions and malformed nested data are rejected before rendering. */
 export function parseRecording(text: string): SpaceRecording {
   if (new Blob([text]).size > MAX_RECORDING_BYTES)
-    throw new Error("Recording exceeds the 128 MiB local replay limit.");
+    throw new Error("Recording exceeds the 1 GiB local replay limit.");
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     throw new Error("Recording is not valid JSON.");
   }
+  return validateRecording(value);
+}
+
+export function validateRecording(value: unknown): SpaceRecording {
   object({ format_version: number, view_type: string })(value, "recording");
   const recording = value as SpaceRecording;
   if (recording.format_version !== 1)
@@ -419,7 +423,7 @@ export class SpaceRecorder {
     this.bytes = new Blob([JSON.stringify(this.recording)]).size;
     if (this.bytes > MAX_RECORDING_BYTES) {
       this.recording = null;
-      throw new Error("Initial snapshot exceeds the 128 MiB recording limit.");
+      throw new Error("Initial snapshot exceeds the 1 GiB recording limit.");
     }
     this.active = true;
   }

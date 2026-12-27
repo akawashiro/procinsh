@@ -1,5 +1,10 @@
 // Browser acquisition and transport controls; both loaders use the same parser.
-import { parseRecording, SpaceRecorder, SpaceReplay } from "./recording.js";
+import { stringifyChunked } from "@discoveryjs/json-ext";
+import {
+  type SpaceRecording,
+  SpaceRecorder,
+  SpaceReplay,
+} from "./recording.js";
 import { readRecording } from "./recording-input.js";
 import type { RecordingEvent } from "./recording.js";
 import type { SystemSnapshot } from "../shared/api-types.js";
@@ -106,9 +111,15 @@ export function mountRecordingControls(
     recorder.stop();
     if (!recorder.recording) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify(recorder.recording)], {
-        type: "application/json;charset=utf-8",
-      }),
+      new Blob(
+        Array.from(
+          stringifyChunked(recorder.recording),
+          (chunk) => new Blob([chunk]),
+        ),
+        {
+          type: "application/json;charset=utf-8",
+        },
+      ),
     );
     const link = document.createElement("a");
     link.href = url;
@@ -197,15 +208,14 @@ export function mountReplayControls(
     status.textContent = message;
     status.hidden = !message;
   }
-  async function load(read: () => Promise<string>) {
+  async function load(read: () => Promise<SpaceRecording>) {
     const request = ++loading;
     if (replay) replay.playing = false;
     message = "Loading…";
     refresh();
     try {
-      const text = await read();
+      const recording = await read();
       if (request !== loading) return;
-      const recording = parseRecording(text);
       replay = new SpaceReplay(recording, reset, apply, clock);
       replay.speed = Number(speed.value);
       loop.checked = true;

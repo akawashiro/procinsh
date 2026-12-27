@@ -1,12 +1,13 @@
 // Bounded UTF-8 acquisition for both local files and HTTP response bodies.
-import { MAX_RECORDING_BYTES } from "./recording.js";
+import { parseFromWebStream } from "@discoveryjs/json-ext";
+import { MAX_RECORDING_BYTES, validateRecording } from "./recording.js";
 
 /** Inspect bytes rather than extensions or headers: fetch may already have
  * decoded Content-Encoding. Enforce the limit on input and expanded output. */
 export async function readRecording(
   source: ReadableStream<Uint8Array<ArrayBuffer>>,
   limit = MAX_RECORDING_BYTES,
-): Promise<string> {
+) {
   function bounded() {
     let bytes = 0;
     return new TransformStream<
@@ -16,7 +17,7 @@ export async function readRecording(
       transform(chunk, controller) {
         bytes += chunk.byteLength;
         if (bytes > limit)
-          throw new Error("Recording exceeds the 128 MiB replay limit.");
+          throw new Error("Recording exceeds the 1 GiB replay limit.");
         controller.enqueue(chunk);
       },
     });
@@ -54,5 +55,9 @@ export async function readRecording(
     magic[0] === 0x1f && magic[1] === 0x8b
       ? stream.pipeThrough(new DecompressionStream("gzip"))
       : stream;
-  return new Response(decoded.pipeThrough(bounded())).text();
+  // A recording can exceed the browser's maximum string length.
+  const value: unknown = await parseFromWebStream(
+    decoded.pipeThrough(bounded()),
+  );
+  return validateRecording(value);
 }
