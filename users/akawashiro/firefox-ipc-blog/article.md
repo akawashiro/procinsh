@@ -36,44 +36,38 @@ df -h .
 
 `/dev/kvm` があり、アクセス権が足りない場合は `sudo usermod -aG kvm "$USER"` を実行してログインし直す。
 
-今回の計測では Chromium のビルドにも使った VM（24 vCPU、メモリ 40 GiB、仮想ディスク 290 GiB）を再利用した。以下は配布版 Firefox を使って試せるよう、4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB にした例だ。ディスクは書き込んだ分だけホストの容量を使う。これとは別に、ホストで ProcInSh をビルドする領域も使う。
+実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。これとは別に、ホストで ProcInSh をビルドする領域も使う。
 
 </details>
 
 <details>
 <summary>Ubuntu 26.04 の仮想マシンを起動する（vm.sh と guest）</summary>
 
-`vm.sh` は初回に Ubuntu のクラウドイメージを取得し、SSH の公開鍵を cloud-init に渡す。ゲストで書き換えた部分は `guest.qcow2` に残るので、次回は同じコマンドで続きから起動できる。
+`vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
 
 ```sh
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p work/vm/resolute
-cd work/vm/resolute
-if [ ! -f guest.qcow2 ]; then
-    url=https://cloud-images.ubuntu.com/releases/26.04/release
-    if [ ! -f base.img ]; then
-        curl -fLO "$url/SHA256SUMS"
-        curl -fLO "$url/SHA256SUMS.gpg"
-        curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img.part
-        mv base.img.part base.img
-    fi
-    gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
-    awk '/ubuntu-26.04-server-cloudimg-amd64.img$/ {print $1," base.img"}' SHA256SUMS | sha256sum -c
-    if [ ! -f key ]; then
-        ssh-keygen -t ed25519 -N '' -f key
-    fi
-    echo 'instance-id: firefox425' >meta-data
-    cat >user-data <<CLOUD
+mkdir -p work
+mkdir work/firefox-vm
+cd work/firefox-vm
+url=https://cloud-images.ubuntu.com/releases/26.04/release
+curl -fLO "$url/SHA256SUMS"
+curl -fLO "$url/SHA256SUMS.gpg"
+curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
+gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
+awk '/ubuntu-26.04-server-cloudimg-amd64.img$/ {print $1," base.img"}' SHA256SUMS | sha256sum -c
+ssh-keygen -t ed25519 -N '' -f key
+echo 'instance-id: firefox425' >meta-data
+cat >user-data <<CLOUD
 #cloud-config
 ssh_authorized_keys:
   - $(cat key.pub)
 CLOUD
-    cloud-localds seed.img user-data meta-data
-    qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
-fi
+cloud-localds seed.img user-data meta-data
+qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
 exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
     -drive file=guest.qcow2,if=virtio,format=qcow2,discard=unmap \
     -drive file=seed.img,if=virtio,format=raw,readonly=on \
@@ -86,7 +80,7 @@ exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
 ```sh
 #!/bin/bash
 set -eu
-cd "$(dirname "$0")/work/vm/resolute"
+cd "$(dirname "$0")/work/firefox-vm"
 exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
   -o StrictHostKeyChecking=accept-new -p 22425 ubuntu@127.0.0.1 "$@"
 ```
@@ -98,7 +92,7 @@ until ./guest true 2>/dev/null; do sleep 2; done
 ./guest 'cloud-init status --wait && head -1 /etc/os-release'
 ```
 
-初回の起動ログは `work/vm/resolute/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
+起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
 
 </details>
 
@@ -114,7 +108,7 @@ git clone https://github.com/akawashiro/procinsh.git work/src
 git -C work/src checkout e0503ff6
 npm --prefix work/src/web ci
 npm --prefix work/src/web run build
-(cd work/src && cargo build --locked --target-dir ../vm/target)
+(cd work/src && cargo build --locked --target-dir ../target)
 ```
 
 `provision.sh` でゲストに Xvfb を入れ、ProcInSh とそのヘルパーを配置する。Xvfb が仮想の画面を用意するので、ディスプレイのない VM でも Firefox を動かせる。
@@ -127,7 +121,7 @@ cd "$(dirname "$0")"
 sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
 sudo apt-get update
 sudo apt-get install -y xvfb libcap2-bin curl python3-venv'
-tar -C work/vm/target/debug -cf - procinsh procinsh-privileged-helper | ./guest 'tar xf -'
+tar -C work/target/debug -cf - procinsh procinsh-privileged-helper | ./guest 'tar xf -'
 ./guest 'sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep ./procinsh-privileged-helper'
 ```
 
@@ -150,7 +144,7 @@ bash space.sh
 curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
 ```
 
-ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。実験後は `./guest 'sudo poweroff'` で終了する。再起動時は `bash vm.sh` で起動し、SSH がつながってから `bash space.sh` を実行する。
+ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。
 
 </details>
 
@@ -291,17 +285,17 @@ for name in ["state.json", "profile.json"]:
 
 </details>
 
-ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。二度目に試すときはホストの `work/run` とゲストの `ff425/run` を先に退避しておく。
+ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
 
 ```sh
 work/env/bin/python record.py
 ```
 
-プロセス数や PID は実行のたびに変わる。ここからは一回の記録を通して見ていこう。まず、空白のページを担当していたプロセスに寄ってみよう。Space では一本の柱が一つのプロセスを表す。中央の白枠がそのプロセスで、右の詳細欄に `Web Content`、PID 172608 とある。
+プロセス数や PID は実行のたびに変わる。ここからは一回の記録を通して見ていこう。まず、空白のページを担当していたプロセスに寄ってみよう。Space では一本の柱が一つのプロセスを表す。中央の白枠がそのプロセスで、右の詳細欄に `Web Content`、PID 4527 とある。
 
-![ページを開いた後も残っている Web Content（PID 172608）。右奥に Isolated Web Co が見える](blank.png)
+![ページを開いた後も残っている Web Content（PID 4527）](blank.png)
 
-この時点で、Firefox 本体（PID 172401）から子孫をたどると、本体を含めて **15 個**のプロセスがあった。しかも `Web Content` は何本もある。柱の名前だけで YouTube のページを見つけるのは難しい。
+この時点で、Firefox 本体（PID 4375）から子孫をたどると、本体を含めて **15 個**のプロセスがあった。しかも `Web Content` は何本もある。柱の名前だけで YouTube のページを見つけるのは難しい。
 
 そこで、同時に記録した Firefox Profiler のデータから、各プロセスが扱った文書の URL を探した。プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が入っている。トップレベルの文書に絞って次のように対応を取る。変数 `p` は一つのプロセスの記録だ。
 
@@ -311,11 +305,11 @@ for page in p.get("pages", []):
         pages[page["url"]].add(p["threads"][0]["pid"])
 ```
 
-指定した YouTube の URL が見つかったのは、白枠のすぐ右奥にある柱だった。同じ時点でそちらを選択してみる。
+指定した YouTube の URL が見つかったのは、別のプロセスだった。同じ時点でそちらを選択してみる。
 
-![YouTube の文書を担当する Isolated Web Co（PID 172709）。左手前に先ほどの Web Content がある](content.png)
+![YouTube の文書を担当する Isolated Web Co（PID 4582）](content.png)
 
-こちらは `Isolated Web Co`（PID 172709）。**タブは一つのまま、文書を担当するプロセスが入れ替わっていた。** 元のプロセスもまだ生きている。
+こちらは `Isolated Web Co`（PID 4582）。**タブは一つのまま、文書を担当するプロセスが入れ替わっていた。** 元のプロセスもまだ生きている。
 
 ## 2. なぜサイトごとにプロセスを分けるのか
 
@@ -331,7 +325,7 @@ Firefox のサイト分離機構 **Fission** は、異なるサイトの文書�
 
 さて、読み込みの途中で担当を変えると、一つ困ることがある。元のプロセスのメモリにあるデータを、新しいプロセスからそのまま参照できない。読みかけのページをどう引き継ぐのだろう。
 
-## 3. URL を開いてから 152 ミリ秒後の引き継ぎ
+## 3. URL を開いてから 169 ミリ秒後の引き継ぎ
 
 Firefox Profiler にはプロセス間通信（IPC）の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、先ほどの二つの柱と Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
 
@@ -468,30 +462,53 @@ python3 analyze.py
 work/env/bin/python screenshot.py
 ```
 
+<details>
+<summary>実験が終わったら VM を削除する（destroy.sh）</summary>
+
+スクリーンショットを撮り終えたら、ホストで `bash destroy.sh` を実行する。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから、仮想ディスク、Ubuntu のイメージ、SSH 鍵をまとめて削除する。ホストの `work/run` にある記録と画像は残る。
+
+```sh
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+vm=work/firefox-vm
+if [ -f "$vm/vm.pid" ]; then
+    ./guest 'sudo systemctl poweroff --no-block' || true
+    for i in {1..60}; do
+        [ -f "$vm/vm.pid" ] || break
+        sleep 1
+    done
+    [ ! -f "$vm/vm.pid" ] || { echo "QEMU is still running" >&2; exit 1; }
+fi
+rm -rf -- "$vm"
+```
+
+</details>
+
 一覧から、ページの引き継ぎがわかる九件を送信時刻順に並べてみよう。
 
 ```mermaid
 sequenceDiagram
-    participant A as 空白タブ側 172608
-    participant P as Firefox 本体 172401
-    participant B as YouTube 側 172709
-    P->>A: 4.830 LoadURI
-    A->>P: 18.524 PDocumentChannelConstructor
-    P->>B: 150.478 SetRemoteType
-    P->>B: 152.089 ResumeLoad
-    P->>A: 152.142 DisconnectChildListeners
-    P->>B: 152.680 CrossProcessRedirect
-    B-->>P: 155.824 CrossProcessRedirect の返信
-    P->>B: 156.361 OnTransportAndData
-    B->>P: 787.961 SetDisplayList
+    participant A as 空白タブ側 4527
+    participant P as Firefox 本体 4375
+    participant B as YouTube 側 4582
+    P->>A: 4.833 LoadURI
+    A->>P: 17.849 PDocumentChannelConstructor
+    P->>B: 168.078 SetRemoteType
+    P->>B: 169.415 ResumeLoad
+    P->>A: 169.447 DisconnectChildListeners
+    P->>B: 169.682 CrossProcessRedirect
+    B-->>P: 173.331 CrossProcessRedirect の返信
+    P->>B: 173.669 OnTransportAndData
+    B->>P: 833.524 SetDisplayList
 ```
 
 最初の `LoadURI` の宛先は空白タブ側だ。そこから本体に、文書を読み込むための通信路を作る要求が戻ってくる。
 
-図の中央、**152 ミリ秒台の三本の矢印**に注目してほしい。本体は YouTube 側に読み込みの再開を指示し、空白タブ側には通知の受け取りをやめるよう伝える。続いて YouTube 側に `CrossProcessRedirect` を送っている。
+図の中央、**169 ミリ秒台の三本の矢印**に注目してほしい。本体は YouTube 側に読み込みの再開を指示し、空白タブ側には通知の受け取りをやめるよう伝える。続いて YouTube 側に `CrossProcessRedirect` を送っている。
 
 この Redirect はどこを切り替える操作なのだろう。[Firefox の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)を読むと、受け手は新しいプロセス内に HTTP 通信の窓口を作り、本体側にある既存の通信路に識別子を使って接続する。つまり、ページの読み込みを続けたまま、データの渡し先を切り替えられる。
 
-実際に、返信の直後に本体から送られた [OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl) の宛先は 172709 だ。さらに約 788 ミリ秒のところでは、今度は 172709 から本体へ、描画する内容を伝える [SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl) が送られている。図は通信の抜粋で、個々のメッセージに含まれるページの中身までは記録していない。
+実際に、返信の直後に本体から送られた [OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl) の宛先は 4582 だ。さらに約 834 ミリ秒のところでは、今度は 4582 から本体へ、描画する内容を伝える [SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl) が送られている。図は通信の抜粋で、個々のメッセージに含まれるページの中身までは記録していない。
 
-空白だったタブに YouTube のタイトルが付く。その裏で Firefox 本体は、最初に URL を渡した相手とは別のプロセスに HTTP のデータを送り、そこから描画の指示を受け取っていた。二枚のスクリーンショットで隣り合っていた柱が、同じタブの読み込みを途中で引き継いだ二つのプロセスだった。
+空白だったタブに YouTube のタイトルが付く。その裏で Firefox 本体は、最初に URL を渡した相手とは別のプロセスに HTTP のデータを送り、そこから描画の指示を受け取っていた。二枚のスクリーンショットで白枠を付けた柱が、同じタブの読み込みを途中で引き継いだ二つのプロセスだった。
