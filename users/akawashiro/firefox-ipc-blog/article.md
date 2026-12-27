@@ -152,7 +152,7 @@ curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null 
 
 ### ゲストに Firefox、ホストに Playwright を入れる（install.sh）
 
-次の `install.sh` でゲストに Firefox と、Firefox を Python から操作する Marionette のクライアントを入れる。
+記事の計測には Mozilla 配布のアーカイブ版 Firefox 162.0.2 を使った。ゲストで `apt-get install firefox` を実行すると、Ubuntu 26.04 では Snap 版の Firefox が入る。以下の手順ではこの Snap 版を使う。Python から Firefox を操作する Marionette のクライアントもゲストに入れる。
 
 ```sh
 #!/bin/bash
@@ -161,13 +161,10 @@ cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
 mkdir -p ff425
 cd ff425
-sudo apt-get install -y libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libx11-xcb1 libxt6t64 xz-utils python3-venv
-curl -fSL https://archive.mozilla.org/pub/firefox/releases/162.0.2/linux-x86_64/en-US/firefox-162.0.2.tar.xz -o firefox.tar.xz
-echo "3d49013a713e8b3d17782bfc691fc1990f8a29b95c6548b6916b9c7a15106a31  firefox.tar.xz" | sha256sum -c
-tar xf firefox.tar.xz
+sudo apt-get install -y firefox python3-venv
 python3 -m venv env
 env/bin/pip install marionette_driver==3.8.0
-firefox/firefox --version'
+firefox --version'
 ```
 
 ホストで次のコマンドを実行する。
@@ -179,7 +176,7 @@ work/env/bin/pip install playwright
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/ff425/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 import json, os, subprocess, tempfile, time
@@ -193,9 +190,9 @@ run.mkdir()
 os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
-with tempfile.TemporaryDirectory() as profile:
+with tempfile.TemporaryDirectory(dir=run) as profile:
     Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 5);')
-    args = ["firefox/firefox", "--profile", profile, "--no-remote",
+    args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
     with (run / "firefox.log").open("w") as log:
         browser = subprocess.Popen(args, stdout=log, stderr=log)

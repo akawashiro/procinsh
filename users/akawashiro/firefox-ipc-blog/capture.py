@@ -9,9 +9,9 @@ run.mkdir()
 os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
-with tempfile.TemporaryDirectory() as profile:
+with tempfile.TemporaryDirectory(dir=run) as profile:
     Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 5);')
-    args = ["firefox/firefox", "--profile", profile, "--no-remote",
+    args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
     with (run / "firefox.log").open("w") as log:
         browser = subprocess.Popen(args, stdout=log, stderr=log)

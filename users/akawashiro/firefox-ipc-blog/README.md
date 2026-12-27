@@ -1,6 +1,6 @@
 # Firefox で YouTube のページ読み込みを記録する
 
-[記事](article.md)の実験は 新規に作成した Ubuntu 26.04.1 の KVM ゲスト（4 vCPU、6 GiB RAM、32 GiB ディスク）で実施した。ゲストには marionette_driver 3.8.0 と Mozilla 配布版 Firefox 162.0.2 と ProcInSh 0.3.0、ホストには Google Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
+[記事](article.md)の実験は 新規に作成した Ubuntu 26.04.1 の KVM ゲスト（4 vCPU、6 GiB RAM、32 GiB ディスク）で実施した。ゲストには marionette_driver 3.8.0 と Ubuntu の apt で導入する Snap 版 Firefox と ProcInSh 0.3.0、ホストには Google Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
 
 ## ゲストの準備
 
