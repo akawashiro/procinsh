@@ -13,15 +13,7 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 以下の二枚は、ProcInSh の Space 機能で録画開始から 50 秒後の Firefox のプロセスを表示したものです。
 一本の柱が Linux の一つのプロセスを表しています。
 
-![中央の白枠は Web Content。左に RDD Process、Utility Process、WebExtensions が並ぶ](blank.png)
-
-中央の白枠で囲んだプロセスの名前は `Web Content` です。奥にも同じ名前のプロセスが複数あります。左には `RDD Process`、`Utility Process` と `WebExtensions` が見えます。
-
-次の画像では、再生時刻を変えずに別のプロセスに視点を移しました。
-
-![中央の白枠は Isolated Web Co。周囲には Web Content や Utility Process が見える](content.png)
-
-白枠の中に `Isolated Web Co` と表示されています。これも Firefox のプロセスです。
+![録画開始から 50 秒後の Firefox のプロセス群](blank.png)
 
 | Space での表示 | 主な役割 |
 | --- | --- |
@@ -32,7 +24,8 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 | RDD Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
 
-Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **13 個**のプロセスが動いていました。表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **13 個**のプロセスが動いていました。
+表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
 
 ### Firefox のプロセスを観察する準備
 
