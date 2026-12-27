@@ -40,20 +40,15 @@ Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、
 
 以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./exec_on_guest.sh` を付けた。
 
-### Ubuntu 26.04 のホストで KVM を使えるようにする
+### Ubuntu 26.04 のホストを準備する
 
-x86-64 のマシンで、CPU の仮想化支援機能（Intel VT-x または AMD-V）を有効にしておく。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておく。
+KVM が有効な x86-64 マシンで実験する。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておく。
 
 ```sh
 sudo apt update
 sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
   openssh-client curl python3-venv
-ls -l /dev/kvm
-test -r /dev/kvm && test -w /dev/kvm && echo 'KVM OK'
-df -h .
 ```
-
-`/dev/kvm` があり、アクセス権が足りない場合は `sudo usermod -aG kvm "$USER"` を実行してログインし直す。
 
 実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
 
