@@ -40,7 +40,7 @@ Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、
   record.py     → 127.0.0.1:22425 ─ SSH ──→ capture.py → Firefox を操作
 ```
 
-以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./guest` を付けた。
+以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./exec_on_guest.sh` を付けた。
 
 ### Ubuntu 26.04 のホストで KVM を使えるようにする
 
@@ -59,7 +59,7 @@ df -h .
 
 実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
 
-### Ubuntu 26.04 の仮想マシンを起動する（vm.sh と guest）
+### Ubuntu 26.04 の仮想マシンを起動する（vm.sh と exec_on_guest.sh）
 
 `vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
 
@@ -89,7 +89,7 @@ exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
     -display none -serial file:console.log -monitor none -daemonize -pidfile vm.pid
 ```
 
-ホストの 22425 番をゲストの SSH ポートに転送した。次の `guest` を使うと、たとえば `./guest uname -r` でゲストのカーネルのバージョンを調べられる。
+ホストの 22425 番をゲストの SSH ポートに転送した。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを調べられる。
 
 ```sh
 #!/bin/bash
@@ -100,10 +100,10 @@ exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
 ```
 
 ```sh
-chmod +x guest
+chmod +x exec_on_guest.sh
 bash vm.sh
-until ./guest true 2>/dev/null; do sleep 2; done
-./guest 'cloud-init status --wait && head -1 /etc/os-release'
+until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
+./exec_on_guest.sh 'cloud-init status --wait && head -1 /etc/os-release'
 ```
 
 起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
@@ -116,7 +116,7 @@ until ./guest true 2>/dev/null; do sleep 2; done
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-./guest 'set -e
+./exec_on_guest.sh 'set -e
 sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -135,16 +135,16 @@ sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-./guest 'set -e
+./exec_on_guest.sh 'set -e
 sudo systemd-run --unit=ipc-display --uid=ubuntu /usr/bin/Xvfb :42 -screen 0 1440x900x24 -nolisten tcp
 sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9425 --privacy'
-./guest -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:9425:127.0.0.1:9425
+./exec_on_guest.sh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:9425:127.0.0.1:9425
 ```
 
 ```sh
 bash provision.sh
 bash space.sh
-./guest 'systemctl is-active ipc-display ipc-space'
+./exec_on_guest.sh 'systemctl is-active ipc-display ipc-space'
 curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
 ```
 
@@ -158,7 +158,7 @@ curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null 
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-./guest 'set -e
+./exec_on_guest.sh 'set -e
 mkdir -p ff425
 cd ff425
 sudo apt-get install -y libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libx11-xcb1 libxt6t64 xz-utils python3-venv
@@ -253,9 +253,9 @@ from playwright.sync_api import sync_playwright
 os.umask(0o077)
 run = Path("work/run")
 run.mkdir()
-subprocess.run(["./guest", "cat >ff425/capture.py"], check=True,
+subprocess.run(["./exec_on_guest.sh", "cat >ff425/capture.py"], check=True,
                input=Path("capture.py").read_bytes())
-cmd = ["./guest", "cd ff425 && env/bin/python capture.py"]
+cmd = ["./exec_on_guest.sh", "cd ff425 && env/bin/python capture.py"]
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page()
@@ -275,7 +275,7 @@ with sync_playwright() as api:
 
 for name in ["state.json", "profile.json"]:
     with (run / name).open("wb") as out:
-        subprocess.run(["./guest", "cat ff425/run/" + name], stdout=out, check=True)
+        subprocess.run(["./exec_on_guest.sh", "cat ff425/run/" + name], stdout=out, check=True)
 ```
 
 ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
@@ -457,7 +457,7 @@ set -eu
 cd "$(dirname "$0")"
 vm=work/firefox-vm
 if [ -f "$vm/vm.pid" ]; then
-    ./guest 'sudo systemctl poweroff --no-block' || true
+    ./exec_on_guest.sh 'sudo systemctl poweroff --no-block' || true
     for i in {1..60}; do
         [ -f "$vm/vm.pid" ] || break
         sleep 1

@@ -5,9 +5,9 @@ from playwright.sync_api import sync_playwright
 os.umask(0o077)
 run = Path("work/run")
 run.mkdir()
-subprocess.run(["./guest", "cat >ff425/capture.py"], check=True,
+subprocess.run(["./exec_on_guest.sh", "cat >ff425/capture.py"], check=True,
                input=Path("capture.py").read_bytes())
-cmd = ["./guest", "cd ff425 && env/bin/python capture.py"]
+cmd = ["./exec_on_guest.sh", "cd ff425 && env/bin/python capture.py"]
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page()
@@ -27,4 +27,4 @@ with sync_playwright() as api:
 
 for name in ["state.json", "profile.json"]:
     with (run / name).open("wb") as out:
-        subprocess.run(["./guest", "cat ff425/run/" + name], stdout=out, check=True)
+        subprocess.run(["./exec_on_guest.sh", "cat ff425/run/" + name], stdout=out, check=True)

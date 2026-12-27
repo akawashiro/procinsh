@@ -12,7 +12,7 @@
 ./install.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright
-./guest 'date +%s%3N'
+./exec_on_guest.sh 'date +%s%3N'
 date +%s%3N
 work/env/bin/python record.py
 python3 analyze.py

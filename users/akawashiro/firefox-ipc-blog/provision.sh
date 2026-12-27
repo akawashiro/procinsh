@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-./guest 'set -e
+./exec_on_guest.sh 'set -e
 sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
