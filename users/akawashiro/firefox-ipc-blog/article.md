@@ -36,7 +36,7 @@ df -h .
 
 `/dev/kvm` があり、アクセス権が足りない場合は `sudo usermod -aG kvm "$USER"` を実行してログインし直す。
 
-実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。これとは別に、ホストで ProcInSh をビルドする領域も使う。
+実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
 
 </details>
 
@@ -97,32 +97,25 @@ until ./guest true 2>/dev/null; do sleep 2; done
 </details>
 
 <details>
-<summary>ProcInSh をビルドしてゲストで起動する（provision.sh と space.sh）</summary>
+<summary>ゲストに cargo install で ProcInSh を入れる（provision.sh と space.sh）</summary>
 
-ホストで ProcInSh 0.3.0 をビルドし、実行ファイルを二つゲストにコピーする。次のコマンドは記事のファイルを置いたディレクトリから実行する。
-
-```sh
-sudo apt install git rustup nodejs npm build-essential clang llvm pkg-config \
-  libelf-dev zlib1g-dev bpftool
-git clone https://github.com/akawashiro/procinsh.git work/src
-git -C work/src checkout e0503ff6
-npm --prefix work/src/web ci
-npm --prefix work/src/web run build
-(cd work/src && cargo build --locked --target-dir ../target)
-```
-
-`provision.sh` でゲストに Xvfb を入れ、ProcInSh とそのヘルパーを配置する。Xvfb が仮想の画面を用意するので、ディスプレイのない VM でも Firefox を動かせる。
+`provision.sh` は SSH でゲストに入り、`cargo install` で crates.io から ProcInSh 0.3.0 をインストールする。ゲストの `~/.cargo/bin` に本体とヘルパーが入る。Firefox を表示する仮想画面には Xvfb を使う。
 
 ```sh
 #!/bin/bash
-set -euo pipefail
+set -eu
 cd "$(dirname "$0")"
 ./guest 'set -e
 sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
 sudo apt-get update
-sudo apt-get install -y xvfb libcap2-bin curl python3-venv'
-tar -C work/target/debug -cf - procinsh procinsh-privileged-helper | ./guest 'tar xf -'
-./guest 'sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep ./procinsh-privileged-helper'
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  xvfb libcap2-bin curl python3-venv build-essential clang llvm pkg-config \
+  libelf-dev zlib1g-dev bpftool rustup
+rustup set profile minimal
+rustup default 1.98.1
+cargo install procinsh --version 0.3.0 --locked
+sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
+  "$HOME/.cargo/bin/procinsh-privileged-helper"'
 ```
 
 `space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストとゲストの 9425 番をつなぐ。ProcInSh はアクセス先のホスト名とポートを確認するので、転送の両端を同じ `127.0.0.1:9425` にする。
@@ -133,7 +126,7 @@ set -eu
 cd "$(dirname "$0")"
 ./guest 'set -e
 sudo systemd-run --unit=ipc-display --uid=ubuntu /usr/bin/Xvfb :42 -screen 0 1440x900x24 -nolisten tcp
-sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu /home/ubuntu/procinsh --listen 127.0.0.1:9425 --privacy'
+sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9425 --privacy'
 ./guest -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:9425:127.0.0.1:9425
 ```
 

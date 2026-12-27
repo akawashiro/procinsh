@@ -4,7 +4,7 @@
 
 ## ゲストの準備
 
-[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 vm.sh で新しい VM を作成し、provision.sh と space.sh を実行する。
+[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 vm.sh で新しい VM を作成する。provision.sh がゲスト内で `cargo install procinsh --version 0.3.0 --locked` を実行し、space.sh が Xvfb と ProcInSh を起動する。
 
 ## Firefox の導入と記録
 
