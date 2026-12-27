@@ -4,7 +4,7 @@
 
 ## ゲストの準備
 
-[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 vm.sh で新しい VM を作成する。provision.sh がゲスト内で `cargo install procinsh --version 0.3.0 --locked` を実行し、space.sh が Xvfb と ProcInSh を起動する。
+[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。provision.sh がゲスト内で `cargo install procinsh --version 0.3.0 --locked` を実行し、space.sh が Xvfb と ProcInSh を起動する。
 
 ## Firefox の導入と記録
 
@@ -17,7 +17,7 @@ date +%s%3N
 work/env/bin/python record.py
 python3 analyze.py
 work/env/bin/python screenshot.py
-bash destroy.sh
+bash destroy_vm.sh
 ```
 
 ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Firefox の操作とプロファイルの保存には Marionette を使う。
@@ -26,7 +26,7 @@ capture.py は media.autoplay.default を 5 に設定し、ページを開く前
 
 [指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開き、WebDriver の Navigate が戻ってから 5 秒後に状態を調べた。今回の document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
-work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy.sh はゲストの停止後に work/firefox-vm を削除する。再計測前にホストの work/run を退避する。
+work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm を削除する。再計測前にホストの work/run を退避する。
 
 ## プロセスと通信の照合
 

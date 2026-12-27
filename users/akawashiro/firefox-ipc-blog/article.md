@@ -59,9 +59,9 @@ df -h .
 
 実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
 
-### Ubuntu 26.04 の仮想マシンを起動する（vm.sh と exec_on_guest.sh）
+### Ubuntu 26.04 の仮想マシンを起動する（create_vm.sh と exec_on_guest.sh）
 
-`vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
+`create_vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
 
 ```sh
 #!/bin/bash
@@ -101,7 +101,7 @@ exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
 
 ```sh
 chmod +x exec_on_guest.sh
-bash vm.sh
+bash create_vm.sh
 until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
 ./exec_on_guest.sh 'cloud-init status --wait && head -1 /etc/os-release'
 ```
@@ -447,9 +447,9 @@ python3 analyze.py
 work/env/bin/python screenshot.py
 ```
 
-### 実験が終わったら VM を削除する（destroy.sh）
+### 実験が終わったら VM を削除する（destroy_vm.sh）
 
-スクリーンショットを撮り終えたら、ホストで `bash destroy.sh` を実行する。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから、仮想ディスク、Ubuntu のイメージ、SSH 鍵をまとめて削除する。ホストの `work/run` にある記録と画像は残る。
+スクリーンショットを撮り終えたら、ホストで `bash destroy_vm.sh` を実行する。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから、仮想ディスク、Ubuntu のイメージ、SSH 鍵をまとめて削除する。ホストの `work/run` にある記録と画像は残る。
 
 ```sh
 #!/bin/bash
