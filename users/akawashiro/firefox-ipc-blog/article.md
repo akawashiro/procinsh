@@ -48,8 +48,8 @@ x86-64 のマシンで、CPU の仮想化支援機能（Intel VT-x または AMD
 
 ```sh
 sudo apt update
-sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
-  gpgv openssh-client curl python3-venv
+sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
+  openssh-client curl python3-venv
 ls -l /dev/kvm
 test -r /dev/kvm && test -w /dev/kvm && echo 'KVM OK'
 df -h .
@@ -72,11 +72,7 @@ mkdir -p work
 mkdir work/firefox-vm
 cd work/firefox-vm
 url=https://cloud-images.ubuntu.com/releases/26.04/release
-curl -fLO "$url/SHA256SUMS"
-curl -fLO "$url/SHA256SUMS.gpg"
 curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
-gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
-awk '/ubuntu-26.04-server-cloudimg-amd64.img$/ {print $1," base.img"}' SHA256SUMS | sha256sum -c
 ssh-keygen -t ed25519 -N '' -f key
 echo 'instance-id: firefox425' >meta-data
 cat >user-data <<CLOUD
