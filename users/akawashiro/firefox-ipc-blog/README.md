@@ -23,14 +23,12 @@ bash destroy_vm.sh
 
 capture.py は Firefox の自動再生設定を既定値のまま使い、画像や追加の API 通信を許可する。動画と音声の取得を止めるため、TYPE_MEDIA のリクエスト、googlevideo.com とそのサブドメインへの通信、videoplayback を含むパスへの通信を遮断する。
 
-記事の画像と通信時刻は、画像や追加の API 通信も制限し、自動再生を無効にしたときの記録を使っている。
-
-[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く前に 4 秒待ち、Space の記録開始から約 100 秒後に状態を調べる。記事の計測では Navigate が戻ってから 5 秒後に調べた。 document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
+[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く前に 4 秒待ち、Space の記録開始から約 100 秒後に状態を調べる。今回の計測では document.readyState は complete、first-contentful-paint はページ側の時計で 938 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
 work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm 内の base.img を残してほかのファイルを削除する。再計測前にホストの work/run を退避する。
 
 ## プロセスと通信の照合
 
 - analyze.py は Firefox Profiler の pages で指定 URL のトップレベル文書を探す。空白タブ側は about:blank の記録があり、かつ Firefox 本体から LoadURI を受け取ったプロセスを選ぶ。各候補が一つに絞れることを前提とする。
-- Space の記録の 60% までに取得した最後のスナップショットで、Firefox 本体の identity と子の parent_id を照合し、子孫をたどる。今回は記録開始から約 3.94 秒で本体を含めて 15 個だった。screenshot.py は同じ再生位置で二つの PID を順に検索し、ホスト側から blank.png と content.png を撮る。
+- Space の録画開始から 50 秒までに取得した最後のスナップショットで、Firefox 本体の identity と子の parent_id を照合し、子孫をたどる。今回のスナップショットは約 49.15 秒時点のもので、本体を含めて 13 個だった。screenshot.py は録画開始から 50 秒の位置で二つの PID を順に検索し、ホスト側から blank.png と content.png を撮る。
 - 各プロセスの meta.startTime とマーカー時刻を加え、Navigate 直前からページ状態を読み取るまでの IPC endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応した通信だけを work/run/ipc.tsv に書く。時刻は Navigate 直前を基準としたミリ秒で、Space の記録開始からこの基準点までは Firefox の起動時間と空白タブでの待ち時間を含む。プロセス間の時刻差には時計の誤差も含まれる。[記事の抜粋](excerpt.tsv)は送信時刻順に並べた。

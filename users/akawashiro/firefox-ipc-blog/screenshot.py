@@ -11,11 +11,12 @@ with sync_playwright() as api:
         page = browser.new_page(viewport={"width": 1200, "height": 720})
         page.goto("http://127.0.0.1:9425/replay/space/")
         page.set_input_files("input[type=file]", run / "space.json")
-        page.locator("#play:enabled").wait_for()
+        page.locator("#play:enabled").wait_for(timeout=90000)
         if page.inner_text("#play") == "Pause":
             page.click("#play")
         page.locator("#timeline").evaluate("""el => {
-            el.value = '0.6'
+            const duration = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
+            el.value = 50 / duration
             el.dispatchEvent(new Event('input'))
         }""")
         page.wait_for_timeout(800)

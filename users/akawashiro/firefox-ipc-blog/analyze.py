@@ -52,10 +52,12 @@ print(parent, targets)
 
 space = json.loads((run / "space.json").read_bytes())
 origin = datetime.fromisoformat(space["started_at"]).timestamp() * 1000
+if not space["events"] or space["events"][-1]["at_ms"] < 50_000:
+    raise ValueError("Recording ends before 50 seconds")
 if not origin <= start / 1e6 < end / 1e6 <= origin + space["duration_ms"]:
     raise ValueError("Recording too short")
 snap = max((e for e in space["events"] if e["type"] == "snapshot"
-            and e["at_ms"] <= 0.6 * space["duration_ms"]), key=lambda e: e["at_ms"])
+            and e["at_ms"] <= 50_000), key=lambda e: e["at_ms"])
 ps = snap["data"]["processes"]
 root, = [p for p in ps if p["identity"]["pid"] == parent]
 tree = [root]

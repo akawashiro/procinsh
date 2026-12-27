@@ -10,12 +10,12 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 ## YouTube を開いたときの Firefox のプロセス
 
 [ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
-以下は ProcInSh の Space 機能で Firefox のプロセスを表示したものです。
+以下の二枚は、ProcInSh の Space 機能で録画開始から 50 秒後の Firefox のプロセスを表示したものです。
 一本の柱が Linux の一つのプロセスを表しています。
 
-![中央の白枠は Web Content。左に RDD Process、右に Utility Process と WebExtensions が並ぶ](blank.png)
+![中央の白枠は Web Content。左に RDD Process、Utility Process、WebExtensions が並ぶ](blank.png)
 
-中央の白枠で囲んだプロセスの名前は `Web Content` です。奥にも同じ名前のプロセスが複数あります。左には `RDD Process`、右には `Utility Process` と `WebExtensions` が見えます。
+中央の白枠で囲んだプロセスの名前は `Web Content` です。奥にも同じ名前のプロセスが複数あります。左には `RDD Process`、`Utility Process` と `WebExtensions` が見えます。
 
 次の画像では、再生時刻を変えずに別のプロセスに視点を移しました。
 
@@ -32,7 +32,7 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 | RDD Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
 
-Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **15 個**のプロセスが動いていました。表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **13 個**のプロセスが動いていました。表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
 
 ### Firefox のプロセスを観察する準備
 
@@ -309,11 +309,11 @@ YouTube を開くと、アドレスバーに URL が表示され、その下に�
 
 プロセスを分けると、OS が許可する操作をプロセスごとに絞れます。たとえば、別のプロセスが動画のデータを取得してデコーダーに渡せば、デコーダー自身が配信元に接続する必要はありません。Firefox には、処理に応じてサンドボックスの制限を設定できる `Utility Process` もあります。[Firefox のプロセスモデル（Utility Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#utility-process)
 
-同じ画像の右奥にある `WebExtensions` は、拡張機能のバックグラウンドページなどを実行します。ここでは通常のウェブページには公開されていない拡張機能用の API を使えます。Firefox は同じ HTML や JavaScript を扱う場合でも、利用できる API に応じてプロセスを分けています。[Firefox のプロセスモデル（WebExtensions）](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)
+同じ画像の左奥にある `WebExtensions` は、拡張機能のバックグラウンドページなどを実行します。ここでは通常のウェブページには公開されていない拡張機能用の API を使えます。Firefox は同じ HTML や JavaScript を扱う場合でも、利用できる API に応じてプロセスを分けています。[Firefox のプロセスモデル（WebExtensions）](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)
 
 ### コンテンツプロセスとデコーダーの通信
 
-Firefox Profiler で、YouTube のページを担当するコンテンツプロセスから RDD への要求と、その返信を調べました。ここでは冒頭の画像とは別に、Firefox の起動前から約 100 秒間記録したデータを使います。
+Firefox Profiler で、YouTube のページを担当するコンテンツプロセスから RDD への要求と、その返信を調べました。
 
 このときの PID は、YouTube 側が 16509、RDD が 16354 でした。以下の表では、Firefox に YouTube の URL を開くよう指示する直前を 0 として、各メッセージの送信時刻と受信時刻を示しています。
 
@@ -334,11 +334,11 @@ Firefox の通信定義を見ると、`Init` はデコーダーの初期化を�
 
 Firefox 本体は、読み込み先のサイトや応答ヘッダーをもとに、受け取った文書をどのプロセスに渡すかを決めます。ページの読み込みを始めたプロセスから、途中で別のプロセスに処理を引き継ぐことがあります。[Firefox のプロセス選択の解説](https://source.firefox.dev/docs/dom/ipc/process_model.html#content-process)・[Firefox 162.0.2 の DocumentLoadListener.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/DocumentLoadListener.cpp#L2239-L2306)・[ProcessIsolation.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/ProcessIsolation.cpp#L1039-L1054)
 
-## URL を開いてから 169 ミリ秒後の引き継ぎ
+## URL を開いてから 148 ミリ秒後の引き継ぎ
 
 ### 空白のページと YouTube の PID を比べる
 
-ここからは冒頭の二枚の画像を撮ったときの記録を使います。画像の右側に表示されている PID は、`Web Content` が 4527、`Isolated Web Co` が 4582 です。Firefox Profiler の記録から、それぞれが担当したページを調べます。
+冒頭の二枚の画像の右側に表示されている PID は、`Web Content` が 16393、`Isolated Web Co` が 16509 です。Firefox Profiler の記録から、それぞれが担当したページを調べます。
 
 プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が記録されています。以下のコードでは `p` が一つのプロセスの記録です。トップレベルの文書に絞り、URL ごとに PID を集めます。
 
@@ -348,9 +348,9 @@ for page in p.get("pages", []):
         pages[page["url"]].add(p["threads"][0]["pid"])
 ```
 
-YouTube の URL が見つかったのは PID 4582 です。空白ページを表す `about:blank` は複数のプロセスに記録されていました。そのうち Firefox 本体（PID 4375）から URL の読み込みを指示する `LoadURI` を受け取ったのは PID 4527 でした。
+YouTube の URL が見つかったのは PID 16509 です。空白ページを表す `about:blank` は複数のプロセスに記録されていました。そのうち Firefox 本体（PID 16165）から URL の読み込みを指示する `LoadURI` を受け取ったのは PID 16393 でした。
 
-**空白のタブで読み込みを始めたのは PID 4527、YouTube の文書を受け取ったのは PID 4582 です。** 二枚の画像は同じ時刻の記録なので、引き継ぎのあとも両方のプロセスが動いていたことがわかります。
+**空白のタブで読み込みを始めたのは PID 16393、YouTube の文書を受け取ったのは PID 16509 です。** 二枚の画像は同じ時刻の記録なので、引き継ぎのあとも両方のプロセスが動いていたことがわかります。
 
 ### プロセス間のメッセージを追う
 
@@ -370,7 +370,7 @@ pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
 
 ### 通信を照合し、二つの PID を特定する（analyze.py）
 
-各プロセスの開始時刻にマーカーの時刻を足し、URL を開くよう指示する直前からの経過時間を求めます。空白ページの候補は、Firefox 本体から `LoadURI` を受け取った PID に絞ります。最後に Space の記録の 60% 地点で親子関係をたどり、Firefox 本体とその子孫を数えます。
+各プロセスの開始時刻にマーカーの時刻を足し、URL を開くよう指示する直前からの経過時間を求めます。空白ページの候補は、Firefox 本体から `LoadURI` を受け取った PID に絞ります。最後に Space の録画開始から 50 秒までに取得した最後のスナップショットで親子関係をたどり、Firefox 本体とその子孫を数えます。
 
 ```python
 # analyze.py
@@ -427,10 +427,12 @@ print(parent, targets)
 
 space = json.loads((run / "space.json").read_bytes())
 origin = datetime.fromisoformat(space["started_at"]).timestamp() * 1000
+if not space["events"] or space["events"][-1]["at_ms"] < 50_000:
+    raise ValueError("Recording ends before 50 seconds")
 if not origin <= start / 1e6 < end / 1e6 <= origin + space["duration_ms"]:
     raise ValueError("Recording too short")
 snap = max((e for e in space["events"] if e["type"] == "snapshot"
-            and e["at_ms"] <= 0.6 * space["duration_ms"]), key=lambda e: e["at_ms"])
+            and e["at_ms"] <= 50_000), key=lambda e: e["at_ms"])
 ps = snap["data"]["processes"]
 root, = [p for p in ps if p["identity"]["pid"] == parent]
 tree = [root]
@@ -443,7 +445,7 @@ if not {blank, content} <= {p["identity"]["pid"] for p in tree}:
 
 ### 冒頭の二枚の画像を撮る（screenshot.py）
 
-Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。二つの PID を同じ再生位置で検索し、それぞれのスクリーンショットを撮ります。
+Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。録画開始から 50 秒の位置で二つの PID を順に検索し、それぞれのスクリーンショットを撮ります。
 
 ```python
 # screenshot.py
@@ -459,11 +461,12 @@ with sync_playwright() as api:
         page = browser.new_page(viewport={"width": 1200, "height": 720})
         page.goto("http://127.0.0.1:9425/replay/space/")
         page.set_input_files("input[type=file]", run / "space.json")
-        page.locator("#play:enabled").wait_for()
+        page.locator("#play:enabled").wait_for(timeout=90000)
         if page.inner_text("#play") == "Pause":
             page.click("#play")
         page.locator("#timeline").evaluate("""el => {
-            el.value = '0.6'
+            const duration = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
+            el.value = 50 / duration
             el.dispatchEvent(new Event('input'))
         }""")
         page.wait_for_timeout(800)
@@ -514,26 +517,26 @@ fi
 
 ```mermaid
 sequenceDiagram
-    participant A as 空白タブ側 4527
-    participant P as Firefox 本体 4375
-    participant B as YouTube 側 4582
-    P->>A: 4.833 LoadURI
-    A->>P: 17.849 PDocumentChannelConstructor
-    P->>B: 168.078 SetRemoteType
-    P->>B: 169.415 ResumeLoad
-    P->>A: 169.447 DisconnectChildListeners
-    P->>B: 169.682 CrossProcessRedirect
-    B-->>P: 173.331 CrossProcessRedirect の返信
-    P->>B: 173.669 OnTransportAndData
-    B->>P: 833.524 SetDisplayList
+    participant A as 空白タブ側 16393
+    participant P as Firefox 本体 16165
+    participant B as YouTube 側 16509
+    P->>A: 4.588 LoadURI
+    A->>P: 17.221 PDocumentChannelConstructor
+    P->>B: 146.833 SetRemoteType
+    P->>B: 148.388 ResumeLoad
+    P->>A: 148.472 DisconnectChildListeners
+    P->>B: 148.763 CrossProcessRedirect
+    B-->>P: 152.377 CrossProcessRedirect の返信
+    P->>B: 152.970 OnTransportAndData
+    B->>P: 153.407 SetDisplayList
 ```
 
-Firefox 本体が最初に `LoadURI` を送った相手は、空白のタブを担当していた PID 4527 です。PID 4527 は本体に、文書を読み込むための通信路の作成を要求します。
+Firefox 本体が最初に `LoadURI` を送った相手は、空白のタブを担当していた PID 16393 です。PID 16393 は本体に、文書を読み込むための通信路の作成を要求します。
 
-**169 ミリ秒台に Firefox 本体が三つのメッセージを送っています。** まず `ResumeLoad` で YouTube 側に読み込みの再開を指示します。次に `DisconnectChildListeners` で空白タブ側に通知の受け取りをやめるよう伝え、続いて YouTube 側に `CrossProcessRedirect` を送ります。
+**148 ミリ秒台に Firefox 本体が三つのメッセージを送っています。** まず `ResumeLoad` で YouTube 側に読み込みの再開を指示します。次に `DisconnectChildListeners` で空白タブ側に通知の受け取りをやめるよう伝え、続いて YouTube 側に `CrossProcessRedirect` を送ります。
 
 `CrossProcessRedirect` を受け取ったプロセスは、HTTP 通信の窓口を作り、識別子を使って Firefox 本体にある既存の通信路に接続します。これでページの読み込みを続けながら、データの渡し先を切り替えられます。[Firefox の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)
 
-`CrossProcessRedirect` への返信の直後、Firefox 本体は PID 4582 に `OnTransportAndData` を送っています。URL を開くよう指示してから約 834 ミリ秒後には、PID 4582 から本体に描画する内容を伝える `SetDisplayList` が送られています。今回の記録からわかるのはメッセージの種類と送受信の時刻、通信相手です。メッセージに含まれるページの内容までは記録していません。[OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl)・[SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl)
+`CrossProcessRedirect` への返信の直後、Firefox 本体は PID 16509 に `OnTransportAndData` を送っています。URL を開くよう指示してから約 153 ミリ秒後には、PID 16509 から本体に描画する内容を伝える `SetDisplayList` が送られています。今回の記録からわかるのはメッセージの種類と送受信の時刻、通信相手です。メッセージに含まれるページの内容までは記録していません。[OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl)・[SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl)
 
 今回の計測では、Firefox 本体が空白のタブを担当するプロセスに URL を渡してから、YouTube のページを担当するプロセスに読み込みを引き継ぐまでの様子を観察できました。冒頭の二枚の画像で白枠を付けたのが、この二つのプロセスです。
