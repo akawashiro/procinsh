@@ -4,7 +4,7 @@
 
 ## ゲストの準備
 
-[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。install.sh でゲストに ProcInSh、Xvfb、Firefox、Marionette クライアントを入れ、space.sh で Xvfb と ProcInSh を起動する。
+[記事](article.md)に KVM ホストの準備からゲストの起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。install.sh でゲストに ProcInSh、Xvfb、Firefox、Marionette クライアントを入れ、space.sh で Xvfb と ProcInSh を起動する。
 
 ## Firefox の導入と記録
 

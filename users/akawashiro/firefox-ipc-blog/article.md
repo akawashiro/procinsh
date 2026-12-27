@@ -1,20 +1,24 @@
 # ブラウザの中のプロセス分離
 
-## 1. YouTube を開くと Firefox はいくつものプロセスを立ち上げる
+Google Chrome や Firefox は、複数のプロセスを連携させてウェブブラウザを構成しています。Google Chrome のプロセス構成は [Inside look at modern web browser (part 1)](https://developer.chrome.com/blog/inside-browser-part1) で紹介されています。
 
-Firefox を起動して、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) を YouTube で開いた。画面には Firefox のウィンドウが一つ。タブも一つだけだ。
+この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。実験には、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) を使います。
 
-では、Linux からはどう見えるだろう。ProcInSh の Space で、Firefox が起動したプロセスに寄ってみた。一本の柱が一つのプロセスを表す。
+## YouTube を開いたときの Firefox のプロセス
+
+計測時に開いていた Firefox のウィンドウとタブは、それぞれ一つです。
+
+以下は ProcInSh の Space で Firefox のプロセスを表示したものです。一本の柱が Linux の一つのプロセスを表しています。
 
 ![中央の白枠は Web Content。左に RDD Process、右に Utility Process と WebExtensions が並ぶ](blank.png)
 
-中央の白枠には `Web Content` とある。そのすぐ奥にも、右奥にも、同じ名前の柱が見える。さらに左には `RDD Process`、右には `Utility Process` や `WebExtensions` がある。
+中央の白枠で囲んだプロセスの名前は `Web Content` です。奥にも同じ名前のプロセスが複数あります。左には `RDD Process`、右には `Utility Process` と `WebExtensions` が見えます。
 
-同じ時点で、別の柱に視点を移してみよう。
+次の画像では、再生時刻を変えずに別のプロセスに視点を移しました。
 
 ![中央の白枠は Isolated Web Co。周囲には Web Content や Utility Process が見える](content.png)
 
-今度は `Isolated Web Co` と書いてある。これも Firefox の一部だ。**タブを一つ開いているだけでも、Firefox の中ではいくつものプロセスが仕事を分担している。**
+白枠の中に `Isolated Web Co` と表示されています。これも Firefox のプロセスです。
 
 | Space での表示 | 主な役割 |
 | --- | --- |
@@ -25,13 +29,13 @@ Firefox を起動して、[初音ミクが登場する Google Chrome の CM](htt
 | RDD Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
 
-このとき Firefox 本体から子孫をたどると、本体を含めて 15 個のプロセスがあった。表は [Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) に沿って、それぞれが担当する仕事をまとめたものだ。
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **15 個**のプロセスが動いていました。表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
 
 ### Firefox のプロセスを観察する準備
 
-Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、ホストから Space に接続して記録した。Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ内部の通信を読む。両方の記録を結び付けるのが、Linux のプロセス番号（PID）だ。
+Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。Space でプロセスの親子関係を、Firefox Profiler でプロセス間通信（IPC）を記録します。Linux のプロセス番号（PID）を使って二つの記録を照合します。
 
-計測する Firefox と、記録を操作するブラウザは別のマシンで動かした。こうすると、Space の画面を描く Google Chrome のプロセスが、ゲストのプロセス一覧に混ざらない。
+Space を操作する Google Chrome はホストで動かします。こうすると、ゲストのプロセス一覧に計測用の Google Chrome が混ざりません。
 
 ```text
 ホスト                                     KVM ゲスト（Ubuntu 26.04）
@@ -39,11 +43,11 @@ Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、
   record.py     → 127.0.0.1:22425 ─ SSH ──→ capture.py → Firefox を操作
 ```
 
-以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./exec_on_guest.sh` を付けた。
+以下のスクリプトはホストの同じディレクトリに保存し、そこから実行します。ゲストでコマンドを実行するときは `./exec_on_guest.sh` を使います。
 
 ### Ubuntu 26.04 のホストを準備する
 
-KVM が有効な x86-64 マシンで実験する。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておく。
+KVM が有効な x86-64 マシンで実験します。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておきます。
 
 ```sh
 sudo apt update
@@ -51,11 +55,11 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
   openssh-client curl python3-venv
 ```
 
-実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
+実験ごとに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を作ります。
 
 ### Ubuntu 26.04 の仮想マシンを起動する（create_vm.sh と exec_on_guest.sh）
 
-`create_vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
+`create_vm.sh` は Ubuntu のクラウドイメージから仮想ディスクを作り、SSH 公開鍵を cloud-init に渡します。`work/firefox-vm` に `guest.qcow2`、`key`、`vm.pid` のいずれかが残っていると処理を停止します。`base.img` があれば再利用します。
 
 ```sh
 #!/bin/bash
@@ -63,11 +67,17 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p work
-mkdir work/firefox-vm
+mkdir -p work/firefox-vm
 cd work/firefox-vm
+if [ -e guest.qcow2 ] || [ -e key ] || [ -e vm.pid ]; then
+    echo "Run destroy_vm.sh before creating another VM" >&2
+    exit 1
+fi
 url=https://cloud-images.ubuntu.com/releases/26.04/release
-curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
+if [ ! -f base.img ]; then
+    curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img.part
+    mv base.img.part base.img
+fi
 ssh-keygen -t ed25519 -N '' -f key
 echo 'instance-id: firefox425' >meta-data
 cat >user-data <<CLOUD
@@ -90,7 +100,7 @@ done
 echo "VM launched. SSH is ready."
 ```
 
-ホストの 22425 番をゲストの SSH ポートに転送した。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを調べられる。
+ホストの 22425 番ポートをゲストの SSH ポートに転送しています。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを確認できます。
 
 ```sh
 #!/bin/bash
@@ -106,11 +116,11 @@ chmod +x exec_on_guest.sh
 bash create_vm.sh
 ```
 
-起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
+起動ログは `work/firefox-vm/console.log` に出力されます。今回使ったイメージは Ubuntu 26.04.1 LTS です。
 
 ### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
-`install.sh` でゲストに Firefox と ProcInSh を入れる。
+`install.sh` でゲストに Firefox と ProcInSh を入れます。
 
 ```sh
 #!/bin/bash
@@ -148,7 +158,7 @@ bash install.sh
 
 ### Xvfb と ProcInSh を起動する（space.sh）
 
-`space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストとゲストの 9425 番をつなぐ。ProcInSh はアクセス先のホスト名とポートを確認するので、転送の両端を同じ `127.0.0.1:9425` にする。
+`space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストの 9425 番ポートをゲストに転送します。ProcInSh はアクセス先のホスト名とポートを確認するので、転送元と転送先をどちらも `127.0.0.1:9425` にします。
 
 ```sh
 #!/bin/bash
@@ -168,11 +178,13 @@ ssh -fNT -i work/firefox-vm/key -o IdentitiesOnly=yes \
 bash space.sh
 ```
 
-ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。
+ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが表示されます。
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Firefox の起動後、空白のタブで 4 秒待ってから YouTube を開く。記録開始から約 100 秒後に、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるように、一時プロファイルをゲストの `~/run` の下に作ります。Firefox の起動時に `ipcmessages` を有効にして IPC を記録します。
+
+空白のタブで 4 秒待ってから YouTube を開きます。ページの読み込みを観察するため、動画本体の取得はスクリプトで止めています。記録開始から約 100 秒後に Firefox Profiler の記録を JSON に保存します。
 
 ```python
 # capture.py
@@ -234,7 +246,7 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
 
 ### ホストから二つの記録を開始する（record.py）
 
-ホストで Space の記録を開始してから録画中の表示を確認し、ゲストで `capture.py` を実行して Firefox を起動する。記録が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報がそろう。
+ホストで Space の録画が始まったことを確認してから、ゲストで `capture.py` を実行して Firefox を起動します。録画が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報が保存されます。
 
 ```python
 # record.py
@@ -265,7 +277,7 @@ for name in ["state.json", "profile.json"]:
         subprocess.run(["./exec_on_guest.sh", "cat run/" + name], stdout=out, check=True)
 ```
 
-ホストで `record.sh` を実行すると、Playwright を仮想環境にインストールして `record.py` を起動する。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
+ホストで `record.sh` を実行すると、Python の仮想環境に Playwright をインストールして `record.py` を起動します。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておきます。
 
 ```sh
 #!/bin/bash
@@ -282,46 +294,50 @@ chmod +x record.sh
 ./record.sh
 ```
 
-Space で記録を再生し、Firefox 本体の PID を検索する。Firefox の起動から YouTube を開くまでのネットワーク通信を追える。
+Space で記録を再生して Firefox 本体の PID を検索すると、Firefox の起動から YouTube を開くまでのネットワーク通信を追えます。
 
-## 2. Firefox はどんな仕事を別のプロセスに任せるのか
+## Firefox のプロセスごとの役割
 
-YouTube のページを開くと、アドレスバーに URL が表示され、その下に動画のタイトルや再生ボタンが現れる。どれも同じウィンドウの中にあるが、アドレスバーは Firefox 本体が管理し、ページの中身はコンテンツプロセスが扱う。では、再生ボタンの先にある、圧縮された動画を映像に戻す処理はどこで動くのだろう。[Firefox のプロセスモデル（Parent Process と Content Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
+YouTube を開くと、アドレスバーに URL が表示され、その下に動画のタイトルや再生ボタンが表示されます。アドレスバーを管理するのは Firefox 本体です。動画のタイトルや再生ボタンを含むウェブページは、コンテンツプロセスが扱います。[Firefox のプロセスモデル（Parent Process と Content Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
 
-### 動画をデコードするコードに、どんな権限が必要か
+### 処理に応じてプロセスの権限を分ける
 
-冒頭の一枚目で、白枠の左にあった柱を思い出してほしい。`RDD Process` は、メディアのデコーダーを専用のサンドボックスで動かすプロセスだ。デコーダーは外から届いた複雑な形式のデータを読み解く。その処理にバグがあっても、影響が Firefox のほかの部分に及ぶのを抑えるため、プロセスを分けている。[Firefox のプロセスモデル（Data Decoder）](https://source.firefox.dev/docs/dom/ipc/process_model.html#data-decoder-rdd-process)
+冒頭の一枚目の画像で、`Web Content` の左にある `RDD Process` は、動画などのメディアデータをデコードします。Firefox はデコーダーを専用のサンドボックスで動かし、デコーダーにバグがあったときの影響を限定しています。[Firefox のプロセスモデル（Data Decoder）](https://source.firefox.dev/docs/dom/ipc/process_model.html#data-decoder-rdd-process)
 
-仕事を分けると、プロセスごとに OS が許可する操作を絞れる。たとえば、デコーダーに渡すデータを別のプロセスが用意すれば、デコーダー自身が配信元に接続して動画を取りに行く必要はない。`Utility Process` も、処理に合わせてサンドボックスの制限を変えたいときに使う仕組みだ。[Firefox のプロセスモデル（Utility Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#utility-process)
+プロセスを分けると、OS が許可する操作をプロセスごとに絞れます。たとえば、別のプロセスが動画のデータを取得してデコーダーに渡せば、デコーダー自身が配信元に接続する必要はありません。Firefox には、処理に応じてサンドボックスの制限を設定できる `Utility Process` もあります。[Firefox のプロセスモデル（Utility Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#utility-process)
 
-一方、右奥に見えた `WebExtensions` は、拡張機能のバックグラウンドページなどを実行する。ここでは通常の Web ページには公開されていない拡張機能用の API を使える。Firefox は同じ HTML や JavaScript を扱うプロセスでも、どの API を使わせるかに応じて実行場所を分けている。[Firefox のプロセスモデル（WebExtensions）](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)
+同じ画像の右奥にある `WebExtensions` は、拡張機能のバックグラウンドページなどを実行します。ここでは通常のウェブページには公開されていない拡張機能用の API を使えます。Firefox は同じ HTML や JavaScript を扱う場合でも、利用できる API に応じてプロセスを分けています。[Firefox のプロセスモデル（WebExtensions）](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)
 
-### ページからデコーダーへの依頼を追う
+### コンテンツプロセスとデコーダーの通信
 
-仕事を別のプロセスに任せると、依頼と返事がプロセス間通信（IPC）として観察できる。そこで、Firefox の起動前から約 100 秒間記録した別の回で、YouTube の文書を担当したプロセス（PID 16509）と RDD（PID 16354）の間の通信を探した。以下は Firefox Profiler の記録から抜き出した一往復だ。時刻は YouTube の URL を開くよう指示する直前を 0 とした。
+Firefox Profiler で、YouTube のページを担当するコンテンツプロセスから RDD への要求と、その返信を調べました。ここでは冒頭の画像とは別に、Firefox の起動前から約 100 秒間記録したデータを使います。
+
+このときの PID は、YouTube 側が 16509、RDD が 16354 でした。以下の表では、Firefox に YouTube の URL を開くよう指示する直前を 0 として、各メッセージの送信時刻と受信時刻を示しています。
 
 | メッセージ | 送信元 → 受信先 | 送信時刻 | 受信時刻 |
 | --- | --- | ---: | ---: |
 | `PRemoteDecoder::Msg_Init` | YouTube 側 → RDD | 855.436 ms | 855.509 ms |
 | `PRemoteDecoder::Reply_Init` | RDD → YouTube 側 | 857.595 ms | 857.696 ms |
 
-Firefox 本体は子プロセスを起動し、プロセス同士が通信できるように仲立ちする。通信路ができると、表のようにコンテンツプロセスと RDD が直接やり取りできる。[Firefox のプロセスモデル（Parent Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
+Firefox 本体は子プロセスを起動し、プロセス同士の通信路を用意します。通信路ができると、表のようにコンテンツプロセスと RDD が直接やり取りできます。[Firefox のプロセスモデル（Parent Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
 
-ここで気になるのは、今回のスクリプトでは動画本体の取得を止めていたことだ。Firefox の通信定義を読むと、デコーダーを初期化する `Init` と、圧縮データを渡して処理を頼む `Decode` は別のメッセージになっている。この二つの PID の間には `Init` とその返信があり、`Decode` の要求は見つからなかった。ページから取得した動画のフレーム数も 0 だった。[Firefox 162.0.2 の PRemoteDecoder.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84)
+今回のスクリプトでは動画本体の取得を止めています。それでも、YouTube 側から RDD に `Init` が送られ、RDD から返信がありました。
 
-### ページを担当するプロセスは誰が選ぶのか
+Firefox の通信定義を見ると、`Init` はデコーダーの初期化を依頼するメッセージです。圧縮データを渡してデコードを依頼するときには `Decode` を使います。この二つの PID の間で `Decode` の要求は見つかりませんでした。ページから取得した動画のフレーム数も 0 でした。[Firefox 162.0.2 の PRemoteDecoder.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84)
 
-冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` は、どちらもページを扱う。後者は特定のサイトを受け持つコンテンツプロセスだ。Firefox はサイト分離機構（Fission）によって、たとえばニュース記事と、そこに埋め込まれた別サイトの動画プレーヤーを、一つのタブの中でも別々のプロセスに置ける。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
+### ページを担当するプロセスの選択
 
-今回の実験では、空白のタブから YouTube に移動した。Firefox 本体は、読み込み先のサイトや応答ヘッダーをもとに、届いた文書をどのプロセスに渡すかを判断する。最初に URL を開く指示を受けたプロセスから、途中で別のプロセスに引き継ぐこともある。冒頭の二枚を撮ったときの記録に戻って、その瞬間を探してみよう。[Firefox のプロセス選択の解説](https://source.firefox.dev/docs/dom/ipc/process_model.html#content-process)・[Firefox 162.0.2 の DocumentLoadListener.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/DocumentLoadListener.cpp#L2239-L2306)・[ProcessIsolation.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/ProcessIsolation.cpp#L1039-L1054)
+冒頭の画像で白枠を付けた `Web Content` と `Isolated Web Co` は、どちらもコンテンツプロセスです。`Isolated Web Co` は特定のサイトを担当します。Firefox のサイト分離機構（Fission）を使うと、たとえばニュース記事と、そこに埋め込まれた別サイトの動画プレーヤーを、一つのタブの中でも別々のプロセスで扱えます。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
 
-## 3. URL を開いてから 169 ミリ秒後の引き継ぎ
+Firefox 本体は、読み込み先のサイトや応答ヘッダーをもとに、受け取った文書をどのプロセスに渡すかを決めます。ページの読み込みを始めたプロセスから、途中で別のプロセスに処理を引き継ぐことがあります。[Firefox のプロセス選択の解説](https://source.firefox.dev/docs/dom/ipc/process_model.html#content-process)・[Firefox 162.0.2 の DocumentLoadListener.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/DocumentLoadListener.cpp#L2239-L2306)・[ProcessIsolation.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/ProcessIsolation.cpp#L1039-L1054)
+
+## URL を開いてから 169 ミリ秒後の引き継ぎ
 
 ### 空白のページと YouTube の PID を比べる
 
-冒頭の二枚の画像で、右の詳細欄に表示されていた PID は、一枚目の `Web Content` が 4527、二枚目の `Isolated Web Co` が 4582 だった。どちらがどのページを担当していたか、Firefox Profiler の記録を使って調べてみよう。
+ここからは冒頭の二枚の画像を撮ったときの記録を使います。画像の右側に表示されている PID は、`Web Content` が 4527、`Isolated Web Co` が 4582 です。Firefox Profiler の記録から、それぞれが担当したページを調べます。
 
-プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が入っている。変数 `p` は一つのプロセスの記録だ。トップレベルの文書に絞って、URL ごとに PID を集める。
+プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が記録されています。以下のコードでは `p` が一つのプロセスの記録です。トップレベルの文書に絞り、URL ごとに PID を集めます。
 
 ```python
 for page in p.get("pages", []):
@@ -329,15 +345,15 @@ for page in p.get("pages", []):
         pages[page["url"]].add(p["threads"][0]["pid"])
 ```
 
-YouTube の URL が見つかったのは PID 4582 だった。一方、空白ページを表す `about:blank` は複数のプロセスに登場する。そこで、Firefox 本体（PID 4375）から URL の読み込みを指示する `LoadURI` を受け取ったものに絞ると、PID 4527 が残った。
+YouTube の URL が見つかったのは PID 4582 です。空白ページを表す `about:blank` は複数のプロセスに記録されていました。そのうち Firefox 本体（PID 4375）から URL の読み込みを指示する `LoadURI` を受け取ったのは PID 4527 でした。
 
-**空白のタブで読み込みを始めたプロセスと、YouTube の文書を受け取ったプロセスが違う。** しかも、二枚の画像は同時点の記録なので、引き継ぎを終えたあとも両方が生きていたことがわかる。
+**空白のタブで読み込みを始めたのは PID 4527、YouTube の文書を受け取ったのは PID 4582 です。** 二枚の画像は同じ時刻の記録なので、引き継ぎのあとも両方のプロセスが動いていたことがわかります。
 
 ### プロセス間のメッセージを追う
 
-Firefox Profiler には IPC の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、二つのコンテンツプロセスと Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
+Firefox Profiler には IPC の送信側と受信側の記録があります。送信元と受信先の PID、メッセージ名、通し番号を照合して、二つのコンテンツプロセスと Firefox 本体の間でやり取りしたメッセージを抜き出します。
 
-送信側から見た通信相手は受信側で、受信側から見た通信相手は送信側だ。そこで受信の記録だけ PID の順序をひっくり返す。これで同じメッセージの送信時刻と受信時刻が、辞書の同じキーに集まる。
+`pid` は記録を取ったプロセス、`otherPid` は通信相手の PID です。受信側の記録では `otherPid` が送信元なので、二つの PID の順序を入れ替えます。こうすると、同じメッセージの送信時刻と受信時刻を辞書の同じキーで参照できます。
 
 ```python
 direction = m["direction"]
@@ -347,11 +363,11 @@ if direction == "receiving":
 pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
 ```
 
-送信と受信が一件ずつ見つかった組だけを残した。
+送信と受信が一件ずつ見つかった組だけを残します。
 
 ### 通信を照合し、二つの PID を特定する（analyze.py）
 
-各プロセスの開始時刻にマーカーの時刻を足し、URL を開く直前からの経過時間に直す。空白ページは複数あるため、本体から `LoadURI` を受け取った PID に絞る。最後に Space の記録の 60% 地点で親子関係をたどり、Firefox 本体と子孫を数える。
+各プロセスの開始時刻にマーカーの時刻を足し、URL を開くよう指示する直前からの経過時間を求めます。空白ページの候補は、Firefox 本体から `LoadURI` を受け取った PID に絞ります。最後に Space の記録の 60% 地点で親子関係をたどり、Firefox 本体とその子孫を数えます。
 
 ```python
 # analyze.py
@@ -424,7 +440,7 @@ if not {blank, content} <= {p["identity"]["pid"] for p in tree}:
 
 ### 冒頭の二枚の画像を撮る（screenshot.py）
 
-Space のリプレイを同じ位置で止め、検索欄に PID を入れて Enter を押すと、その柱までカメラが寄る。これを二つの PID について繰り返した。
+Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。二つの PID を同じ再生位置で検索し、それぞれのスクリーンショットを撮ります。
 
 ```python
 # screenshot.py
@@ -459,7 +475,7 @@ with sync_playwright() as api:
     browser.close()
 ```
 
-ホストで次のように実行する。通信の一覧は `work/run/ipc.tsv` に、画像は同じディレクトリの `blank.png` と `content.png` に保存される。
+ホストで以下のコマンドを実行します。通信の一覧は `work/run/ipc.tsv` に、画像は同じディレクトリの `blank.png` と `content.png` に保存されます。
 
 ```sh
 python3 analyze.py
@@ -468,7 +484,7 @@ work/env/bin/python screenshot.py
 
 ### 実験が終わったら VM を削除する（destroy_vm.sh）
 
-スクリーンショットを撮り終えたら、ホストで `bash destroy_vm.sh` を実行する。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから、仮想ディスク、Ubuntu のイメージ、SSH 鍵をまとめて削除する。ホストの `work/run` にある記録と画像は残る。
+スクリーンショットを撮り終えたら、ホストで `bash destroy_vm.sh` を実行します。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから仮想ディスクと SSH 鍵を削除します。次回使う Ubuntu のイメージ `base.img` と、ホストの `work/run` にある記録や画像は残ります。
 
 ```sh
 #!/bin/bash
@@ -484,12 +500,14 @@ if [ -f "$vm/vm.pid" ]; then
     done
     [ ! -f "$vm/vm.pid" ] || { echo "QEMU is still running" >&2; exit 1; }
 fi
-rm -rf -- "$vm"
+if [ -d "$vm" ]; then
+    find "$vm" -mindepth 1 -maxdepth 1 ! -name base.img -exec rm -rf -- {} +
+fi
 ```
 
 ### 通信の順序をたどる
 
-一覧から、ページの引き継ぎがわかる九件を送信時刻順に並べてみよう。
+ページの引き継ぎに関係する九件のメッセージを送信時刻順に並べました。図の数値は、Firefox に URL を開くよう指示する直前からの経過時間をミリ秒で表しています。
 
 ```mermaid
 sequenceDiagram
@@ -507,12 +525,12 @@ sequenceDiagram
     B->>P: 833.524 SetDisplayList
 ```
 
-最初の `LoadURI` の宛先は空白タブ側だ。そこから本体に、文書を読み込むための通信路を作る要求が戻ってくる。
+Firefox 本体が最初に `LoadURI` を送った相手は、空白のタブを担当していた PID 4527 です。PID 4527 は本体に、文書を読み込むための通信路の作成を要求します。
 
-図の中央、**169 ミリ秒台の三本の矢印**に注目してほしい。本体は YouTube 側に読み込みの再開を指示し、空白タブ側には通知の受け取りをやめるよう伝える。続いて YouTube 側に `CrossProcessRedirect` を送っている。
+**169 ミリ秒台に Firefox 本体が三つのメッセージを送っています。** まず `ResumeLoad` で YouTube 側に読み込みの再開を指示します。次に `DisconnectChildListeners` で空白タブ側に通知の受け取りをやめるよう伝え、続いて YouTube 側に `CrossProcessRedirect` を送ります。
 
-この Redirect はどこを切り替える操作なのだろう。[Firefox の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)を読むと、受け手は新しいプロセス内に HTTP 通信の窓口を作り、本体側にある既存の通信路に識別子を使って接続する。つまり、ページの読み込みを続けたまま、データの渡し先を切り替えられる。
+`CrossProcessRedirect` を受け取ったプロセスは、HTTP 通信の窓口を作り、識別子を使って Firefox 本体にある既存の通信路に接続します。これでページの読み込みを続けながら、データの渡し先を切り替えられます。[Firefox の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)
 
-実際に、返信の直後に本体から送られた [OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl) の宛先は 4582 だ。さらに約 834 ミリ秒のところでは、今度は 4582 から本体へ、描画する内容を伝える [SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl) が送られている。図は通信の抜粋で、個々のメッセージに含まれるページの中身までは記録していない。
+`CrossProcessRedirect` への返信の直後、Firefox 本体は PID 4582 に `OnTransportAndData` を送っています。URL を開くよう指示してから約 834 ミリ秒後には、PID 4582 から本体に描画する内容を伝える `SetDisplayList` が送られています。今回の記録からわかるのはメッセージの種類と送受信の時刻、通信相手です。メッセージに含まれるページの内容までは記録していません。[OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl)・[SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl)
 
-空白だったタブに YouTube のタイトルが付く。その裏で Firefox 本体は、最初に URL を渡した相手とは別のプロセスに HTTP のデータを送り、そこから描画の指示を受け取っていた。二枚のスクリーンショットで白枠を付けた柱が、同じタブの読み込みを途中で引き継いだ二つのプロセスだった。
+今回の計測では、Firefox 本体が空白のタブを担当するプロセスに URL を渡してから、YouTube のページを担当するプロセスに読み込みを引き継ぐまでの様子を観察できました。冒頭の二枚の画像で白枠を付けたのが、この二つのプロセスです。
