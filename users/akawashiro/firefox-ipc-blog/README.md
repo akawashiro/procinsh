@@ -22,7 +22,9 @@ bash destroy_vm.sh
 
 ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Firefox の操作とプロファイルの保存には Marionette を使う。
 
-capture.py は media.autoplay.default を 5 に設定し、ページを開く前に http-on-modify-request で通信を制限する。www.youtube.com、i.ytimg.com、fonts.gstatic.com への HTTPS リクエストのうち、文書、スクリプト、スタイルシート、フォントだけを許可し、videoplayback を含むパスも除外する。画像や動画、音声、追加の fetch などを制限しているため、通常の閲覧時とは表示や通信量が異なる。
+capture.py は Firefox の自動再生設定を既定値のまま使い、画像や追加の API 通信を許可する。動画と音声の取得を止めるため、TYPE_MEDIA のリクエスト、googlevideo.com とそのサブドメインへの通信、videoplayback を含むパスへの通信を遮断する。
+
+記事の画像と通信時刻は、画像や追加の API 通信も制限し、自動再生を無効にしたときの記録を使っている。
 
 [指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開き、WebDriver の Navigate が戻ってから 5 秒後に状態を調べた。今回の document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 

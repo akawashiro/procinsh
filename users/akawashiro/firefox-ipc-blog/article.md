@@ -187,7 +187,6 @@ os.environ.update(DISPLAY=":42", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1",
                   MOZ_PROFILER_STARTUP="1",
                   MOZ_PROFILER_STARTUP_FEATURES="ipcmessages,markersallthreads")
 with tempfile.TemporaryDirectory(dir=run) as profile:
-    Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 5);')
     args = ["firefox", "--profile", profile, "--no-remote",
             "--marionette", "about:blank"]
     with (run / "firefox.log").open("w") as log:
@@ -198,12 +197,11 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
         with m.using_context("chrome"):
             m.execute_script("""
                 const p = Components.interfaces.nsIContentPolicy;
-                const types = [p.TYPE_DOCUMENT, p.TYPE_SCRIPT, p.TYPE_STYLESHEET, p.TYPE_FONT];
-                const hosts = ["www.youtube.com", "i.ytimg.com", "fonts.gstatic.com"];
                 Services.obs.addObserver({observe(req) {
                     const ch = req.QueryInterface(Components.interfaces.nsIHttpChannel);
-                    if (ch.URI.scheme != "https" || !hosts.includes(ch.URI.asciiHost)
-                        || !types.includes(ch.loadInfo.externalContentPolicyType)
+                    const host = ch.URI.asciiHost;
+                    if (ch.loadInfo.externalContentPolicyType == p.TYPE_MEDIA
+                        || host == "googlevideo.com" || host.endsWith(".googlevideo.com")
                         || ch.URI.pathQueryRef.includes("videoplayback"))
                         ch.cancel(Components.results.NS_BINDING_ABORTED);
                 }}, "http-on-modify-request");
