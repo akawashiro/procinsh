@@ -1,6 +1,6 @@
-# Firefox で WebM の自動再生を記録する
+# Firefox で YouTube のページ読み込みを記録する
 
-[記事](article.md)の実験は Chromium 版と同じ Ubuntu 26.04.1 の KVM ゲストで実施した。ゲストには Mozilla 配布版 Firefox 162.0.2 と ProcInSh 0.3.0、ホストには FFmpeg、Google Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
+[記事](article.md)の実験は Chromium 版と同じ Ubuntu 26.04.1 の KVM ゲストで実施した。ゲストには Mozilla 配布版 Firefox 162.0.2 と ProcInSh 0.3.0、ホストには Google Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
 
 ## ゲストの準備
 
@@ -33,7 +33,6 @@ done
 ./install.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright
-./sample.sh
 ./guest 'date +%s%3N'
 date +%s%3N
 work/env/bin/python record.py
@@ -41,20 +40,16 @@ python3 analyze.py
 work/env/bin/python screenshot.py
 ```
 
-sample.sh はホストで無音トラック付きの WebM を作成し、ゲスト内の 127.0.0.1:8425 で配信する。Chromium 版の sample425 がすでに同じ動画を autoplay 付きで配信していればこの手順は省ける。
+ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Marionette で新規プロファイルの Firefox を操作し、特権コンテキストで Services.profiler.dumpProfileToFileAsync を呼ぶため、実験用 Firefox の起動時だけ MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 を指定している。ブラウザ操作用のポートはゲストのループバックにある。
 
-ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Marionette で新規プロファイルの Firefox を操作し、特権コンテキストで Services.profiler.dumpProfileToFileAsync を呼ぶため、実験用 Firefox の起動時だけ MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 を指定している。media.autoplay.default は 0。ブラウザ操作用のポートはゲストのループバックにある。
+capture.py は media.autoplay.default を 5 に設定し、ページを開く前に http-on-modify-request で通信を制限する。www.youtube.com、i.ytimg.com、fonts.gstatic.com への HTTPS リクエストのうち、文書、スクリプト、スタイルシート、フォントだけを許可し、videoplayback を含むパスも除外する。画像や動画、音声、追加の fetch などを制限しているため、通常の閲覧時とは表示や通信量が異なる。
 
-work/run に Firefox の profile.json、再生位置などの state.json、Space の space.json ができる。ゲスト側の記録先は ff425/run。生データは公開しない。再計測前に両方のディレクトリを退避する。
+[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開き、WebDriver の Navigate が戻ってから 5 秒後に状態を調べた。今回の document.readyState は complete、first-contentful-paint はページ側の時計で 785 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
-計測終了後に配信を停止するには `./guest 'sudo systemctl stop sample425'` を実行する。
+work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。ゲスト側の記録先は ff425/run。生データには閲覧情報などが含まれるため公開しない。再計測前に両方のディレクトリを退避する。
 
-## プロセスの数え方
+## プロセスと通信の照合
 
-Space の記録開始から約 3.44 秒のスナップショットで、state.json の末尾に記録した Firefox 本体の PID を起点にする。space.json の processes で parent_id が起点の identity と一致するプロセスを探し、子孫についても同じ操作を繰り返す。起点を含む異なる identity の数が記事の 14 個。Firefox Profiler にデータを送っていない補助プロセスも含む。記録ごとにプロセス数と PID は変わり得る。
-
-## IPC の読み方
-
-- analyze.py は各プロセスの meta.startTime とマーカー時刻を加え、WebDriver の Navigate 直前から再生状態を読み取るまでの endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応したプロセス間通信だけを ipc.tsv に書く。プロセス間の時刻差には時計の誤差も含まれる。
-- Space の開始から Navigate までのオフセットを端末に表示する。記事の例では約 190 ms。Space の FD 接続はスナップショットから双方の PID が一致するものを探す。PID は短い記録内で再利用されていない前提。FD と inode は毎回変わる。
-- screenshot.py はホストで Space のリプレイを開き、記録の 60% の時点で止める。Decode の送受信 PID を検索し、プロセスごとにカメラを寄せて撮る。記事の画像は content.png と rdd.png。
+- analyze.py は Firefox Profiler の pages で指定 URL のトップレベル文書を探す。空白タブ側は about:blank の記録があり、かつ Firefox 本体から LoadURI を受け取ったプロセスを選ぶ。各候補が一つに絞れることを前提とする。
+- Space の記録の 60% までに取得した最後のスナップショットで、Firefox 本体の identity と子の parent_id を照合し、子孫をたどる。今回は記録開始から約 4.70 秒で本体を含めて 15 個だった。screenshot.py は同じ再生位置で二つの PID を順に検索し、ホスト側から blank.png と content.png を撮る。
+- 各プロセスの meta.startTime とマーカー時刻を加え、Navigate 直前からページ状態を読み取るまでの IPC endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応した通信だけを work/run/ipc.tsv に書く。時刻は Navigate 直前を基準としたミリ秒で、Space の記録開始からこの基準点までは今回約 148 ms。プロセス間の時刻差には時計の誤差も含まれる。[記事の抜粋](excerpt.tsv)は送信時刻順に並べた。

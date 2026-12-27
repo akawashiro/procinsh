@@ -1,119 +1,65 @@
 # ブラウザの中のプロセス分離
 
-## 1. Firefox を一つ起動すると、プロセスはいくつできるのか
+## 1. YouTube を開いたのはどのプロセスか
 
-Firefox を起動して、動画が一つだけ置いてあるページを開いた。動画が動き始めたところで、Linux から Firefox のプロセスを数えてみる。**14 個**あった。
+Firefox で空白のタブを一つ開き、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) にアクセスした。タブのタイトルが「Google Chrome : Hatsune Miku (初音ミク) - YouTube」に変わった。
 
-何を数えたのか、まずは画面を見てほしい。Ubuntu 26.04.1 の仮想マシンで Firefox 162.0.2 と ProcInSh を動かし、ホスト側から ProcInSh の Space を開いた。柱が一つのプロセスに対応している。動画を開いたページの周辺までカメラを寄せたのが次の図だ。
+このとき、空白のページを表示していたプロセスは、そのまま YouTube のページを表示しているのだろうか。
 
-![動画を開いた Firefox のプロセス群。中央の白枠が PID 169368。周囲にも Web Content が複数見える](content.png)
+Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、ホストから ProcInSh の Space に接続して記録した。今回はページの読み込みを追うため、動画と音声の取得や自動再生を止めている。画像や追加の API 通信も制限した。[計測条件と再現手順](README.md)
 
-Space の記録開始から約 3.44 秒の時点で、ブラウザ本体の `firefox-bin`（PID 169061）を起点に、子、孫と親子関係をたどった。本体のほかに 13 個。ここにはプロセスの起動を手伝う `forkserver` や、拡張機能を動かす `WebExtensions` も含まれる。
+まず、空白のページを担当していたプロセスに寄ってみよう。Space では一本の柱が一つのプロセスを表す。中央の白枠がそのプロセスで、右の詳細欄に `Web Content`、PID 172608 とある。
 
-今回追いかけるのは、そのうち次の四つだ。
+![ページを開いた後も残っている Web Content（PID 172608）。右奥に Isolated Web Co が見える](blank.png)
 
-| Space での表示 | PID | この記事で注目する仕事 |
-| --- | ---: | --- |
-| firefox-bin | 169061 | ブラウザの親プロセス。ページに HTTP のデータを渡し、描画の更新を受け取る |
-| Isolated Web Co | 169368 | 動画のあるページを処理し、デコードを依頼する |
-| RDD Process | 169219 | メディアをデコードし、描画に使うテクスチャの作成を依頼する |
-| Utility Process | 169313 | 別のデコード要求を受け取る |
+この時点で、Firefox 本体（PID 172401）から子孫をたどると、本体を含めて **15 個**のプロセスがあった。しかも `Web Content` は何本もある。柱の名前だけで YouTube のページを見つけるのは難しい。
 
-中央の白枠に注目してほしい。右の詳細欄にある PID は 169368。記録を巻き戻すと、約 0.99 秒の時点ではこの柱に `Web Content` と表示されていた。約 2.10 秒の時点では、同じ PID に `Isolated Web Co` と表示されている。Firefox Profiler で省略前の名前を確認すると、`Isolated Web Content` だった。
+そこで、同時に記録した Firefox Profiler のデータから、各プロセスが扱った文書の URL を探した。指定した YouTube の URL が見つかったのは、白枠のすぐ右奥にある柱だった。同じ時点でそちらを選択してみる。
 
-何から何を隔離しているのだろう。そもそも仕事を分担するだけなら、Firefox の中にスレッドをいくつか作る手もある。
+![YouTube の文書を担当する Isolated Web Co（PID 172709）。左手前に先ほどの Web Content がある](content.png)
 
-## 2. なぜプロセスを分けるのか
+こちらは `Isolated Web Co`（PID 172709）。**タブは一つのまま、文書を担当するプロセスが入れ替わっていた。** 元のプロセスもまだ生きている。
 
-### 同じタブに、二つのサイトがある
+## 2. なぜサイトごとにプロセスを分けるのか
 
-たとえばニュースサイトの記事に、別のサイトの動画プレーヤーが iframe で埋め込まれているとする。画面では記事も動画も一つのタブに収まっている。ところが、記事の本文を扱うコードと、動画プレーヤーを動かすコードは、別々の運営者から届く。
+今度は、同じ YouTube の動画がニュースサイトの記事に埋め込まれている場合を考えてみる。一つのタブの中に、ニュースサイトの文書と、YouTube が iframe に表示する文書が同時に存在する。
 
-Web には、あるオリジンの JavaScript が別のオリジンの文書を勝手に読めないようにする同一オリジンポリシーがある。ここで一段下りて、そのルールを実装しているブラウザ自体に、メモリを誤って読み出せるバグがあったとしよう。
+Web には、あるオリジンの JavaScript が別のオリジンの文書を勝手に読めないようにする同一オリジンポリシーがある。ところが、このルールを実装しているブラウザ自体に、プロセス内の任意のメモリを読み出せるバグがあったらどうだろう。
 
-同じプロセスに属するスレッドは仮想アドレス空間を共有する。記事のデータとプレーヤーのデータが同じアドレス空間にあれば、スレッドを分けても、メモリを読み出すバグの影響はスレッドの境界で止まらない。
+仮に記事とプレーヤーを別々のスレッドで処理しても、同じプロセスに属するスレッドは仮想アドレス空間を共有する。プレーヤー側でそのバグを利用できれば、記事のデータにも手が届いてしまう。
 
-そこで Firefox のサイト分離機構 **Fission** は、異なるサイトの文書を別々のコンテンツプロセスに配置する。先ほどの例では、一つのタブの中でも、記事と埋め込み先のプレーヤーを別のプロセスで扱える。プレーヤー側のプロセスで任意のアドレスを読めたとしても、記事側だけに割り当てたメモリには、通常のメモリアクセスでは届かない。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
+Firefox のサイト分離機構 **Fission** は、異なるサイトの文書を別々のコンテンツプロセスに配置する。こうすると、記事側のプロセスだけに割り当てたメモリは、プレーヤー側のアドレス空間には存在しない。一つのタブの中にも、OS が管理するメモリの境界を引ける。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
 
-これが、タブを一つ開いたときに、どの PID がそのタブかという問いに一つの答えがあるとは限らない理由だ。今回の実験では埋め込みのないページを使った。表の 169368 は、そのページの文書を担当したプロセスだ。
+冒頭の実験では YouTube を直接開いた。ここで登場した `Isolated Web Co` は、特定のサイトを担当するコンテンツプロセスだ。Firefox はこのほかにも、拡張機能やメディアのデコードなど、仕事の種類に応じてプロセスを分けている。先ほど数えた 15 個すべてが別々のサイトを表すわけではない。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
 
-### 同じサイトから届いた動画も、別の場所で解く
+さて、読み込みの途中で担当を変えると、一つ困ることがある。元のプロセスのメモリにあるデータを、新しいプロセスからそのまま参照できない。読みかけのページをどう引き継ぐのだろう。
 
-サイトごとにアドレス空間を分けたとしても、まだ気になることがある。動画ファイルを送りつけてきた相手が、デコーダーのバグを突くようなデータを仕込んでいたらどうなるだろう。
+## 3. URL を開いてから 152 ミリ秒後の引き継ぎ
 
-![Space で RDD Process を選択した画面。右欄に PID 169219 と起動引数の末尾の rdd が見える](rdd.png)
-
-Firefox にはメディアのデコードを引き受ける RDD（Remote Data Decoder）プロセスがある。デコーダーを独立したアドレス空間に置くと、デコーダーが壊したメモリの影響をそのプロセスにとどめやすい。異常終了した場合も、親プロセスは生きたまま通信相手の消失を検知できる。再生が止まることはあっても、ブラウザ全体が一緒に終了する必要はない。
-
-さらに、Firefox は RDD に専用のサンドボックスを適用する。プロセスを分けることで互いのメモリへのアクセスを制限し、サンドボックスでそのプロセスが OS に対して行える操作を絞る。サイト分離では「どのサイトの文書か」、デコーダーの隔離では「どんな処理をするコードか」が、境界を決める基準になっている。[Firefox のプロセスモデルとサンドボックス](https://source.firefox.dev/docs/dom/ipc/process_model.html)
-
-### 分けたあとは、どうやってデータを渡すのか
-
-プロセスを増やすと、プロセスごとの管理情報やヒープにメモリを使う。境界をまたぐ仕事にも手間がかかる。同じプロセスなら、データの置き場所を指すポインタを関数に渡せば済むことがある。別のプロセスにその数値を送っても、同じデータを指す保証はない。
-
-動画を再生するには、ページを担当するプロセスからデコーダーへ圧縮データを渡し、処理結果を描画に使えるようにしなければならない。そこでメッセージで処理を依頼したり、必要な領域だけを共有メモリに割り当てたりする。メッセージの組み立てや、受け手を起こして処理を引き継ぐ時間もかかる。
-
-ここからは、その引き継ぎを観察してみよう。
-
-## 3. 動画が自動再生されるまでを追う
-
-ゲスト内の HTTP サーバーに置いたページは、次の一行だけだ。
-
-```html
-<video autoplay controls src="test.webm"></video>
-```
-
-動画は 640×360、毎秒 24 フレームのテストパターンに、無音の Opus トラックを付けた 20 秒の WebM だ。新規プロファイルで自動再生を許可し、URL を開いた。約 5.2 秒後に調べると、再生位置は 3.148 秒まで進んでいた。
-
-### Linux から見える二本の線
-
-Space で 169368 の接続先をたどると、RDD と Utility にそれぞれ UNIX STREAM ソケットがつながっていた。FD は、プロセスがソケットなどを指定するときに使うファイルディスクリプタの番号だ。
-
-| ページ側の FD | 相手 | 相手側の FD | ソケットの inode（ページ側 / 相手側） |
-| ---: | --- | ---: | --- |
-| 25 | RDD（169219） | 24 | 806066 / 806065 |
-| 46 | Utility（169313） | 24 | 806063 / 806064 |
-
-相手側の FD はどちらも 24。FD の番号はプロセスごとに割り当てられるので、同じ番号が別々のソケットを指している。
-
-一行目の接続では、Space の記録開始から約 1.14 秒の集計で、ページ側が 15 回に分けて 3,996 バイトを書き、RDD が 15 回に分けて同じ量を読んでいた。この数字から、デコードを 15 回頼んだと言えるだろうか。
-
-### Firefox から見えるメッセージ
-
-何を頼んだかを調べるため、同じ再生中に Firefox Profiler でも IPC を記録した。配布版の Firefox で `ipcmessages` を有効にすると、メッセージ名、相手の PID、送受信の向き、通し番号を取得できる。
-
-次の図は、送信側と受信側の両方で確認できた通信の抜粋だ。時刻の起点は URL を開く操作で、Space の記録開始から約 190 ミリ秒後にあたる。矢印に添えたのは送信時刻だ。[送信・受信時刻を含む記録](excerpt.tsv)
+Firefox Profiler にはプロセス間通信（IPC）の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、先ほどの二つの柱と Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。[送受信の記録](excerpt.tsv)
 
 ```mermaid
 sequenceDiagram
-    participant P as 親 169061
-    participant C as ページ 169368
-    participant R as RDD 169219
-    participant U as Utility 169313
-    P->>C: 49.9 ms　OnTransportAndData
-    C->>R: 171.8 ms　Decode
-    R-->>C: 172.3 ms　Reply_Decode
-    R->>P: 173.7 ms　PTextureConstructor
-    C->>U: 185.2 ms　Decode
-    U-->>C: 185.8 ms　Reply_Decode
-    C->>P: 186.0 ms　Update
-    P->>C: 206.7 ms　DidComposite
+    participant A as 空白タブ側 172608
+    participant P as Firefox 本体 172401
+    participant B as YouTube 側 172709
+    P->>A: 4.830 LoadURI
+    A->>P: 18.524 PDocumentChannelConstructor
+    P->>B: 150.478 SetRemoteType
+    P->>B: 152.089 ResumeLoad
+    P->>A: 152.142 DisconnectChildListeners
+    P->>B: 152.680 CrossProcessRedirect
+    B-->>P: 155.824 CrossProcessRedirect の返信
+    P->>B: 156.361 OnTransportAndData
+    B->>P: 787.961 SetDisplayList
 ```
 
-**まず親からページへ。** 約 50 ミリ秒後、親プロセスからページに `PHttpBackgroundChannel::Msg_OnTransportAndData` が届いた。Firefox はプロセス間で交わすメッセージを IPDL という言語で定義している。このメッセージの定義には、転送の状態やデータのオフセット、データ本体を渡す引数がある。[PHttpBackgroundChannel.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl)
+最初の `LoadURI` の宛先は空白タブ側だ。そこから本体に、文書を読み込むための通信路を作る要求が戻ってくる。
 
-**次にページからデコーダーへ。** 約 172 ミリ秒後に RDD へ、約 185 ミリ秒後には Utility へ、同じ名前の `PRemoteDecoder::Msg_Decode` が送られた。定義を開くと、次の一行が見つかる。[PRemoteDecoder.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl)
+図の中央、**152 ミリ秒台の三本の矢印**に注目してほしい。本体は YouTube 側に読み込みの再開を指示し、空白タブ側には通知の受け取りをやめるよう伝える。続いて YouTube 側に `CrossProcessRedirect` を送っている。
 
-```text
-async Decode(ArrayOfRemoteMediaRawData data) returns (DecodeResultIPDL result);
-```
+この Redirect はどこを切り替える操作なのだろう。[Firefox の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)を読むと、受け手は新しいプロセス内に HTTP 通信の窓口を作り、本体側にある既存の通信路に識別子を使って接続する。つまり、ページの読み込みを続けたまま、データの渡し先を切り替えられる。
 
-一度の要求で渡せるのは圧縮データの配列だ。受け手はデコード結果かエラーを非同期で返す。図の二つの要求は、偶然どちらも通し番号が `-5` だった。ここでも FD と同じように、番号だけでは相手を区別できない。送受信 PID とメッセージ名も合わせて、両端の記録を対応付けた。
+実際に、返信の直後に本体から送られた [OnTransportAndData](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl) の宛先は 172709 だ。さらに約 788 ミリ秒のところでは、今度は 172709 から本体へ、描画する内容を伝える [SetDisplayList](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl) が送られている。図は通信の抜粋で、個々のメッセージに含まれるページの中身までは記録していない。
 
-**そして描画へ。** 最初の返信の直後に、RDD から親へテクスチャを作る要求が出ている。引数には、描画に使う画像の格納場所や形式を記述する `SurfaceDescriptor` がある。さらにページから親に合成処理の更新が届き、親からページへ合成の通知が返っている。個々のメッセージが同じ一枚の絵に対応するかは、この時刻だけでは分からない。[PVideoBridge.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PVideoBridge.ipdl)・[PImageBridge.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PImageBridge.ipdl)
-
-先ほどの「15 回書いたら 15 回デコードしたのか」という問いに戻ろう。Space が数えたのはソケットへの書き込みだ。複数のメッセージが一度に書き込まれることも、一つのメッセージが分割されることもある。さらに Decode 一件でも、引数には複数のデータを入れられる。書き込み回数、処理の依頼回数、画面に出たフレーム数は、それぞれ別に測る必要がある。
-
-最初に数えた 14 個のプロセスのうち、この短い記録だけでも四つがページの読み込み、デコード、描画に関わっていた。アドレス空間を分けると、以前なら関数呼び出しで済んだ仕事の一部が、相手を指定した通信になる。Space の二本の線を Firefox Profiler でたどると、その境界を越えて何を頼み、誰が返事をしたのかまで見えてくる。
-
-[実験の再現手順と解析スクリプト](README.md)
+空白だったタブに YouTube のタイトルが付く。その裏で Firefox 本体は、最初に URL を渡した相手とは別のプロセスに HTTP のデータを送り、そこから描画の指示を受け取っていた。二枚のスクリーンショットで隣り合っていた柱が、同じタブの読み込みを途中で引き継いだ二つのプロセスだった。

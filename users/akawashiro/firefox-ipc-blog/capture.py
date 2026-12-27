@@ -42,7 +42,7 @@ def evaluate(script):
 
 
 with tempfile.TemporaryDirectory(dir=base) as profile:
-    Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 0);\n')
+    Path(profile, "user.js").write_text('user_pref("media.autoplay.default", 5);\n')
     with (run / "firefox.log").open("w") as log:
         browser = subprocess.Popen(
             [
@@ -67,15 +67,40 @@ with tempfile.TemporaryDirectory(dir=base) as profile:
             raise TimeoutError("Marionette")
         stream = conn.makefile("rwb")
         receive()
-        command("WebDriver:NewSession", {"capabilities": {}})
+        command(
+            "WebDriver:NewSession",
+            {"capabilities": {"alwaysMatch": {"pageLoadStrategy": "eager"}}},
+        )
+        command("Marionette:SetContext", {"value": "chrome"})
+        evaluate("""
+            const policy = Components.interfaces.nsIContentPolicy;
+            const allowed = [policy.TYPE_DOCUMENT, policy.TYPE_SCRIPT,
+                             policy.TYPE_STYLESHEET, policy.TYPE_FONT];
+            const hosts = ["www.youtube.com", "i.ytimg.com", "fonts.gstatic.com"];
+            Services.obs.addObserver({observe(request) {
+                try {
+                    const ch = request.QueryInterface(Components.interfaces.nsIHttpChannel);
+                    if (ch.URI.scheme === "https" && hosts.includes(ch.URI.asciiHost)
+                        && allowed.includes(ch.loadInfo.externalContentPolicyType)
+                        && !ch.URI.pathQueryRef.includes("videoplayback")) return;
+                } catch {}
+                request.cancel(Components.results.NS_BINDING_ABORTED);
+            }}, "http-on-modify-request");
+        """)
+        command("Marionette:SetContext", {"value": "content"})
         print("ready", flush=True)
         if input() != "start":
             raise RuntimeError("Recorder not ready")
         start = time.time_ns()
-        command("WebDriver:Navigate", {"url": "http://127.0.0.1:8425/"})
+        command(
+            "WebDriver:Navigate", {"url": "https://www.youtube.com/watch?v=MGt25mv4-2Q"}
+        )
         time.sleep(5)
         state = evaluate(
-            'const v=document.querySelector("video"); return [v.currentTime,v.paused,v.muted,v.getVideoPlaybackQuality().totalVideoFrames]'
+            """return {url:location.href, title:document.title, ready:document.readyState,
+                paint:performance.getEntriesByType("paint").map(p=>[p.name,p.startTime]),
+                heading:document.querySelector("h1")?.innerText,
+                frames:document.querySelector("video")?.getVideoPlaybackQuality().totalVideoFrames}"""
         )
         print(state, flush=True)
         (run / "state.json").write_text(
