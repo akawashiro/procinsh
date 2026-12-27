@@ -18,7 +18,7 @@ with sync_playwright() as api:
         if guest.stdout.readline().strip() != "ready":
             raise RuntimeError("Firefox startup failed")
         page.click("#record")
-        guest.communicate("start\n", timeout=60)
+        guest.communicate("start\n", timeout=180)
         if guest.returncode:
             raise RuntimeError("Profiler capture failed")
     with page.expect_download() as download:

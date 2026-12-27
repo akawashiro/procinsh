@@ -109,7 +109,7 @@ bash create_vm.sh
 
 ### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
-`install.sh` でゲストに Firefox と ProcInSh を入れる。
+`install.sh` でゲストに Firefox と ProcInSh を入れる。ゲストで ProcInSh の最新の `main` をクローンし、Web UI と本体をビルドする。
 
 ```sh
 #!/bin/bash
@@ -122,11 +122,18 @@ sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
 sudo apt-get update --error-on=any
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   xvfb libcap2-bin curl python3-venv build-essential clang llvm pkg-config \
-  libelf-dev zlib1g-dev bpftool rustup
+  libelf-dev zlib1g-dev bpftool rustup git nodejs npm
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y firefox
 rustup set profile minimal
 rustup default 1.98.1
-cargo install procinsh --version 0.3.0 --locked
+src=$(mktemp -d)
+trap "rm -rf -- $src" EXIT
+git clone --depth 1 --branch main https://github.com/akawashiro/procinsh.git "$src"
+cd "$src"
+npm --prefix web ci
+npm --prefix web run build
+cargo install --path . --locked --force
+cd "$HOME"
 sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
   "$HOME/.cargo/bin/procinsh-privileged-helper"
 python3 -m venv env
@@ -164,7 +171,7 @@ bash space.sh
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Space の記録開始後、空白のタブで 4 秒待ってから YouTube を開く。`navigate` が戻ってから 8 秒待ち、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Space の記録開始後、空白のタブで 4 秒待ってから YouTube を開く。記録開始から約 100 秒後に、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 # capture.py
@@ -202,10 +209,11 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
         print("ready", flush=True)
         if input() != "start":
             raise RuntimeError("Recorder not ready")
+        deadline = time.monotonic() + 100
         time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
-        time.sleep(8)
+        time.sleep(max(0, deadline - time.monotonic()))
         state = m.execute_script("""
             return {url: location.href, title: document.title, ready: document.readyState,
                     paint: performance.getEntriesByType("paint").map(p => [p.name,p.startTime]),
@@ -251,7 +259,7 @@ with sync_playwright() as api:
         if guest.stdout.readline().strip() != "ready":
             raise RuntimeError("Firefox startup failed")
         page.click("#record")
-        guest.communicate("start\n", timeout=60)
+        guest.communicate("start\n", timeout=180)
         if guest.returncode:
             raise RuntimeError("Profiler capture failed")
     with page.expect_download() as download:

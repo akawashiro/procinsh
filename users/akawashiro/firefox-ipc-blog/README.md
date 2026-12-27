@@ -1,6 +1,6 @@
 # Firefox で YouTube のページ読み込みを記録する
 
-[記事](article.md)の実験は 新規に作成した Ubuntu 26.04.1 の KVM ゲスト（4 vCPU、6 GiB RAM、32 GiB ディスク）で実施した。ゲストには marionette_driver 3.8.0 と Ubuntu の apt で導入する Snap 版 Firefox と ProcInSh 0.3.0、ホストには Google Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
+[記事](article.md)の実験は 新規に作成した Ubuntu 26.04.1 の KVM ゲスト（4 vCPU、6 GiB RAM、32 GiB ディスク）で実施した。ゲストには marionette_driver 3.8.0 と Ubuntu の apt で導入する Snap 版 Firefox と 最新の main からビルドした ProcInSh、ホストにはGoogle Chrome（/usr/bin/google-chrome）、Python 3、Playwright が必要。以下はこの記事のディレクトリで実行する。
 
 ## ゲストの準備
 
@@ -25,7 +25,7 @@ capture.py は Firefox の自動再生設定を既定値のまま使い、画像
 
 記事の画像と通信時刻は、画像や追加の API 通信も制限し、自動再生を無効にしたときの記録を使っている。
 
-[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く前に 4 秒待ち、WebDriver の Navigate が戻ってから 8 秒後に状態を調べる。記事の計測では Navigate が戻ってから 5 秒後に調べた。 document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
+[指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開く前に 4 秒待ち、Space の記録開始から約 100 秒後に状態を調べる。記事の計測では Navigate が戻ってから 5 秒後に調べた。 document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
 work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm 内の base.img を残してほかのファイルを削除する。再計測前にホストの work/run を退避する。
 
