@@ -82,7 +82,11 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:22425-:22 \
     -display none -serial file:console.log -monitor none -daemonize -pidfile vm.pid
 cd ../..
-until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
+until ./exec_on_guest.sh true 2>/dev/null; do
+    echo "Waiting for SSH..."
+    sleep 2
+done
+echo "VM launched. SSH is ready."
 ```
 
 ホストの 22425 番をゲストの SSH ポートに転送した。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを調べられる。
@@ -105,9 +109,7 @@ bash create_vm.sh
 
 ### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
-`install.sh` は SSH でゲストに入り、`cargo install` で crates.io から ProcInSh 0.3.0 をインストールする。ゲストの `~/.cargo/bin` に本体とヘルパーが入る。Firefox を表示する仮想画面には Xvfb を使う。
-
-記事の計測には Mozilla 配布のアーカイブ版 Firefox 162.0.2 を使った。ゲストで `apt-get install firefox` を実行すると、Ubuntu 26.04 では Snap 版の Firefox が入る。以下の手順ではこの Snap 版を使う。Python から Firefox を操作する Marionette のクライアントもゲストに入れる。
+`install.sh` でゲストに Firefox と ProcInSh を入れる。
 
 ```sh
 #!/bin/bash

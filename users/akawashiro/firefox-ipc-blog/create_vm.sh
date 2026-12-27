@@ -29,4 +29,8 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:22425-:22 \
     -display none -serial file:console.log -monitor none -daemonize -pidfile vm.pid
 cd ../..
-until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
+until ./exec_on_guest.sh true 2>/dev/null; do
+    echo "Waiting for SSH..."
+    sleep 2
+done
+echo "VM launched. SSH is ready."
