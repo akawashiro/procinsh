@@ -1,14 +1,36 @@
 # ブラウザの中のプロセス分離
 
-## 1. YouTube を開いたのはどのプロセスか
+## 1. YouTube を開くと Firefox はいくつものプロセスを立ち上げる
 
-Firefox で空白のタブを一つ開き、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) にアクセスした。タブのタイトルが「Google Chrome : Hatsune Miku (初音ミク) - YouTube」に変わった。
+Firefox を起動して、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) を YouTube で開いた。画面には Firefox のウィンドウが一つ。タブも一つだけだ。
 
-このとき、空白のページを表示していたプロセスは、そのまま YouTube のページを表示しているのだろうか。
+では、Linux からはどう見えるだろう。ProcInSh の Space で、Firefox が起動したプロセスに寄ってみた。一本の柱が一つのプロセスを表す。
 
-Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、ホストから ProcInSh の Space に接続して記録した。今回はページの読み込みを追うため、動画と音声の取得や自動再生を止めている。画像や追加の API 通信も制限した。
+![中央の白枠は Web Content。左に RDD Process、右に Utility Process と WebExtensions が並ぶ](blank.png)
 
-Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ内部の通信を読む。両方の記録で同じプロセスを探す手がかりが、Linux のプロセス番号（PID）だ。
+中央の白枠には `Web Content` とある。そのすぐ奥にも、右奥にも、同じ名前の柱が見える。さらに左には `RDD Process`、右には `Utility Process` や `WebExtensions` がある。
+
+同じ時点で、別の柱に視点を移してみよう。
+
+![中央の白枠は Isolated Web Co。周囲には Web Content や Utility Process が見える](content.png)
+
+今度は `Isolated Web Co` と書いてある。これも Firefox の一部だ。**タブを一つ開いているだけでも、Firefox の中ではいくつものプロセスが仕事を分担している。**
+
+| Space での表示 | 主な役割 |
+| --- | --- |
+| Web Content | Web ページの文書や JavaScript を扱う |
+| Isolated Web Co | 特定のサイトの文書をほかのサイトから分けて扱う |
+| WebExtensions | 拡張機能のコードを実行する |
+| RDD Process | 動画などのメディアデータをデコードする |
+| Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
+
+このとき Firefox 本体から子孫をたどると、本体を含めて 15 個のプロセスがあった。表は [Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) に沿って、それぞれが担当する仕事をまとめたものだ。
+
+今回はページの読み込みを追うため、動画と音声の取得や自動再生を止め、画像や追加の API 通信も制限した。`RDD Process` の柱は見えているが、今回の動画をデコードしたわけではない。
+
+### Firefox のプロセスを観察する準備
+
+Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、ホストから Space に接続して記録した。Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ内部の通信を読む。両方の記録を結び付けるのが、Linux のプロセス番号（PID）だ。
 
 計測する Firefox と、記録を操作するブラウザは別のマシンで動かした。こうすると、Space の画面を描く Google Chrome のプロセスが、ゲストのプロセス一覧に混ざらない。
 
@@ -266,27 +288,7 @@ for name in ["state.json", "profile.json"]:
 work/env/bin/python record.py
 ```
 
-### 空白のページと YouTube の PID を比べる
-
-プロセス数や PID は実行のたびに変わる。ここからは一回の記録を通して見ていこう。まず、空白のページを担当していたプロセスに寄ってみよう。Space では一本の柱が一つのプロセスを表す。中央の白枠がそのプロセスで、右の詳細欄に `Web Content`、PID 4527 とある。
-
-![ページを開いた後も残っている Web Content（PID 4527）](blank.png)
-
-この時点で、Firefox 本体（PID 4375）から子孫をたどると、本体を含めて **15 個**のプロセスがあった。しかも `Web Content` は何本もある。柱の名前だけで YouTube のページを見つけるのは難しい。
-
-そこで、同時に記録した Firefox Profiler のデータから、各プロセスが扱った文書の URL を探した。プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が入っている。トップレベルの文書に絞って次のように対応を取る。変数 `p` は一つのプロセスの記録だ。
-
-```python
-for page in p.get("pages", []):
-    if page.get("embedderInnerWindowID") == 0:
-        pages[page["url"]].add(p["threads"][0]["pid"])
-```
-
-指定した YouTube の URL が見つかったのは、別のプロセスだった。同じ時点でそちらを選択してみる。
-
-![YouTube の文書を担当する Isolated Web Co（PID 4582）](content.png)
-
-こちらは `Isolated Web Co`（PID 4582）。**タブは一つのまま、文書を担当するプロセスが入れ替わっていた。** 元のプロセスもまだ生きている。
+拡張機能を動かす仕事と動画をデコードする仕事は、ずいぶん違う。では、冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` はどうだろう。どちらも Web ページを扱うのに、なぜプロセスを分けるのだろうか。
 
 ## 2. なぜサイトごとにプロセスを分けるのか
 
@@ -298,13 +300,29 @@ Web には、あるオリジンの JavaScript が別のオリジンの文書を�
 
 Firefox のサイト分離機構 **Fission** は、異なるサイトの文書を別々のコンテンツプロセスに配置する。こうすると、記事側のプロセスだけに割り当てたメモリは、プレーヤー側のアドレス空間には存在しない。一つのタブの中にも、OS が管理するメモリの境界を引ける。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
 
-冒頭の実験では YouTube を直接開いた。ここで登場した `Isolated Web Co` は、特定のサイトを担当するコンテンツプロセスだ。Firefox はこのほかにも、拡張機能やメディアのデコードなど、仕事の種類に応じてプロセスを分けている。先ほど数えた 15 個すべてが別々のサイトを表すわけではない。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
-
-さて、読み込みの途中で担当を変えると、一つ困ることがある。元のプロセスのメモリにあるデータを、新しいプロセスからそのまま参照できない。読みかけのページをどう引き継ぐのだろう。
+冒頭の二枚目に写っていた `Isolated Web Co` が、こうして特定のサイトを受け持つプロセスだ。では、空白のタブから YouTube に移動するとき、Firefox はどの時点でそのプロセスに仕事を渡すのだろう。
 
 ## 3. URL を開いてから 169 ミリ秒後の引き継ぎ
 
-Firefox Profiler にはプロセス間通信（IPC）の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、先ほどの二つの柱と Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
+### 空白のページと YouTube の PID を比べる
+
+冒頭の二枚の画像で、右の詳細欄に表示されていた PID は、一枚目の `Web Content` が 4527、二枚目の `Isolated Web Co` が 4582 だった。どちらがどのページを担当していたか、Firefox Profiler の記録を使って調べてみよう。
+
+プロファイルの `pages` には文書の URL、`threads` にはスレッドが属するプロセスの PID が入っている。変数 `p` は一つのプロセスの記録だ。トップレベルの文書に絞って、URL ごとに PID を集める。
+
+```python
+for page in p.get("pages", []):
+    if page.get("embedderInnerWindowID") == 0:
+        pages[page["url"]].add(p["threads"][0]["pid"])
+```
+
+YouTube の URL が見つかったのは PID 4582 だった。一方、空白ページを表す `about:blank` は複数のプロセスに登場する。そこで、Firefox 本体（PID 4375）から URL の読み込みを指示する `LoadURI` を受け取ったものに絞ると、PID 4527 が残った。
+
+**空白のタブで読み込みを始めたプロセスと、YouTube の文書を受け取ったプロセスが違う。** しかも、二枚の画像は同時点の記録なので、引き継ぎを終えたあとも両方が生きていたことがわかる。
+
+### プロセス間のメッセージを追う
+
+Firefox Profiler にはプロセス間通信（IPC）の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、二つのコンテンツプロセスと Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
 
 送信側から見た通信相手は受信側で、受信側から見た通信相手は送信側だ。そこで受信の記録だけ PID の順序をひっくり返す。これで同じメッセージの送信時刻と受信時刻が、辞書の同じキーに集まる。
 
