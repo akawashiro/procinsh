@@ -33,9 +33,10 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
         print("ready", flush=True)
         if input() != "start":
             raise RuntimeError("Recorder not ready")
+        time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
-        time.sleep(5)
+        time.sleep(8)
         state = m.execute_script("""
             return {url: location.href, title: document.title, ready: document.readyState,
                     paint: performance.getEntriesByType("paint").map(p => [p.name,p.startTime]),

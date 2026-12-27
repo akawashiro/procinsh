@@ -149,7 +149,7 @@ set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
 sudo systemd-run --unit=ipc-display --uid=ubuntu /usr/bin/Xvfb :42 -screen 0 1440x900x24 -nolisten tcp
-sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9425 --privacy'
+sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9425'
 ssh -fNT -i work/firefox-vm/key -o IdentitiesOnly=yes \
   -o UserKnownHostsFile=work/firefox-vm/known_hosts -o StrictHostKeyChecking=accept-new \
   -o ExitOnForwardFailure=yes -L 127.0.0.1:9425:127.0.0.1:9425 \
@@ -164,7 +164,7 @@ bash space.sh
 
 ### Firefox でページを開き、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
+Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。Space の記録開始後、空白のタブで 4 秒待ってから YouTube を開く。`navigate` が戻ってから 8 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 # capture.py
@@ -202,9 +202,10 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
         print("ready", flush=True)
         if input() != "start":
             raise RuntimeError("Recorder not ready")
+        time.sleep(4)
         start = time.time_ns()
         m.navigate(url)
-        time.sleep(5)
+        time.sleep(8)
         state = m.execute_script("""
             return {url: location.href, title: document.title, ready: document.readyState,
                     paint: performance.getEntriesByType("paint").map(p => [p.name,p.startTime]),
@@ -280,7 +281,7 @@ chmod +x record.sh
 ./record.sh
 ```
 
-空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。
+Space で記録を再生し、Firefox 本体の PID を検索する。再生開始から 4 秒前後で、ページを開く前後のネットワーク通信を見比べられる。
 
 拡張機能を動かす仕事と動画をデコードする仕事は、ずいぶん違う。では、冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` はどうだろう。どちらも Web ページを扱うのに、なぜプロセスを分けるのだろうか。
 
