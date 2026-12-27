@@ -73,12 +73,12 @@ mkdir work/firefox-vm
 cd work/firefox-vm
 url=https://cloud-images.ubuntu.com/releases/26.04/release
 curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
-ssh-keygen -t ed25519 -N '' -f firefox-ipc
+ssh-keygen -t ed25519 -N '' -f key
 echo 'instance-id: firefox425' >meta-data
 cat >user-data <<CLOUD
 #cloud-config
 ssh_authorized_keys:
-  - $(cat firefox-ipc.pub)
+  - $(cat key.pub)
 CLOUD
 cloud-localds seed.img user-data meta-data
 qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
@@ -95,7 +95,7 @@ exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/work/firefox-vm"
-exec ssh -i ./firefox-ipc -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
+exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
   -o StrictHostKeyChecking=accept-new -p 22425 ubuntu@127.0.0.1 "$@"
 ```
 
