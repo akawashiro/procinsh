@@ -5,7 +5,7 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。
 実験には、[https://www.youtube.com/watch?v=MGt25mv4-2Q](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] を使います。
 
-[^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。自分はこの動画が好きなのでよく実験のアクセス先によく使います。
+[^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。自分はこの動画が好きなので実験のアクセス先によく使います。
 
 ## YouTube を開いたときの Firefox のプロセス
 
