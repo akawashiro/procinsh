@@ -7,5 +7,3 @@ sent_ms	received_ms	sender_pid	receiver_pid	method	sequence
 185.754	185.819	169313	169368	PRemoteDecoder::Reply_Decode	-5
 186.030	186.133	169368	169061	PImageBridge::Msg_Update	-3
 206.674	206.734	169061	169368	PImageBridge::Msg_DidComposite	1
-306.367	322.935	169507	169061	PContent::Msg_CreateAudioIPCConnection	-3
-322.974	337.751	169061	169507	PContent::Reply_CreateAudioIPCConnection	-3

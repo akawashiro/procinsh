@@ -47,21 +47,13 @@ sample.sh はホストで無音トラック付きの WebM を作成し、ゲス�
 
 work/run に Firefox の profile.json、再生位置などの state.json、Space の space.json ができる。ゲスト側の記録先は ff425/run。生データは公開しない。再計測前に両方のディレクトリを退避する。
 
-## 音声なしの比較
+計測終了後に配信を停止するには `./guest 'sudo systemctl stop sample425'` を実行する。
 
-```sh
-./video-only.sh
-mv work/run work/with-audio
-./guest 'mv ff425/run ff425/with-audio'
-sed -i 's/127.0.0.1:8425/127.0.0.1:8426/' capture.py
-work/env/bin/python record.py
-python3 analyze.py
-sed -i 's/127.0.0.1:8426/127.0.0.1:8425/' capture.py
-```
+## プロセスの数え方
 
-video-only.sh は映像を再圧縮せず音声トラックを外し、双方の映像パケットの SHA-256 を表示する。同じ HTML をゲストの 8426 番で配信する。計測終了後に実験用の配信を停止するには `./guest 'sudo systemctl stop sample425 video425'` を実行する。
+Space の記録開始から約 3.44 秒のスナップショットで、state.json の末尾に記録した Firefox 本体の PID を起点にする。space.json の processes で parent_id が起点の identity と一致するプロセスを探し、子孫についても同じ操作を繰り返す。起点を含む異なる identity の数が記事の 14 個。Firefox Profiler にデータを送っていない補助プロセスも含む。記録ごとにプロセス数と PID は変わり得る。
 
-## 読み方
+## IPC の読み方
 
 - analyze.py は各プロセスの meta.startTime とマーカー時刻を加え、WebDriver の Navigate 直前から再生状態を読み取るまでの endpoint を対象にする。送受信 PID、メッセージ名、通し番号の組で一意に対応したプロセス間通信だけを ipc.tsv に書く。プロセス間の時刻差には時計の誤差も含まれる。
 - Space の開始から Navigate までのオフセットを端末に表示する。記事の例では約 190 ms。Space の FD 接続はスナップショットから双方の PID が一致するものを探す。PID は短い記録内で再利用されていない前提。FD と inode は毎回変わる。
