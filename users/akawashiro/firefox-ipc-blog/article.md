@@ -26,8 +26,6 @@ Firefox を起動して、[初音ミクが登場する Google Chrome の CM](htt
 
 このとき Firefox 本体から子孫をたどると、本体を含めて 15 個のプロセスがあった。表は [Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) に沿って、それぞれが担当する仕事をまとめたものだ。
 
-今回はページの読み込みを追うため、動画と音声の取得や自動再生を止め、画像や追加の API 通信も制限した。`RDD Process` の柱は見えているが、今回の動画をデコードしたわけではない。
-
 ### Firefox のプロセスを観察する準備
 
 Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、ホストから Space に接続して記録した。Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ内部の通信を読む。両方の記録を結び付けるのが、Linux のプロセス番号（PID）だ。
