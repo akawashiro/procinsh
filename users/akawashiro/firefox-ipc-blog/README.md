@@ -4,28 +4,7 @@
 
 ## ゲストの準備
 
-Chromium 版の VM を再利用する場合は、起動中のゲストに対して既存の work/vm へのリンクを作る。ゲストの Xvfb（:42）と ProcInSh、SSH トンネルが起動していれば、Firefox の導入に進める。
-
-```sh
-mkdir -p work
-ln -s "$(realpath ../chromium-ipc-blog/work/vm)" work/vm
-./guest 'systemctl is-active ipc-space ipc-display'
-```
-
-新規に用意する場合は [Chromium 版の VM 手順](https://github.com/akawashiro/procinsh/tree/eda0a419/users/akawashiro/chromium-ipc-blog)から VM 起動用のシェルスクリプトだけを使う。ホストに KVM、QEMU、cloud-localds、Ubuntu cloud image keyring、Node.js、Rust、リポジトリのビルド依存が必要。24 vCPU、40 GiB RAM、最大 290 GiB のスパースディスクを使う。
-
-```sh
-git fetch https://github.com/akawashiro/procinsh.git docs/chromium-ipc
-for script in vm.sh provision.sh space.sh desktop.sh; do
-    git show "eda0a419:users/akawashiro/chromium-ipc-blog/$script" > "$script"
-    chmod +x "$script"
-done
-./vm.sh
-# SSH が立ち上がってから実行
-./guest 'cloud-init status --wait'
-./provision.sh
-./desktop.sh
-```
+[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。すでにゲストの Xvfb（:42）と ProcInSh、ホストの SSH トンネルが起動していれば、Firefox の導入に進める。
 
 ## Firefox の導入と記録
 
@@ -40,13 +19,13 @@ python3 analyze.py
 work/env/bin/python screenshot.py
 ```
 
-ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Marionette で新規プロファイルの Firefox を操作し、特権コンテキストで Services.profiler.dumpProfileToFileAsync を呼ぶため、実験用 Firefox の起動時だけ MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 を指定している。ブラウザ操作用のポートはゲストのループバックにある。
+ホストとゲストの時計が同期していることを確認する。record.py はゲストに capture.py を送り、Firefox の準備ができてからホストで Space の記録を開始する。Firefox の操作とプロファイルの保存には Marionette を使う。
 
 capture.py は media.autoplay.default を 5 に設定し、ページを開く前に http-on-modify-request で通信を制限する。www.youtube.com、i.ytimg.com、fonts.gstatic.com への HTTPS リクエストのうち、文書、スクリプト、スタイルシート、フォントだけを許可し、videoplayback を含むパスも除外する。画像や動画、音声、追加の fetch などを制限しているため、通常の閲覧時とは表示や通信量が異なる。
 
 [指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開き、WebDriver の Navigate が戻ってから 5 秒後に状態を調べた。今回の document.readyState は complete、first-contentful-paint はページ側の時計で 785 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
-work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。ゲスト側の記録先は ff425/run。生データには閲覧情報などが含まれるため公開しない。再計測前に両方のディレクトリを退避する。
+work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。ゲスト側の記録先は ff425/run。再計測前に両方のディレクトリを退避する。
 
 ## プロセスと通信の照合
 

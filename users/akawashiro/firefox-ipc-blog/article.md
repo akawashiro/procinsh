@@ -10,12 +10,78 @@ Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かし、
 
 Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ内部の通信を読む。両方の記録で同じプロセスを探す手がかりが、Linux のプロセス番号（PID）だ。
 
+計測する Firefox と、記録を操作するブラウザは別のマシンで動かした。こうすると、Space の画面を描く Google Chrome のプロセスが、ゲストのプロセス一覧に混ざらない。
+
+```text
+ホスト                                     KVM ゲスト（Ubuntu 26.04）
+  Google Chrome → 127.0.0.1:9425 ── SSH ──→ ProcInSh → Firefox のプロセスを観察
+  record.py     → 127.0.0.1:22425 ─ SSH ──→ capture.py → Firefox を操作
+```
+
+以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./guest` を付けた。
+
 <details>
-<summary>実験の準備（guest と install.sh）</summary>
+<summary>Ubuntu 26.04 のホストで KVM を使えるようにする</summary>
 
-ゲストには Xvfb（:42）と ProcInSh を用意し、ホストの 127.0.0.1:9425 からゲストの ProcInSh に接続できるようにしておく。ホストには Google Chrome と Python 3 を入れ、ゲストと時計を合わせる。以下のファイルは全部ホストの同じディレクトリに置く。
+x86-64 のマシンで、CPU の仮想化支援機能（Intel VT-x または AMD-V）を有効にしておく。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておく。
 
-まず、ゲストに SSH で接続する `guest` を用意する。鍵とポートは手元の VM に合わせて変更する。
+```sh
+sudo apt update
+sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
+  gpgv openssh-client curl python3-venv
+ls -l /dev/kvm
+test -r /dev/kvm && test -w /dev/kvm && echo 'KVM OK'
+df -h .
+```
+
+`/dev/kvm` があり、アクセス権が足りない場合は `sudo usermod -aG kvm "$USER"` を実行してログインし直す。
+
+今回の計測では Chromium のビルドにも使った VM（24 vCPU、メモリ 40 GiB、仮想ディスク 290 GiB）を再利用した。以下は配布版 Firefox を使って試せるよう、4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB にした例だ。ディスクは書き込んだ分だけホストの容量を使う。これとは別に、ホストで ProcInSh をビルドする領域も使う。
+
+</details>
+
+<details>
+<summary>Ubuntu 26.04 の仮想マシンを起動する（vm.sh と guest）</summary>
+
+`vm.sh` は初回に Ubuntu のクラウドイメージを取得し、SSH の公開鍵を cloud-init に渡す。ゲストで書き換えた部分は `guest.qcow2` に残るので、次回は同じコマンドで続きから起動できる。
+
+```sh
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+umask 077
+mkdir -p work/vm/resolute
+cd work/vm/resolute
+if [ ! -f guest.qcow2 ]; then
+    url=https://cloud-images.ubuntu.com/releases/26.04/release
+    if [ ! -f base.img ]; then
+        curl -fLO "$url/SHA256SUMS"
+        curl -fLO "$url/SHA256SUMS.gpg"
+        curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img.part
+        mv base.img.part base.img
+    fi
+    gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
+    awk '/ubuntu-26.04-server-cloudimg-amd64.img$/ {print $1," base.img"}' SHA256SUMS | sha256sum -c
+    if [ ! -f key ]; then
+        ssh-keygen -t ed25519 -N '' -f key
+    fi
+    echo 'instance-id: firefox425' >meta-data
+    cat >user-data <<CLOUD
+#cloud-config
+ssh_authorized_keys:
+  - $(cat key.pub)
+CLOUD
+    cloud-localds seed.img user-data meta-data
+    qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
+fi
+exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
+    -drive file=guest.qcow2,if=virtio,format=qcow2,discard=unmap \
+    -drive file=seed.img,if=virtio,format=raw,readonly=on \
+    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:22425-:22 \
+    -display none -serial file:console.log -monitor none -daemonize -pidfile vm.pid
+```
+
+ホストの 22425 番をゲストの SSH ポートに転送した。次の `guest` を使うと、たとえば `./guest uname -r` でゲストのカーネルのバージョンを調べられる。
 
 ```sh
 #!/bin/bash
@@ -24,6 +90,72 @@ cd "$(dirname "$0")/work/vm/resolute"
 exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
   -o StrictHostKeyChecking=accept-new -p 22425 ubuntu@127.0.0.1 "$@"
 ```
+
+```sh
+chmod +x guest
+bash vm.sh
+until ./guest true 2>/dev/null; do sleep 2; done
+./guest 'cloud-init status --wait && head -1 /etc/os-release'
+```
+
+初回の起動ログは `work/vm/resolute/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
+
+</details>
+
+<details>
+<summary>ProcInSh をビルドしてゲストで起動する（provision.sh と space.sh）</summary>
+
+ホストで ProcInSh 0.3.0 をビルドし、実行ファイルを二つゲストにコピーする。次のコマンドは記事のファイルを置いたディレクトリから実行する。
+
+```sh
+sudo apt install git rustup nodejs npm build-essential clang llvm pkg-config \
+  libelf-dev zlib1g-dev bpftool
+git clone https://github.com/akawashiro/procinsh.git work/src
+git -C work/src checkout e0503ff6
+npm --prefix work/src/web ci
+npm --prefix work/src/web run build
+(cd work/src && cargo build --locked --target-dir ../vm/target)
+```
+
+`provision.sh` でゲストに Xvfb を入れ、ProcInSh とそのヘルパーを配置する。Xvfb が仮想の画面を用意するので、ディスプレイのない VM でも Firefox を動かせる。
+
+```sh
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+./guest 'set -e
+sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
+sudo apt-get update
+sudo apt-get install -y xvfb libcap2-bin curl python3-venv'
+tar -C work/vm/target/debug -cf - procinsh procinsh-privileged-helper | ./guest 'tar xf -'
+./guest 'sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep ./procinsh-privileged-helper'
+```
+
+`space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストとゲストの 9425 番をつなぐ。ProcInSh はアクセス先のホスト名とポートを確認するので、転送の両端を同じ `127.0.0.1:9425` にする。
+
+```sh
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+./guest 'set -e
+sudo systemd-run --unit=ipc-display --uid=ubuntu /usr/bin/Xvfb :42 -screen 0 1440x900x24 -nolisten tcp
+sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu /home/ubuntu/procinsh --listen 127.0.0.1:9425 --privacy'
+./guest -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:9425:127.0.0.1:9425
+```
+
+```sh
+bash provision.sh
+bash space.sh
+./guest 'systemctl is-active ipc-display ipc-space'
+curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
+```
+
+ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。実験後は `./guest 'sudo poweroff'` で終了する。再起動時は `bash vm.sh` で起動し、SSH がつながってから `bash space.sh` を実行する。
+
+</details>
+
+<details>
+<summary>ゲストに Firefox、ホストに Playwright を入れる（install.sh）</summary>
 
 次の `install.sh` でゲストに Firefox と、Firefox を Python から操作する Marionette のクライアントを入れる。
 
@@ -45,7 +177,6 @@ firefox/firefox --version'
 
 ホストで次のコマンドを実行する。
 ```sh
-chmod +x guest
 bash install.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright
@@ -56,7 +187,7 @@ work/env/bin/pip install playwright
 <details>
 <summary>Firefox でページを開き、通信を記録する（capture.py）</summary>
 
-起動時に `ipcmessages` でプロセス間通信を記録する。Firefox の内部 API で通信先を制限し、最後にプロファイルを保存するため、実験用の一時プロファイルでだけ特権操作を有効にした。Marionette のポートはゲストの外に公開しない。
+起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
 ```python
 import json, os, subprocess, tempfile, time
@@ -160,7 +291,7 @@ for name in ["state.json", "profile.json"]:
 
 </details>
 
-ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。二度目に試すときはホストの `work/run` とゲストの `ff425/run` を先に退避しておく。記録には閲覧情報が含まれるので、取り扱いには注意してほしい。
+ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。二度目に試すときはホストの `work/run` とゲストの `ff425/run` を先に退避しておく。
 
 ```sh
 work/env/bin/python record.py
