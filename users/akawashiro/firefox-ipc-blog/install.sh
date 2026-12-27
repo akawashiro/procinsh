@@ -1,4 +1,5 @@
 #!/bin/bash
+# install.sh
 set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e

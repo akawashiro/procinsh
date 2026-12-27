@@ -1,4 +1,5 @@
 #!/bin/bash
+# destroy_vm.sh
 set -eu
 cd "$(dirname "$0")"
 vm=work/firefox-vm

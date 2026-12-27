@@ -1,3 +1,4 @@
+# capture.py
 import json, os, subprocess, tempfile, time
 from pathlib import Path
 from marionette_driver.marionette import Marionette

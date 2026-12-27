@@ -58,6 +58,7 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
 
 ```sh
 #!/bin/bash
+# create_vm.sh
 set -eu
 cd "$(dirname "$0")"
 umask 077
@@ -75,17 +76,20 @@ ssh_authorized_keys:
 CLOUD
 cloud-localds seed.img user-data meta-data
 qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
-exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
+qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \
     -drive file=guest.qcow2,if=virtio,format=qcow2,discard=unmap \
     -drive file=seed.img,if=virtio,format=raw,readonly=on \
     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:22425-:22 \
     -display none -serial file:console.log -monitor none -daemonize -pidfile vm.pid
+cd ../..
+until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
 ```
 
 ホストの 22425 番をゲストの SSH ポートに転送した。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを調べられる。
 
 ```sh
 #!/bin/bash
+# exec_on_guest.sh
 set -eu
 cd "$(dirname "$0")/work/firefox-vm"
 exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
@@ -95,8 +99,6 @@ exec ssh -i ./key -o IdentitiesOnly=yes -o UserKnownHostsFile=./known_hosts \
 ```sh
 chmod +x exec_on_guest.sh
 bash create_vm.sh
-until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
-./exec_on_guest.sh 'cloud-init status --wait && head -1 /etc/os-release'
 ```
 
 起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
@@ -109,6 +111,7 @@ until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
 
 ```sh
 #!/bin/bash
+# install.sh
 set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
@@ -139,6 +142,7 @@ bash install.sh
 
 ```sh
 #!/bin/bash
+# space.sh
 set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
@@ -168,6 +172,7 @@ work/env/bin/pip install playwright
 Snap 版の Firefox と Python から同じファイルを読めるよう、一時プロファイルをゲストの `~/run` の下に作る。起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
 ```python
+# capture.py
 import json, os, subprocess, tempfile, time
 from pathlib import Path
 from marionette_driver.marionette import Marionette
@@ -230,6 +235,7 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
 ホストで Space の記録を開始してからゲストに `start` を送る。記録が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報がそろう。
 
 ```python
+# record.py
 import os, subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -321,6 +327,7 @@ pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
 各プロセスの開始時刻にマーカーの時刻を足し、URL を開く直前からの経過時間に直す。空白ページは複数あるため、本体から `LoadURI` を受け取った PID に絞る。最後に Space の記録の 60% 地点で親子関係をたどり、Firefox 本体と子孫を数える。
 
 ```python
+# analyze.py
 import json
 from datetime import datetime
 from collections import defaultdict
@@ -393,6 +400,7 @@ if not {blank, content} <= {p["identity"]["pid"] for p in tree}:
 Space のリプレイを同じ位置で止め、検索欄に PID を入れて Enter を押すと、その柱までカメラが寄る。これを二つの PID について繰り返した。
 
 ```python
+# screenshot.py
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -437,6 +445,7 @@ work/env/bin/python screenshot.py
 
 ```sh
 #!/bin/bash
+# destroy_vm.sh
 set -eu
 cd "$(dirname "$0")"
 vm=work/firefox-vm
