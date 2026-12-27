@@ -18,9 +18,10 @@ Firefox を起動して、[初音ミクが登場する Google Chrome の CM](htt
 
 | Space での表示 | 主な役割 |
 | --- | --- |
+| firefox（本体） | ブラウザの画面を管理し、ページの読み込み先を選ぶ |
 | Web Content | Web ページの文書や JavaScript を扱う |
 | Isolated Web Co | 特定のサイトの文書をほかのサイトから分けて扱う |
-| WebExtensions | 拡張機能のコードを実行する |
+| WebExtensions | 拡張機能のバックグラウンドページなどを動かす |
 | RDD Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
 
@@ -283,19 +284,36 @@ chmod +x record.sh
 
 Space で記録を再生し、Firefox 本体の PID を検索する。Firefox の起動から YouTube を開くまでのネットワーク通信を追える。
 
-拡張機能を動かす仕事と動画をデコードする仕事は、ずいぶん違う。では、冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` はどうだろう。どちらも Web ページを扱うのに、なぜプロセスを分けるのだろうか。
+## 2. Firefox はどんな仕事を別のプロセスに任せるのか
 
-## 2. なぜサイトごとにプロセスを分けるのか
+YouTube のページを開くと、アドレスバーに URL が表示され、その下に動画のタイトルや再生ボタンが現れる。どれも同じウィンドウの中にあるが、アドレスバーは Firefox 本体が管理し、ページの中身はコンテンツプロセスが扱う。では、再生ボタンの先にある、圧縮された動画を映像に戻す処理はどこで動くのだろう。[Firefox のプロセスモデル（Parent Process と Content Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
 
-今度は、同じ YouTube の動画がニュースサイトの記事に埋め込まれている場合を考えてみる。一つのタブの中に、ニュースサイトの文書と、YouTube が iframe に表示する文書が同時に存在する。
+### 動画をデコードするコードに、どんな権限が必要か
 
-Web には、あるオリジンの JavaScript が別のオリジンの文書を勝手に読めないようにする同一オリジンポリシーがある。ところが、このルールを実装しているブラウザ自体に、プロセス内の任意のメモリを読み出せるバグがあったらどうだろう。
+冒頭の一枚目で、白枠の左にあった柱を思い出してほしい。`RDD Process` は、メディアのデコーダーを専用のサンドボックスで動かすプロセスだ。デコーダーは外から届いた複雑な形式のデータを読み解く。その処理にバグがあっても、影響が Firefox のほかの部分に及ぶのを抑えるため、プロセスを分けている。[Firefox のプロセスモデル（Data Decoder）](https://source.firefox.dev/docs/dom/ipc/process_model.html#data-decoder-rdd-process)
 
-仮に記事とプレーヤーを別々のスレッドで処理しても、同じプロセスに属するスレッドは仮想アドレス空間を共有する。プレーヤー側でそのバグを利用できれば、記事のデータにも手が届いてしまう。
+仕事を分けると、プロセスごとに OS が許可する操作を絞れる。たとえば、デコーダーに渡すデータを別のプロセスが用意すれば、デコーダー自身が配信元に接続して動画を取りに行く必要はない。`Utility Process` も、処理に合わせてサンドボックスの制限を変えたいときに使う仕組みだ。[Firefox のプロセスモデル（Utility Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#utility-process)
 
-Firefox のサイト分離機構 **Fission** は、異なるサイトの文書を別々のコンテンツプロセスに配置する。こうすると、記事側のプロセスだけに割り当てたメモリは、プレーヤー側のアドレス空間には存在しない。一つのタブの中にも、OS が管理するメモリの境界を引ける。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
+一方、右奥に見えた `WebExtensions` は、拡張機能のバックグラウンドページなどを実行する。ここでは通常の Web ページには公開されていない拡張機能用の API を使える。Firefox は同じ HTML や JavaScript を扱うプロセスでも、どの API を使わせるかに応じて実行場所を分けている。[Firefox のプロセスモデル（WebExtensions）](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)
 
-冒頭の二枚目に写っていた `Isolated Web Co` が、こうして特定のサイトを受け持つプロセスだ。では、空白のタブから YouTube に移動するとき、Firefox はどの時点でそのプロセスに仕事を渡すのだろう。
+### ページからデコーダーへの依頼を追う
+
+仕事を別のプロセスに任せると、依頼と返事がプロセス間通信（IPC）として観察できる。そこで、Firefox の起動前から約 100 秒間記録した別の回で、YouTube の文書を担当したプロセス（PID 16509）と RDD（PID 16354）の間の通信を探した。以下は Firefox Profiler の記録から抜き出した一往復だ。時刻は YouTube の URL を開くよう指示する直前を 0 とした。
+
+| メッセージ | 送信元 → 受信先 | 送信時刻 | 受信時刻 |
+| --- | --- | ---: | ---: |
+| `PRemoteDecoder::Msg_Init` | YouTube 側 → RDD | 855.436 ms | 855.509 ms |
+| `PRemoteDecoder::Reply_Init` | RDD → YouTube 側 | 857.595 ms | 857.696 ms |
+
+Firefox 本体は子プロセスを起動し、プロセス同士が通信できるように仲立ちする。通信路ができると、表のようにコンテンツプロセスと RDD が直接やり取りできる。[Firefox のプロセスモデル（Parent Process）](https://source.firefox.dev/docs/dom/ipc/process_model.html#parent-process)
+
+ここで気になるのは、今回のスクリプトでは動画本体の取得を止めていたことだ。Firefox の通信定義を読むと、デコーダーを初期化する `Init` と、圧縮データを渡して処理を頼む `Decode` は別のメッセージになっている。この二つの PID の間には `Init` とその返信があり、`Decode` の要求は見つからなかった。ページから取得した動画のフレーム数も 0 だった。[Firefox 162.0.2 の PRemoteDecoder.ipdl](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84)
+
+### ページを担当するプロセスは誰が選ぶのか
+
+冒頭の二枚の画像で白枠を付けた `Web Content` と `Isolated Web Co` は、どちらもページを扱う。後者は特定のサイトを受け持つコンテンツプロセスだ。Firefox はサイト分離機構（Fission）によって、たとえばニュース記事と、そこに埋め込まれた別サイトの動画プレーヤーを、一つのタブの中でも別々のプロセスに置ける。[Mozilla によるサイト分離の解説](https://hacks.mozilla.org/2021/05/introducing-firefox-new-site-isolation-security-architecture/)
+
+今回の実験では、空白のタブから YouTube に移動した。Firefox 本体は、読み込み先のサイトや応答ヘッダーをもとに、届いた文書をどのプロセスに渡すかを判断する。最初に URL を開く指示を受けたプロセスから、途中で別のプロセスに引き継ぐこともある。冒頭の二枚を撮ったときの記録に戻って、その瞬間を探してみよう。[Firefox のプロセス選択の解説](https://source.firefox.dev/docs/dom/ipc/process_model.html#content-process)・[Firefox 162.0.2 の DocumentLoadListener.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/DocumentLoadListener.cpp#L2239-L2306)・[ProcessIsolation.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/ProcessIsolation.cpp#L1039-L1054)
 
 ## 3. URL を開いてから 169 ミリ秒後の引き継ぎ
 
@@ -317,7 +335,7 @@ YouTube の URL が見つかったのは PID 4582 だった。一方、空白ペ
 
 ### プロセス間のメッセージを追う
 
-Firefox Profiler にはプロセス間通信（IPC）の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、二つのコンテンツプロセスと Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
+Firefox Profiler には IPC の送信側と受信側の記録がある。両端の PID、メッセージ名、通し番号を照合して、二つのコンテンツプロセスと Firefox 本体の間を行き来したメッセージを抜き出した。時刻は Firefox に URL を開くよう指示する直前を 0 とした送信時刻で、単位はミリ秒だ。
 
 送信側から見た通信相手は受信側で、受信側から見た通信相手は送信側だ。そこで受信の記録だけ PID の順序をひっくり返す。これで同じメッセージの送信時刻と受信時刻が、辞書の同じキーに集まる。
 
