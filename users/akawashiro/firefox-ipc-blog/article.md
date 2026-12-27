@@ -9,9 +9,9 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 
 ## YouTube を開いたときの Firefox のプロセス
 
-計測時に開いていた Firefox のウィンドウとタブは、それぞれ一つです。
-
-以下は ProcInSh の Space で Firefox のプロセスを表示したものです。一本の柱が Linux の一つのプロセスを表しています。
+[ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
+以下は ProcInSh の Space 機能で Firefox のプロセスを表示したものです。
+一本の柱が Linux の一つのプロセスを表しています。
 
 ![中央の白枠は Web Content。左に RDD Process、右に Utility Process と WebExtensions が並ぶ](blank.png)
 
