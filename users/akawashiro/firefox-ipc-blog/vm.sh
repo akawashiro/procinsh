@@ -7,12 +7,12 @@ mkdir work/firefox-vm
 cd work/firefox-vm
 url=https://cloud-images.ubuntu.com/releases/26.04/release
 curl -fL "$url/ubuntu-26.04-server-cloudimg-amd64.img" -o base.img
-ssh-keygen -t ed25519 -N '' -f key
+ssh-keygen -t ed25519 -N '' -f firefox-ipc
 echo 'instance-id: firefox425' >meta-data
 cat >user-data <<CLOUD
 #cloud-config
 ssh_authorized_keys:
-  - $(cat key.pub)
+  - $(cat firefox-ipc.pub)
 CLOUD
 cloud-localds seed.img user-data meta-data
 qemu-img create -f qcow2 -b base.img -F qcow2 guest.qcow2 32G
