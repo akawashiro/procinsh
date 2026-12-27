@@ -1,8 +1,11 @@
 # ブラウザの中のプロセス分離
 
-Google Chrome や Firefox は、複数のプロセスを連携させてウェブブラウザを構成しています。Google Chrome のプロセス構成は [Inside look at modern web browser (part 1)](https://developer.chrome.com/blog/inside-browser-part1) で紹介されています。
+Google Chrome や Firefox は、複数のプロセスを連携させてウェブブラウザを構成しています。
+Google Chrome のプロセス構成は [Inside look at modern web browser (part 1)](https://developer.chrome.com/blog/inside-browser-part1) で紹介されています。
+この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。
+実験には、[https://www.youtube.com/watch?v=MGt25mv4-2Q](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] を使います。
 
-この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。実験には、[初音ミクが登場する Google Chrome の CM](https://www.youtube.com/watch?v=MGt25mv4-2Q) を使います。
+[^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。自分はこの動画が好きなのでよく実験のアクセス先によく使います。
 
 ## YouTube を開いたときの Firefox のプロセス
 
