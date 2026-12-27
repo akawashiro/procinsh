@@ -106,26 +106,39 @@ until ./exec_on_guest.sh true 2>/dev/null; do sleep 2; done
 
 起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
 
-### ゲストに cargo install で ProcInSh を入れる（provision.sh と space.sh）
+### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
-`provision.sh` は SSH でゲストに入り、`cargo install` で crates.io から ProcInSh 0.3.0 をインストールする。ゲストの `~/.cargo/bin` に本体とヘルパーが入る。Firefox を表示する仮想画面には Xvfb を使う。
+`install.sh` は SSH でゲストに入り、`cargo install` で crates.io から ProcInSh 0.3.0 をインストールする。ゲストの `~/.cargo/bin` に本体とヘルパーが入る。Firefox を表示する仮想画面には Xvfb を使う。
+
+記事の計測には Mozilla 配布のアーカイブ版 Firefox 162.0.2 を使った。ゲストで `apt-get install firefox` を実行すると、Ubuntu 26.04 では Snap 版の Firefox が入る。以下の手順ではこの Snap 版を使う。Python から Firefox を操作する Marionette のクライアントもゲストに入れる。
 
 ```sh
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
 ./exec_on_guest.sh 'set -e
+cloud-init status --wait
 sudo sed -i "s|http://|https://|g" /etc/apt/sources.list.d/ubuntu.sources
-sudo apt-get update
+sudo apt-get update --error-on=any
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   xvfb libcap2-bin curl python3-venv build-essential clang llvm pkg-config \
   libelf-dev zlib1g-dev bpftool rustup
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y firefox
 rustup set profile minimal
 rustup default 1.98.1
 cargo install procinsh --version 0.3.0 --locked
 sudo setcap cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
-  "$HOME/.cargo/bin/procinsh-privileged-helper"'
+  "$HOME/.cargo/bin/procinsh-privileged-helper"
+python3 -m venv env
+env/bin/pip install marionette_driver==3.8.0
+firefox --version'
 ```
+
+```sh
+bash install.sh
+```
+
+### Xvfb と ProcInSh を起動する（space.sh）
 
 `space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストとゲストの 9425 番をつなぐ。ProcInSh はアクセス先のホスト名とポートを確認するので、転送の両端を同じ `127.0.0.1:9425` にする。
 
@@ -140,7 +153,6 @@ sudo systemd-run --unit=ipc-space --uid=ubuntu --working-directory=/home/ubuntu 
 ```
 
 ```sh
-bash provision.sh
 bash space.sh
 ./exec_on_guest.sh 'systemctl is-active ipc-display ipc-space'
 curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null && echo 'Space OK'
@@ -148,24 +160,10 @@ curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null 
 
 ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。
 
-### ゲストに Firefox、ホストに Playwright を入れる（install.sh）
-
-記事の計測には Mozilla 配布のアーカイブ版 Firefox 162.0.2 を使った。ゲストで `apt-get install firefox` を実行すると、Ubuntu 26.04 では Snap 版の Firefox が入る。以下の手順ではこの Snap 版を使う。Python から Firefox を操作する Marionette のクライアントもゲストに入れる。
-
-```sh
-#!/bin/bash
-set -eu
-cd "$(dirname "$0")"
-./exec_on_guest.sh 'set -e
-sudo apt-get install -y firefox python3-venv
-python3 -m venv env
-env/bin/pip install marionette_driver==3.8.0
-firefox --version'
-```
+### ホストに Playwright を入れる
 
 ホストで次のコマンドを実行する。
 ```sh
-bash install.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright
 ```

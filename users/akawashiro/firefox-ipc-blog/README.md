@@ -4,12 +4,13 @@
 
 ## ゲストの準備
 
-[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。provision.sh がゲスト内で `cargo install procinsh --version 0.3.0 --locked` を実行し、space.sh が Xvfb と ProcInSh を起動する。
+[記事の第1章](article.md)に KVM の準備から起動までのコマンドを掲載した。毎回 create_vm.sh で新しい VM を作成する。install.sh でゲストに ProcInSh、Xvfb、Firefox、Marionette クライアントを入れ、space.sh で Xvfb と ProcInSh を起動する。
 
 ## Firefox の導入と記録
 
 ```sh
 ./install.sh
+./space.sh
 python3 -m venv work/env
 work/env/bin/pip install playwright
 ./exec_on_guest.sh 'date +%s%3N'
@@ -28,7 +29,7 @@ capture.py は Firefox の自動再生設定を既定値のまま使い、画像
 
 [指定ページ](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開き、WebDriver の Navigate が戻ってから 5 秒後に状態を調べた。今回の document.readyState は complete、first-contentful-paint はページ側の時計で 832 ms、動画のフレーム数は 0 だった。地域や同意画面の有無などで結果は変わり得る。
 
-work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm を削除する。再計測前にホストの work/run を退避する。
+work/run に Firefox の profile.json、URL やタイトルなどの state.json、Space の space.json ができる。destroy_vm.sh はゲストの停止後に work/firefox-vm 内の base.img を残してほかのファイルを削除する。再計測前にホストの work/run を退避する。
 
 ## プロセスと通信の照合
 
