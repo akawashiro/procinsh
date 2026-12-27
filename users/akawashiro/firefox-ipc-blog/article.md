@@ -20,8 +20,7 @@ Space でプロセスの親子関係を調べ、Firefox Profiler でブラウザ
 
 以下のコマンドはホストで実行する。スクリプトは同じ作業ディレクトリに保存し、ゲストで実行するコマンドには `./guest` を付けた。
 
-<details>
-<summary>Ubuntu 26.04 のホストで KVM を使えるようにする</summary>
+### Ubuntu 26.04 のホストで KVM を使えるようにする
 
 x86-64 のマシンで、CPU の仮想化支援機能（Intel VT-x または AMD-V）を有効にしておく。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておく。
 
@@ -38,10 +37,7 @@ df -h .
 
 実験のたびに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を新しく作る。ディスクは書き込んだ分だけホストの容量を使う。ProcInSh のビルドにもゲストの仮想ディスクを使う。
 
-</details>
-
-<details>
-<summary>Ubuntu 26.04 の仮想マシンを起動する（vm.sh と guest）</summary>
+### Ubuntu 26.04 の仮想マシンを起動する（vm.sh と guest）
 
 `vm.sh` で Ubuntu のクラウドイメージから新しい仮想ディスクを作り、今回の接続に使う SSH 公開鍵を cloud-init に渡す。`work/firefox-vm` がすでにある場合は、そこで処理を止める。
 
@@ -94,10 +90,7 @@ until ./guest true 2>/dev/null; do sleep 2; done
 
 起動ログは `work/firefox-vm/console.log` に出る。今回使ったイメージは Ubuntu 26.04.1 LTS だった。
 
-</details>
-
-<details>
-<summary>ゲストに cargo install で ProcInSh を入れる（provision.sh と space.sh）</summary>
+### ゲストに cargo install で ProcInSh を入れる（provision.sh と space.sh）
 
 `provision.sh` は SSH でゲストに入り、`cargo install` で crates.io から ProcInSh 0.3.0 をインストールする。ゲストの `~/.cargo/bin` に本体とヘルパーが入る。Firefox を表示する仮想画面には Xvfb を使う。
 
@@ -139,10 +132,7 @@ curl -fsS --retry 5 --retry-all-errors http://127.0.0.1:9425/space -o /dev/null 
 
 ホストのブラウザで `http://127.0.0.1:9425/space` を開くと、ゲストのプロセスが見える。
 
-</details>
-
-<details>
-<summary>ゲストに Firefox、ホストに Playwright を入れる（install.sh）</summary>
+### ゲストに Firefox、ホストに Playwright を入れる（install.sh）
 
 次の `install.sh` でゲストに Firefox と、Firefox を Python から操作する Marionette のクライアントを入れる。
 
@@ -169,10 +159,7 @@ python3 -m venv work/env
 work/env/bin/pip install playwright
 ```
 
-</details>
-
-<details>
-<summary>Firefox でページを開き、通信を記録する（capture.py）</summary>
+### Firefox でページを開き、通信を記録する（capture.py）
 
 起動時に `ipcmessages` でプロセス間通信を記録する。ページを開いてから 5 秒待ち、Firefox Profiler の記録を JSON に保存する。
 
@@ -236,10 +223,7 @@ with tempfile.TemporaryDirectory() as profile:
         browser.wait(timeout=15)
 ```
 
-</details>
-
-<details>
-<summary>ホストから二つの記録を開始する（record.py）</summary>
+### ホストから二つの記録を開始する（record.py）
 
 ホストで Space の記録を開始してからゲストに `start` を送る。記録が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報がそろう。
 
@@ -276,13 +260,13 @@ for name in ["state.json", "profile.json"]:
         subprocess.run(["./guest", "cat ff425/run/" + name], stdout=out, check=True)
 ```
 
-</details>
-
 ホストで次のコマンドを実行すると、空白のタブが開き、Space の記録開始に合わせて YouTube にアクセスする。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておく。
 
 ```sh
 work/env/bin/python record.py
 ```
+
+### 空白のページと YouTube の PID を比べる
 
 プロセス数や PID は実行のたびに変わる。ここからは一回の記録を通して見ていこう。まず、空白のページを担当していたプロセスに寄ってみよう。Space では一本の柱が一つのプロセスを表す。中央の白枠がそのプロセスで、右の詳細欄に `Web Content`、PID 4527 とある。
 
@@ -334,8 +318,7 @@ pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
 
 送信と受信が一件ずつ見つかった組だけを残した。
 
-<details>
-<summary>通信を照合し、二つの PID を特定する（analyze.py）</summary>
+### 通信を照合し、二つの PID を特定する（analyze.py）
 
 各プロセスの開始時刻にマーカーの時刻を足し、URL を開く直前からの経過時間に直す。空白ページは複数あるため、本体から `LoadURI` を受け取った PID に絞る。最後に Space の記録の 60% 地点で親子関係をたどり、Firefox 本体と子孫を数える。
 
@@ -407,10 +390,7 @@ if not {blank, content} <= {p["identity"]["pid"] for p in tree}:
     raise ValueError("Missing Firefox process")
 ```
 
-</details>
-
-<details>
-<summary>冒頭の二枚の画像を撮る（screenshot.py）</summary>
+### 冒頭の二枚の画像を撮る（screenshot.py）
 
 Space のリプレイを同じ位置で止め、検索欄に PID を入れて Enter を押すと、その柱までカメラが寄る。これを二つの PID について繰り返した。
 
@@ -446,8 +426,6 @@ with sync_playwright() as api:
     browser.close()
 ```
 
-</details>
-
 ホストで次のように実行する。通信の一覧は `work/run/ipc.tsv` に、画像は同じディレクトリの `blank.png` と `content.png` に保存される。
 
 ```sh
@@ -455,8 +433,7 @@ python3 analyze.py
 work/env/bin/python screenshot.py
 ```
 
-<details>
-<summary>実験が終わったら VM を削除する（destroy.sh）</summary>
+### 実験が終わったら VM を削除する（destroy.sh）
 
 スクリーンショットを撮り終えたら、ホストで `bash destroy.sh` を実行する。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから、仮想ディスク、Ubuntu のイメージ、SSH 鍵をまとめて削除する。ホストの `work/run` にある記録と画像は残る。
 
@@ -476,7 +453,7 @@ fi
 rm -rf -- "$vm"
 ```
 
-</details>
+### 通信の順序をたどる
 
 一覧から、ページの引き継ぎがわかる九件を送信時刻順に並べてみよう。
 
