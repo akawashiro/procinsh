@@ -24,8 +24,8 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 | RDD Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
 
-Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて **13 個**のプロセスが動いていました。
-表には主なプロセスの役割をまとめました。[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html)
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 13 個のプロセスが動いていました。
+[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) をもとに表には主なプロセスの役割をまとめました。
 
 ### Firefox のプロセスを観察する準備
 
