@@ -10,10 +10,13 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 ## YouTube を開いたときの Firefox のプロセス
 
 [ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
-以下の二枚は、ProcInSh の Space 機能で録画開始から 50 秒後の Firefox のプロセスを表示したものです。
+下の画像は、ProcInSh の Space で録画を開始してから 50 秒後の様子です。
 一本の柱が Linux の一つのプロセスを表しています。
 
-![録画開始から 50 秒後の Firefox のプロセス群](blank.png)
+![録画開始から 50 秒後の Firefox のプロセス群](content.png)
+
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 13 個のプロセスが動いていました。
+[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) をもとに表には主なプロセスの役割をまとめました。
 
 | Space での表示 | 主な役割 |
 | --- | --- |
@@ -21,17 +24,14 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 | Web Content | Web ページの文書や JavaScript を扱う |
 | Isolated Web Co | 特定のサイトの文書をほかのサイトから分けて扱う |
 | WebExtensions | 拡張機能のバックグラウンドページなどを動かす |
-| RDD Process | 動画などのメディアデータをデコードする |
+| RDD（Remote Data Decoder）Process | 動画などのメディアデータをデコードする |
 | Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
-
-Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 13 個のプロセスが動いていました。
-[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) をもとに表には主なプロセスの役割をまとめました。
 
 ## Firefox を起動してから YouTube の動画を再生するまで
 
 YouTube を開くと、動画を再生するためのプロセスが新しく起動するのでしょうか。ProcInSh の Space で録画を巻き戻して見てみます。
 
-ここからは冒頭とは別に、動画を再生するところまで録画したときの様子です。柱を選ぶと白枠が付き、右側にプロセス名やプロセス番号（PID）、起動時の引数が表示されます。時刻は録画開始からの経過時間です。
+柱を選ぶと白枠が付き、右側にプロセス名やプロセス番号（PID）、起動時の引数が表示されます。時刻は録画開始からの経過時間です。
 
 ### Firefox を起動する
 
@@ -440,6 +440,10 @@ if len(pairs) != 1:
 content, rdd = pairs.pop()
 targets = {"startup": scene(parent, startup), "playback": scene(rdd, playback)}
 identity = ps[content]["identity"]
+overview = next((s for s in reversed(snapshots) if s["at_ms"] <= 50_000), None)
+if overview and space["duration_ms"] >= 50_000:
+    if processes(overview).get(content, {}).get("identity") == identity:
+        targets["content"] = [content, 50_000]
 if processes(before).get(content, {}).get("identity") == identity:
     targets["empty-tab"] = scene(content, before)
 else:
@@ -494,7 +498,7 @@ with (run / "space.tsv").open("w") as out:
 
 ### 各場面の画像を撮る（screenshot.py）
 
-Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。画像は各場面の前後でプロセスの構成がわかる時点を選びます。画像はスナップショットの 50 ミリ秒後に撮ります。各場面の時刻と PID は `targets.json` から読み取ります。
+Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。冒頭の画像は録画開始から 50 秒後に、ほかの画像は各場面のスナップショットの 50 ミリ秒後に撮ります。各場面の時刻と PID は `targets.json` から読み取ります。
 
 ```python
 # screenshot.py

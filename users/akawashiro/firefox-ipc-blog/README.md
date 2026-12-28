@@ -30,7 +30,7 @@ capture.py は空白のタブで 4 秒待ってから[対象動画](https://www.
 - space.json は ProcInSh の録画、profile.json は Firefox Profiler の記録。
 - state.json には URL 指定時刻、計測終了時刻、ページの情報、Firefox 本体の PID が入る。広告表示中と一時停止中のサンプルを除き、対象ページで再生位置とフレーム数の両方が増えたことを確認する。
 - analyze.py は space.json と state.json から、Firefox 本体と子孫の数、対象プロセスの名前、Unix ドメインソケットの接続相手、本体の TCP 443 番への接続先を space.tsv に出力する。RDD と Utility との通信量は activity.tsv に出力する。時刻は Space の録画開始からのミリ秒。記事には最初の 16 秒間の[接続](space.tsv)と[通信量](activity.tsv)を掲載した。
-- targets.json は場面ごとの PID と録画開始からのミリ秒。screenshot.py が読み込み、startup.png、empty-tab.png、navigation.png、handoff.png、render.png、playback.png を撮影する。記事冒頭の 50 秒時点の画像は別の計測で撮影した。
+- targets.json は場面ごとの PID と録画開始からのミリ秒。screenshot.py が読み込み、startup.png、empty-tab.png、navigation.png、handoff.png、render.png、playback.png を撮影する。録画開始から 50 秒の時点で対象プロセスが動いていれば、記事冒頭の content.png も撮影する。
 
 補足の Firefox Profiler の記録を調べるには `python3 profiler.py` を実行する。対象ページの PID を表示し、送受信 PID、メッセージ名、通し番号が一意に対応した通信を work/run/ipc.tsv に出力する。[記事の抜粋](excerpt.tsv)も同じ形式。
 

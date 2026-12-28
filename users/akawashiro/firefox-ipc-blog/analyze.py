@@ -55,6 +55,10 @@ if len(pairs) != 1:
 content, rdd = pairs.pop()
 targets = {"startup": scene(parent, startup), "playback": scene(rdd, playback)}
 identity = ps[content]["identity"]
+overview = next((s for s in reversed(snapshots) if s["at_ms"] <= 50_000), None)
+if overview and space["duration_ms"] >= 50_000:
+    if processes(overview).get(content, {}).get("identity") == identity:
+        targets["content"] = [content, 50_000]
 if processes(before).get(content, {}).get("identity") == identity:
     targets["empty-tab"] = scene(content, before)
 else:
