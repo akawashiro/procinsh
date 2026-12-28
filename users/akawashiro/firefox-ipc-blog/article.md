@@ -5,7 +5,8 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。
 実験には、[https://www.youtube.com/watch?v=MGt25mv4-2Q](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] を使います。
 
-[^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。自分はこの動画が好きなので実験のアクセス先によく使います。
+[^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。
+    自分はこの動画が好きなので実験のアクセス先によく使います。
 
 [ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
 下の画像は、ProcInSh の Space で録画を開始してから 50 秒後の様子です。
@@ -20,7 +21,7 @@ Firefox 本体からプロセスの親子関係をたどると、タブを一つ
 
 ### Firefox を起動する
 
-![約 0.8 秒後。python の隣に現れた firefox](startup.png)
+![約 0.8 秒後、python の隣に現れた firefox](startup.png)
 
 中央に `firefox`（PID 18476）の柱が一本あります。
 左隣の `python` は Firefox を起動したプロセスです。
@@ -28,33 +29,37 @@ Firefox 本体からプロセスの親子関係をたどると、タブを一つ
 
 ### まだ空白のタブしか開いていないとき
 
-![約 5.3 秒後。白枠の Web Content は PID 18775。左奥には RDD Process がある](empty-tab.png)
+![約 5.3 秒後、白枠の Web Content（PID 18775）と左奥の RDD Process](empty-tab.png)
 
 `Web Content` という名前の柱がすでに 4 本あります。
 左奥を見ると、動画などをデコードする `RDD Process`（Remote Data Decoder Process、PID 18669）もあります。
 YouTube を開く前から動いています。
 
-このうち、白枠の `Web Content`（**PID 18775**）を追いかけてみます。
-
 ### YouTube を開く
 
-![約 7.5 秒後。Firefox 本体を選択したところ](navigation.png)
+![約 7.5 秒後、Firefox 本体を選択した様子](navigation.png)
 
-約 6.8 秒後に、空白のタブで冒頭の URL を開くように指示しました。直後の Space の記録を調べると、Firefox 本体に `142.251.154.4:443` への TCP 接続がありました。この記録に残っているのは接続先の IP アドレスとポート番号で、URL は含まれません。
+約 6.8 秒後に、空白のタブで冒頭の URL を開くように指示しました。
+直後の Space の記録を調べると、Firefox 本体に `142.251.154.4:443` への TCP 接続がありました。
+この記録に残っているのは接続先の IP アドレスとポート番号で、URL は含まれません。
 
 同じ時点で、先ほどの PID 18775 を検索してみます。
 
-![約 7.5 秒後。PID 18775 の表示が Isolated Web Co に変わった](handoff.png)
+![約 7.5 秒後、表示名が Isolated Web Co に変わった PID 18775](handoff.png)
 
-右側の名前が `Web Content` から `Isolated Web Co` に変わっています。空白のタブを開いていたときと比べると、PID もプロセスの開始時刻も変わっていません。プロセスの数も 11 個のままです。
+右側の名前が `Web Content` から `Isolated Web Co` に変わっています。
+空白のタブを開いていたときと比べると、PID もプロセスの開始時刻も変わっていません。
+プロセスの数も 11 個のままです。
 
-この名前だけでは担当するページを特定できないので、Firefox Profiler の記録で補いました。PID 18775 が扱った文書の URL は、冒頭の YouTube の URL と一致しました。
+この名前だけでは担当するページを特定できないので、Firefox Profiler の記録で補いました。
+PID 18775 が扱った文書の URL は、冒頭の YouTube の URL と一致しました。
 
 ### ページを担当するプロセスの通信相手が増える
 
-![約 8.6 秒後。引き続き PID 18775 を選択したところ](render.png)
+![約 8.6 秒後、引き続き PID 18775 を選択した様子](render.png)
 
-二枚の画像を見比べても、白枠の柱の周りは線が多くて、どことつながったのか見分けるのが大変です。そこで [Space の録画から抜き出した接続の一覧](space.tsv)で、PID 18775 とほかの Firefox のプロセスをつなぐ Unix ドメインソケット（`UNIX STREAM`）に絞ってみます。
+二枚の画像を見比べても、白枠の柱の周りは線が多くて、どことつながったのか見分けるのが大変です。
+そこで [Space の録画から抜き出した接続の一覧](space.tsv)で、PID 18775 とほかの Firefox のプロセスをつなぐ Unix ドメインソケット（`UNIX STREAM`）に絞ってみます。
 
 | 録画開始から | PID 18775 の名前 | 接続相手 |
 | ---: | --- | --- |
@@ -62,7 +67,8 @@ YouTube を開く前から動いています。
 | 7.4 秒 | Isolated Web Co | firefox |
 | 8.6 秒 | Isolated Web Co | firefox、RDD Process、Utility Process |
 
-8.6 秒の時点で接続相手が二つ増えました。ここでプロセスの親子関係と通信相手を比べてみます。
+8.6 秒の時点で接続相手が二つ増えました。
+ここでプロセスの親子関係と通信相手を比べてみます。
 
 ```mermaid
 flowchart TD
@@ -75,34 +81,45 @@ flowchart TD
     C -.- F
 ```
 
-実線の矢印は親から子へ、点線は PID 18775 のソケットの接続先を表しています。関係するプロセスだけを載せました。
+実線の矢印は親から子へ、点線は PID 18775 のソケットの接続先を表しています。
+関係するプロセスだけを載せました。
 
-PID 18775 と、新しくつながった `RDD Process`、`Utility Process` の親は、いずれも `forkserver` です。兄弟同士で直接通信できるようになっています。
+PID 18775 と、新しくつながった `RDD Process`、`Utility Process` の親は、いずれも `forkserver` です。
+兄弟同士で直接通信できるようになっています。
 
 ### 動画を再生する
 
-![約 15.3 秒後。動画の再生中に RDD Process を選択したところ](playback.png)
+![約 15.3 秒後、動画の再生中に RDD Process を選択した様子](playback.png)
 
-再生ボタンを押す前にも通信はありました。録画開始から 8.9 秒の時点で集計された 1 秒間に、PID 18775 は RDD につながるソケットに 10,488 バイト書き込み、6,016 バイト読み込んでいます。
+再生ボタンを押す前にも通信はありました。
+録画開始から 8.9 秒の時点で集計された 1 秒間に、PID 18775 は RDD につながるソケットに 10,488 バイト書き込み、6,016 バイト読み込んでいます。
 
-再生ボタンを押すと、録画開始から 14.3 秒の時点で動画の再生位置が 1 秒まで進みました。[Space の読み書きの記録](activity.tsv)から、再生中の 15.9 秒の時点で集計された約 1 秒間の通信量を抜き出しました。読み書きの方向は PID 18775 から見たものです。
+再生ボタンを押すと、録画開始から 14.3 秒の時点で動画の再生位置が 1 秒まで進みました。
+[Space の読み書きの記録](activity.tsv)から、再生中の 15.9 秒の時点で集計された約 1 秒間の通信量を抜き出しました。
+読み書きの方向は PID 18775 から見たものです。
 
 | 通信相手 | 書き込んだバイト数 | 読み込んだバイト数 |
 | --- | ---: | ---: |
 | RDD Process（PID 18669） | 14,040 | 8,400 |
 | Utility Process（PID 18758） | 15,400 | 14,600 |
 
-どちらの相手とも双方向に通信しています。このバイト数だけでは、何を依頼したかまではわかりません。補足として Firefox Profiler の[記録の抜粋](excerpt.tsv)を見ると、再生中に PID 18775 から両方のプロセスにデコードを依頼する [`Decode`](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84) が送られていました。
+どちらの相手とも双方向に通信しています。
+このバイト数だけでは、何を依頼したかまではわかりません。
+補足として Firefox Profiler の[記録の抜粋](excerpt.tsv)を見ると、再生中に PID 18775 から両方のプロセスにデコードを依頼する [`Decode`](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84) が送られていました。
 
-最初に気になっていた `RDD Process` は、空白のタブを表示しているときも動画を再生しているときも同じ PID 18669 でした。YouTube を開く前からいた二つのプロセスが、ページを開いたあとにソケットでつながり、動画の再生中にはそのソケットを使ってやり取りしていました。
+最初に気になっていた `RDD Process` は、空白のタブを表示しているときも動画を再生しているときも同じ PID 18669 でした。
+YouTube を開く前からいた二つのプロセスが、ページを開いたあとにソケットでつながり、動画の再生中にはそのソケットを使ってやり取りしていました。
 
 ## 付録　実験環境と録画方法
 
 ### Firefox のプロセスを観察する準備
 
-Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。ProcInSh の Space でプロセスの親子関係、ソケットの接続先、読み書きの量を記録します。ページの URL とメッセージ名を確認するために Firefox Profiler の記録も取ります。
+Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。
+ProcInSh の Space でプロセスの親子関係、ソケットの接続先、読み書きの量を記録します。
+ページの URL とメッセージ名を確認するために Firefox Profiler の記録も取ります。
 
-Space を操作する Google Chrome はホストで動かします。こうすると、ゲストのプロセス一覧に計測用の Google Chrome が混ざりません。
+Space を操作する Google Chrome はホストで動かします。
+こうすると、ゲストのプロセス一覧に計測用の Google Chrome が混ざりません。
 
 ```text
 ホスト                                     KVM ゲスト（Ubuntu 26.04）
@@ -110,11 +127,13 @@ Space を操作する Google Chrome はホストで動かします。こうす�
   record.py     → 127.0.0.1:22425 ─ SSH ──→ capture.py → Firefox を操作
 ```
 
-以下のスクリプトはホストの同じディレクトリに保存し、そこから実行します。ゲストでコマンドを実行するときは `./exec_on_guest.sh` を使います。
+以下のスクリプトはホストの同じディレクトリに保存し、そこから実行します。
+ゲストでコマンドを実行するときは `./exec_on_guest.sh` を使います。
 
 ### Ubuntu 26.04 のホストを準備する
 
-KVM が有効な x86-64 マシンで実験します。ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておきます。
+KVM が有効な x86-64 マシンで実験します。
+ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておきます。
 
 ```sh
 sudo apt update
@@ -126,7 +145,9 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils \
 
 ### Ubuntu 26.04 の仮想マシンを起動する（create_vm.sh と exec_on_guest.sh）
 
-`create_vm.sh` は Ubuntu のクラウドイメージから仮想ディスクを作り、SSH 公開鍵を cloud-init に渡します。`work/firefox-vm` に `guest.qcow2`、`key`、`vm.pid` のいずれかが残っていると処理を停止します。`base.img` があれば再利用します。
+`create_vm.sh` は Ubuntu のクラウドイメージから仮想ディスクを作り、SSH 公開鍵を cloud-init に渡します。
+`work/firefox-vm` に `guest.qcow2`、`key`、`vm.pid` のいずれかが残っていると処理を停止します。
+`base.img` があれば再利用します。
 
 ```sh
 #!/bin/bash
@@ -167,7 +188,8 @@ done
 echo "VM launched. SSH is ready."
 ```
 
-ホストの 22425 番ポートをゲストの SSH ポートに転送しています。次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを確認できます。
+ホストの 22425 番ポートをゲストの SSH ポートに転送しています。
+次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを確認できます。
 
 ```sh
 #!/bin/bash
@@ -183,7 +205,8 @@ chmod +x exec_on_guest.sh
 bash create_vm.sh
 ```
 
-起動ログは `work/firefox-vm/console.log` に出力されます。今回使ったイメージは Ubuntu 26.04.1 LTS です。
+起動ログは `work/firefox-vm/console.log` に出力されます。
+今回使ったイメージは Ubuntu 26.04.1 LTS です。
 
 ### ゲストに ProcInSh と Firefox を入れる（install.sh）
 
@@ -225,7 +248,8 @@ bash install.sh
 
 ### Xvfb と ProcInSh を起動する（space.sh）
 
-`space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストの 9425 番ポートをゲストに転送します。ProcInSh はアクセス先のホスト名とポートを確認するので、転送元と転送先をどちらも `127.0.0.1:9425` にします。
+`space.sh` で仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストの 9425 番ポートをゲストに転送します。
+ProcInSh はアクセス先のホスト名とポートを確認するので、転送元と転送先をどちらも `127.0.0.1:9425` にします。
 
 ```sh
 #!/bin/bash
@@ -249,9 +273,13 @@ bash space.sh
 
 ### Firefox で動画を再生し、通信を記録する（capture.py）
 
-Snap 版の Firefox と Python から同じファイルを読めるように、一時プロファイルをゲストの `~/run` の下に作ります。Firefox の起動時に `ipcmessages` を有効にして IPC を記録します。
+Snap 版の Firefox と Python から同じファイルを読めるように、一時プロファイルをゲストの `~/run` の下に作ります。
+Firefox の起動時に `ipcmessages` を有効にして IPC を記録します。
 
-空白のタブで 4 秒待ってから YouTube を開きます。一時プロファイルで自動再生を制限し、URL を開くよう指示してから 6 秒経過したら、停止中のプレーヤーの再生ボタンを押します。約 0.5 秒ごとにページの URL とタイトル、広告の有無、再生位置、フレーム数を記録します。記録開始から約 100 秒後に Firefox Profiler の記録を JSON に保存します。
+空白のタブで 4 秒待ってから YouTube を開きます。
+一時プロファイルで自動再生を制限し、URL を開くよう指示してから 6 秒経過したら、停止中のプレーヤーの再生ボタンを押します。
+約 0.5 秒ごとにページの URL とタイトル、広告の有無、再生位置、フレーム数を記録します。
+記録開始から約 100 秒後に Firefox Profiler の記録を JSON に保存します。
 
 ```python
 # capture.py
@@ -315,7 +343,8 @@ with tempfile.TemporaryDirectory(dir=run) as profile:
 
 ### ホストから二つの記録を開始する（record.py）
 
-ホストで Space の録画が始まったことを確認してから、ゲストで `capture.py` を実行して Firefox を起動します。録画が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報が保存されます。
+ホストで Space の録画が始まったことを確認してから、ゲストで `capture.py` を実行して Firefox を起動します。
+録画が終わると、ホストの `work/run` に Space の記録、Firefox のプロファイル、計測時刻とページの情報が保存されます。
 
 ```python
 # record.py
@@ -346,7 +375,8 @@ for name in ["state.json", "profile.json"]:
         subprocess.run(["./exec_on_guest.sh", "cat run/" + name], stdout=out, check=True)
 ```
 
-ホストで `record.sh` を実行すると、Python の仮想環境に Playwright をインストールして `record.py` を起動します。前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておきます。
+ホストで `record.sh` を実行すると、Python の仮想環境に Playwright をインストールして `record.py` を起動します。
+前回の記録がある場合は、ホストの `work/run` を別の名前に変更しておきます。
 
 ```sh
 #!/bin/bash
@@ -365,9 +395,13 @@ chmod +x record.sh
 
 ### Space の録画からプロセスと通信相手を調べる（analyze.py）
 
-`space.json` には、プロセスやソケットの状態を記録した `snapshot` と、一定時間の読み書きなどを記録した `activity` があります。動画の再生位置とフレーム数が増えたところで、`RDD Process` と直接つながっている `Isolated Web Co` を探します。次に、PID と開始時刻が同じプロセスを起動直後までさかのぼって調べます。
+`space.json` には、プロセスやソケットの状態を記録した `snapshot` と、一定時間の読み書きなどを記録した `activity` があります。
+動画の再生位置とフレーム数が増えたところで、`RDD Process` と直接つながっている `Isolated Web Co` を探します。
+次に、PID と開始時刻が同じプロセスを起動直後までさかのぼって調べます。
 
-ソケットは `fd_relations` のうち、接続相手が候補にとどまるものや共有されているものを除きます。通信量は、直前のスナップショットで見つけたソケットと `activity` の `ipc` にある読み書きの記録を、プロセスとソケットの識別情報で照合して集計します。スナップショットの間に開いて閉じた接続は、この方法では拾えません。
+ソケットは `fd_relations` のうち、接続相手が候補にとどまるものや共有されているものを除きます。
+通信量は、直前のスナップショットで見つけたソケットと `activity` の `ipc` にある読み書きの記録を、プロセスとソケットの識別情報で照合して集計します。
+スナップショットの間に開いて閉じた接続は、この方法では拾えません。
 
 ```python
 # analyze.py
@@ -485,7 +519,9 @@ with (run / "space.tsv").open("w") as out:
 
 ### 各場面の画像を撮る（screenshot.py）
 
-Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。冒頭の画像は録画開始から 50 秒後に、ほかの画像は各場面のスナップショットの 50 ミリ秒後に撮ります。各場面の時刻と PID は `targets.json` から読み取ります。
+Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。
+冒頭の画像は録画開始から 50 秒後に、ほかの画像は各場面のスナップショットの 50 ミリ秒後に撮ります。
+各場面の時刻と PID は `targets.json` から読み取ります。
 
 ```python
 # screenshot.py
@@ -521,7 +557,9 @@ with sync_playwright() as api:
     browser.close()
 ```
 
-ホストで以下のコマンドを実行します。プロセス数と接続相手は `work/run/space.tsv` に、通信量は `work/run/activity.tsv` に保存されます。画像も同じディレクトリに保存されます。
+ホストで以下のコマンドを実行します。
+プロセス数と接続相手は `work/run/space.tsv` に、通信量は `work/run/activity.tsv` に保存されます。
+画像も同じディレクトリに保存されます。
 
 ```sh
 python3 analyze.py
@@ -530,11 +568,14 @@ work/env/bin/python screenshot.py
 
 ### 補足　Firefox Profiler でページとメッセージ名を確認する
 
-必要に応じて [profiler.py](profiler.py) を保存し、ホストで `python3 profiler.py` を実行します。対象の URL を担当した PID を表示し、送受信の PID、メッセージ名、通し番号が一対一で対応した通信を `work/run/ipc.tsv` に出力します。
+必要に応じて [profiler.py](profiler.py) を保存し、ホストで `python3 profiler.py` を実行します。
+対象の URL を担当した PID を表示し、送受信の PID、メッセージ名、通し番号が一対一で対応した通信を `work/run/ipc.tsv` に出力します。
 
 ### 実験が終わったら VM を削除する（destroy_vm.sh）
 
-スクリーンショットを撮り終えたら、ホストで `bash destroy_vm.sh` を実行します。ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから仮想ディスクと SSH 鍵を削除します。次回使う Ubuntu のイメージ `base.img` と、ホストの `work/run` にある記録や画像は残ります。
+スクリーンショットを撮り終えたら、ホストで `bash destroy_vm.sh` を実行します。
+ゲストをシャットダウンし、QEMU が PID ファイルを消すのを待ってから仮想ディスクと SSH 鍵を削除します。
+次回使う Ubuntu のイメージ `base.img` と、ホストの `work/run` にある記録や画像は残ります。
 
 ```sh
 #!/bin/bash
