@@ -7,31 +7,16 @@ Google Chrome のプロセス構成は [Inside look at modern web browser (part 
 
 [^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。自分はこの動画が好きなので実験のアクセス先によく使います。
 
-## YouTube を開いたときの Firefox のプロセス
-
 [ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
 下の画像は、ProcInSh の Space で録画を開始してから 50 秒後の様子です。
 一本の柱が Linux の一つのプロセスを表しています。
+Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 13 個のプロセスが動いていました。
 
 ![録画開始から 50 秒後の Firefox のプロセス群](content.png)
 
-Firefox 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 13 個のプロセスが動いていました。
-[Firefox のプロセスモデル](https://source.firefox.dev/docs/dom/ipc/process_model.html) をもとに表には主なプロセスの役割をまとめました。
-
-| Space での表示 | 主な役割 |
-| --- | --- |
-| firefox（本体） | ブラウザの画面を管理し、ページの読み込み先を選ぶ |
-| Web Content | Web ページの文書や JavaScript を扱う |
-| Isolated Web Co | 特定のサイトの文書をほかのサイトから分けて扱う |
-| WebExtensions | 拡張機能のバックグラウンドページなどを動かす |
-| RDD（Remote Data Decoder）Process | 動画などのメディアデータをデコードする |
-| Utility Process | 処理ごとに必要な権限を絞って補助的な仕事を引き受ける |
-
 ## Firefox を起動してから YouTube の動画を再生するまで
 
-YouTube を開くと、動画を再生するためのプロセスが新しく起動するのでしょうか。ProcInSh の Space で録画を巻き戻して見てみます。
-
-柱を選ぶと白枠が付き、右側にプロセス名やプロセス番号（PID）、起動時の引数が表示されます。時刻は録画開始からの経過時間です。
+ここからは Firefox を起動してから YouTube の動画を再生するまでをより詳細に調べます。
 
 ### Firefox を起動する
 
