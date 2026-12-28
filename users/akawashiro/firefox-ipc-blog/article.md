@@ -35,13 +35,17 @@ Firefox 本体からプロセスの親子関係をたどると、タブを一つ
 左奥を見ると、動画などをデコードする `RDD Process`（Remote Data Decoder Process、PID 18669）もあります。
 YouTube を開く前から動いています。
 
+このうち、白枠の `Web Content`（**PID 18775**）を追いかけてみます。
+
 ### YouTube を開く
 
 ![約 7.5 秒後、Firefox 本体を選択した様子](navigation.png)
 
 約 6.8 秒後に、空白のタブで冒頭の URL を開くように指示しました。
-直後の Space の記録を調べると、Firefox 本体に `142.251.154.4:443` への TCP 接続がありました。
+直後の Space の記録を調べると、Firefox 本体に `142.251.154.4:443`[^google-ip] への TCP 接続がありました。
 この記録に残っているのは接続先の IP アドレスとポート番号で、URL は含まれません。
+
+[^google-ip]: [ARIN の登録情報](https://rdap.arin.net/registry/ip/142.251.154.4)によると、`142.251.154.4` を含むアドレス範囲 `142.250.0.0/15` は Google LLC に割り当てられています。
 
 同じ時点で、先ほどの PID 18775 を検索してみます。
 
