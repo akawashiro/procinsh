@@ -118,15 +118,7 @@ YouTube を開く前からいた二つのプロセスが、ページを開いた
 Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。
 ProcInSh の Space でプロセスの親子関係、ソケットの接続先、読み書きの量を記録します。
 ページの URL とメッセージ名を確認するために Firefox Profiler の記録も取ります。
-
 Space を操作する Google Chrome はホストで動かします。
-こうすると、ゲストのプロセス一覧に計測用の Google Chrome が混ざりません。
-
-```text
-ホスト                                     KVM ゲスト（Ubuntu 26.04）
-  Google Chrome → 127.0.0.1:9425 ── SSH ──→ ProcInSh → Firefox のプロセスを観察
-  record.py     → 127.0.0.1:22425 ─ SSH ──→ capture.py → Firefox を操作
-```
 
 以下のスクリプトはホストの同じディレクトリに保存し、そこから実行します。
 ゲストでコマンドを実行するときは `./exec_on_guest.sh` を使います。
