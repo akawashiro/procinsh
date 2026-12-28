@@ -22,13 +22,17 @@ Firefox 本体からプロセスの親子関係をたどると、タブを一つ
 
 ![約 0.8 秒後。python の隣に現れた firefox](startup.png)
 
-中央に `firefox`（PID 18476）の柱が一本あります。左隣の `python` は Firefox を起動したプロセスです。右側の起動引数の末尾に、最初に開くページの URL として `about:blank` が見えます。
+中央に `firefox`（PID 18476）の柱が一本あります。
+左隣の `python` は Firefox を起動したプロセスです。
+右側の起動引数の末尾に、最初に開くページの URL として `about:blank` が見えます。
 
 ### まだ空白のタブしか開いていないとき
 
 ![約 5.3 秒後。白枠の Web Content は PID 18775。左奥には RDD Process がある](empty-tab.png)
 
-`Web Content` という名前の柱がすでに 4 本あります。左奥を見ると、動画などをデコードする `RDD Process`（PID 18669）もあります。YouTube を開く前から動いています。
+`Web Content` という名前の柱がすでに 4 本あります。
+左奥を見ると、動画などをデコードする `RDD Process`（Remote Data Decoder Process、PID 18669）もあります。
+YouTube を開く前から動いています。
 
 このうち、白枠の `Web Content`（**PID 18775**）を追いかけてみます。
 
