@@ -29,111 +29,91 @@ Firefox 本体からプロセスの親子関係をたどると、タブを一つ
 
 ## Firefox を起動してから YouTube の動画を再生するまで
 
-タブを一つしか開いていないのに、これだけのプロセスが何をしているのでしょうか。Firefox を起動するところから順に見てみます。
+YouTube を開くと、動画を再生するためのプロセスが新しく起動するのでしょうか。ProcInSh の Space で録画を巻き戻して見てみます。
 
-ここからは、冒頭とは別に、動画を再生するところまで録画したときの様子です。画像の白枠が注目しているプロセスです。右側に表示されるプロセス番号（PID）を手がかりに、Firefox Profiler で記録したプロセス間通信（IPC）と照らし合わせます。時刻はすべて Space の録画開始からの経過時間です。
+ここからは冒頭とは別に、動画を再生するところまで録画したときの様子です。柱を選ぶと白枠が付き、右側にプロセス名やプロセス番号（PID）、起動時の引数が表示されます。時刻は録画開始からの経過時間です。
 
 ### Firefox を起動する
 
-![録画開始から約 0.8 秒後。Firefox 本体の PID は 18476](startup.png)
+![約 0.8 秒後。python の隣に現れた firefox](startup.png)
 
-中央の白枠の柱が Firefox 本体（PID 18476）です。左隣の `python` は、実験のために Firefox を起動したプロセスです。右側の起動引数の末尾に、最初に開くページの URL として `about:blank` が見えます。
+中央に `firefox`（PID 18476）の柱が一本あります。左隣の `python` は Firefox を起動したプロセスです。右側の起動引数の末尾に、最初に開くページの URL として `about:blank` が見えます。
 
-このあと Firefox 本体が子プロセスの準備を始めます。例えば、1.589 秒に本体が拡張機能を担当する `WebExtensions`（PID 18661）に描画の初期化を指示する `InitRendering` を送り、その直後に `SetProcessSandbox` を送っています。拡張機能は Web ページと同じように HTML や JavaScript を使いますが、拡張機能専用の API も使えるため、通常の Web ページとはプロセスが分かれています。[WebExtensions の役割](https://source.firefox.dev/docs/dom/ipc/process_model.html#webextensions)・[PContent の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)
+Space の録画から、Firefox 本体とその子孫を数えてみました。録画開始から 0.8 秒の時点では本体だけですが、1.9 秒で 5 個、3.1 秒で 11 個になりました。
 
-### 空白のタブを表示する
+### まだ空白のタブしか開いていないとき
 
-![約 5.3 秒後。空白のタブを担当する Web Content と周囲のプロセス](empty-tab.png)
+![約 5.3 秒後。白枠の Web Content は PID 18775。左奥には RDD Process がある](empty-tab.png)
 
-まだ YouTube を開いていませんが、すでに `Web Content` という名前の柱が何本もあります。左奥には動画のデコードに使う `RDD Process` も見えます。
+`Web Content` という名前の柱がすでに 4 本あります。左奥を見ると、動画などをデコードする `RDD Process`（PID 18669）もあります。YouTube を開く前から動いています。
 
-白枠の `Web Content`（PID 18711）が空白のタブを担当しています。Firefox Profiler でこのプロセスが扱った文書を調べると、`about:blank` が見つかりました。
+このうち、白枠の `Web Content`（**PID 18775**）を追いかけてみます。
 
-空白のタブでも、表示のためのやり取りがあります。1.804 秒に本体からこのプロセスに `InitRendering` が送られ、1.853 秒には逆向きに `SetDisplayList` が送られました。ディスプレイリストは、何をどこに描くかを表すデータです。[PBrowser の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PBrowser.ipdl)・[PWebRenderBridge の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl)
+### YouTube を開く
 
-### YouTube の URL を開く
+![約 7.5 秒後。Firefox 本体を選択したところ](navigation.png)
 
-![約 6.9 秒後。YouTube を開くよう指示した直後の Firefox 本体](navigation.png)
+約 6.8 秒後に、空白のタブで冒頭の URL を開くように指示しました。直後の Space の記録を調べると、Firefox 本体に `142.251.154.4:443` への TCP 接続がありました。この記録に残っているのは接続先の IP アドレスとポート番号で、URL は含まれません。
 
-6.845 秒に、空白のタブで冒頭の URL を開くように指示しました。Firefox 本体のネットワークの記録を見ると、6.846 秒に `www.youtube.com/watch?v=MGt25mv4-2Q` への GET リクエストの開始が記録されています。応答のステータスコードは 200 でした。
+同じ時点で、先ほどの PID 18775 を検索してみます。
 
-一方、Firefox 本体が URL を読み込むように指示した相手は、先ほどの空白のタブです。6.850 秒に本体から PID 18711 に `LoadURI` が送られ、6.862 秒には PID 18711 から本体に、文書を読み込むための通信路の作成を依頼する `PDocumentChannelConstructor` が送られています。[DocumentChannel の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/PDocumentChannel.ipdl)
+![約 7.5 秒後。PID 18775 の表示が Isolated Web Co に変わった](handoff.png)
 
-このまま PID 18711 が YouTube のページを表示するのでしょうか。
+右側の名前が `Web Content` から `Isolated Web Co` に変わっています。空白のタブを開いていたときと比べると、PID もプロセスの開始時刻も変わっていません。プロセスの数も 11 個のままです。
 
-### ページの読み込みを別のプロセスに引き継ぐ
+この名前だけでは担当するページを特定できないので、Firefox Profiler の記録で補いました。PID 18775 が扱った文書の URL は、冒頭の YouTube の URL と一致しました。
 
-![約 7.5 秒後。YouTube を担当する Isolated Web Co の手前に Web Content が見える](handoff.png)
+### ページを担当するプロセスの通信相手が増える
 
-Firefox Profiler で YouTube の URL を検索すると、この文書を担当していたのは白枠の `Isolated Web Co`（PID 18775）でした。手前にはまだ `Web Content` の柱が見えます。
+![約 8.6 秒後。引き続き PID 18775 を選択したところ](render.png)
 
-どこで担当が替わったのか、三つのプロセスの間で送られたメッセージを送信時刻順に並べてみます。図の時刻の単位はミリ秒です。
+二枚の画像を見比べても、白枠の柱の周りは線が多くて、どことつながったのか見分けるのが大変です。そこで [Space の録画から抜き出した接続の一覧](space.tsv)で、PID 18775 とほかの Firefox のプロセスをつなぐ Unix ドメインソケット（`UNIX STREAM`）に絞ってみます。
+
+| 録画開始から | PID 18775 の名前 | 接続相手 |
+| ---: | --- | --- |
+| 5.2 秒 | Web Content | firefox |
+| 7.4 秒 | Isolated Web Co | firefox |
+| 8.6 秒 | Isolated Web Co | firefox、RDD Process、Utility Process |
+
+8.6 秒の時点で接続相手が二つ増えました。ここでプロセスの親子関係と通信相手を比べてみます。
 
 ```mermaid
-sequenceDiagram
-    participant A as 空白タブ側 18711
-    participant P as Firefox 本体 18476
-    participant B as YouTube 側 18775
-    P->>A: 6850.273 LoadURI
-    A->>P: 6861.839 PDocumentChannelConstructor
-    P->>B: 6994.416 ResumeLoad
-    P->>A: 6994.467 DisconnectChildListeners
-    P->>B: 6994.963 CrossProcessRedirect
-    B-->>P: 7000.165 CrossProcessRedirect の返信
-    P->>B: 7000.540 OnTransportAndData
-    B->>P: 7001.056 SetDisplayList
+flowchart TD
+    F["firefox 18476"] --> S["forkserver 18649"]
+    S --> R["RDD Process 18669"]
+    S --> C["Isolated Web Co 18775"]
+    S --> U["Utility Process 18758"]
+    C -.- R
+    C -.- U
+    C -.- F
 ```
 
-URL を指定してから約 150 ミリ秒後、Firefox 本体は YouTube 側に `ResumeLoad` を送り、読み込みの再開を指示しています。続いて空白タブ側に `DisconnectChildListeners` を送り、通知の受け取りをやめさせます。
+実線の矢印は親から子へ、点線は PID 18775 のソケットの接続先を表しています。関係するプロセスだけを載せました。
 
-次の `CrossProcessRedirect` を受け取った YouTube 側は、Firefox 本体にある通信路に接続します。こうして、文書の読み込みを続けながらデータの渡し先を切り替えられます。[Firefox のプロセス選択](https://source.firefox.dev/docs/dom/ipc/process_model.html#content-process)・[DocumentLoadListener の実装](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/ipc/DocumentLoadListener.cpp#L2239-L2306)・[PContent の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/ipc/PContent.ipdl)
-
-### YouTube のページを描画する
-
-![約 8.6 秒後。HTTP のデータを受け取り、描画内容を送る PID 18775](render.png)
-
-先ほどと同じ PID 18775 に注目します。図の最後の二行を見ると、メッセージの向きが入れ替わっています。
-
-7.001 秒ごろ、本体から YouTube 側に HTTP で受け取ったデータを渡す `OnTransportAndData` が届きます。続いて YouTube 側から本体に、空白のタブでも見かけた `SetDisplayList` が送られます。引き継ぎから上の画像の時点までに、YouTube 側はこのメッセージを 6 回送っていました。[OnTransportAndData の定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/netwerk/protocol/http/PHttpBackgroundChannel.ipdl)・[SetDisplayList の定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/gfx/layers/ipc/PWebRenderBridge.ipdl)
-
-この記録にはディスプレイリストの中身までは含まれません。例えば、何回目の描画で再生ボタンが表示されたかはわかりません。
+PID 18775 と、新しくつながった `RDD Process`、`Utility Process` の親は、いずれも `forkserver` です。兄弟同士で直接通信できるようになっています。
 
 ### 動画を再生する
 
-![約 15.3 秒後。再生中の RDD Process と右奥の Utility Process](playback.png)
+![約 15.3 秒後。動画の再生中に RDD Process を選択したところ](playback.png)
 
-今度は、空白のタブを表示していたときから動いていた `RDD Process`（PID 18669）に注目します。Firefox は動画などのデコーダーを専用のサンドボックスで動かし、デコーダーにバグがあったときの影響を限定しています。[Firefox のデコーダープロセス](https://source.firefox.dev/docs/dom/ipc/process_model.html#data-decoder-rdd-process)
+再生ボタンを押す前にも通信はありました。録画開始から 8.9 秒の時点で集計された 1 秒間に、PID 18775 は RDD につながるソケットに 10,488 バイト書き込み、6,016 バイト読み込んでいます。
 
-再生ボタンを押す前に、すでに YouTube 側から RDD にデコードの依頼が届いていました。以下は二つのプロセスが直接やり取りしたメッセージの抜粋です。
+再生ボタンを押すと、録画開始から 14.3 秒の時点で動画の再生位置が 1 秒まで進みました。[Space の読み書きの記録](activity.tsv)から、再生中の 15.9 秒の時点で集計された約 1 秒間の通信量を抜き出しました。読み書きの方向は PID 18775 から見たものです。
 
-| 送信時刻 | 送信元 → 受信先 | メッセージ |
-| ---: | --- | --- |
-| 8.375 秒 | YouTube 側 → RDD | `Init`（初期化の依頼） |
-| 8.376 秒 | RDD → YouTube 側 | `Reply_Init` |
-| 8.377 秒 | YouTube 側 → RDD | `Decode`（圧縮データのデコードの依頼） |
-| 8.378 秒 | RDD → YouTube 側 | `Reply_Decode` |
+| 通信相手 | 書き込んだバイト数 | 読み込んだバイト数 |
+| --- | ---: | ---: |
+| RDD Process（PID 18669） | 14,040 | 8,400 |
+| Utility Process（PID 18758） | 15,400 | 14,600 |
 
-デコードの依頼があった時点で動画はもう再生されているのでしょうか。YouTube のプレーヤーの `video` 要素から、再生位置とフレーム数も調べてみました。
+どちらの相手とも双方向に通信しています。このバイト数だけでは、何を依頼したかまではわかりません。補足として Firefox Profiler の[記録の抜粋](excerpt.tsv)を見ると、再生中に PID 18775 から両方のプロセスにデコードを依頼する [`Decode`](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84) が送られていました。
 
-| 録画開始から | 再生位置 | フレーム数 |
-| ---: | ---: | ---: |
-| 13.137 秒 | 0 秒 | 0 |
-| 13.774 秒 | 0.563 秒 | 17 |
-| 14.277 秒 | 1.044 秒 | 32 |
-
-再生ボタンを押す直前の 13.137 秒には、再生位置もフレーム数も 0 でした。ボタンを押したあとは再生位置が進み、フレーム数も増えています。
-
-再生中の 15.233 秒には、YouTube 側から RDD と、画像の右奥にある `Utility Process`（PID 18758）の両方に `Decode` が送られ、両方から返信がありました。映像と音声をそれぞれどのプロセスが処理したかは、メッセージ名だけでは区別できません。[PRemoteDecoder の通信定義](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_162_0_2_RELEASE/dom/media/ipc/PRemoteDecoder.ipdl#L60-L84)
-
-一つのタブで動画を再生するまでに、ページの読み込みを始めたプロセスから、文書を受け取って描画するプロセスに担当が替わりました。さらに、動画のデコードを依頼するときには、ページを担当するプロセスが Firefox 本体を経由せずに別のプロセスと直接通信していました。
-
-[本文で取り上げた通信の記録（TSV）](excerpt.tsv)には、送信時刻と受信時刻をミリ秒単位で載せています。
+最初に気になっていた `RDD Process` は、空白のタブを表示しているときも動画を再生しているときも同じ PID 18669 でした。YouTube を開く前からいた二つのプロセスが、ページを開いたあとにソケットでつながり、動画の再生中にはそのソケットを使ってやり取りしていました。
 
 ## 付録　実験環境と録画方法
 
 ### Firefox のプロセスを観察する準備
 
-Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。Space でプロセスの親子関係を、Firefox Profiler でプロセス間通信（IPC）を記録します。Linux のプロセス番号（PID）を使って二つの記録を照合します。
+Ubuntu 26.04.1 の KVM ゲストで Firefox 162.0.2 と ProcInSh を動かしました。ProcInSh の Space でプロセスの親子関係、ソケットの接続先、読み書きの量を記録します。ページの URL とメッセージ名を確認するために Firefox Profiler の記録も取ります。
 
 Space を操作する Google Chrome はホストで動かします。こうすると、ゲストのプロセス一覧に計測用の Google Chrome が混ざりません。
 
@@ -396,17 +376,16 @@ chmod +x record.sh
 ./record.sh
 ```
 
-Space で記録を再生して Firefox 本体の PID を検索すると、Firefox の起動から YouTube を開くまでのネットワーク通信を追えます。
+### Space の録画からプロセスと通信相手を調べる（analyze.py）
 
-### 通信を照合し、場面ごとの PID と時刻を調べる（analyze.py）
+`space.json` には、プロセスやソケットの状態を記録した `snapshot` と、一定時間の読み書きなどを記録した `activity` があります。動画の再生位置とフレーム数が増えたところで、`RDD Process` と直接つながっている `Isolated Web Co` を探します。次に、PID と開始時刻が同じプロセスを起動直後までさかのぼって調べます。
 
-Firefox Profiler の各プロセスの開始時刻にマーカーの時刻を足し、Space の録画開始からの経過時間にそろえます。送信元と受信先の PID、メッセージ名、通し番号を照合し、送信と受信が一件ずつ対応した通信を残します。空白タブの候補は、URL を指定した後に本体から `LoadURI` を受け取ったプロセスに絞ります。
+ソケットは `fd_relations` のうち、接続相手が候補にとどまるものや共有されているものを除きます。通信量は、直前のスナップショットで見つけたソケットと `activity` の `ipc` にある読み書きの記録を、プロセスとソケットの識別情報で照合して集計します。スナップショットの間に開いて閉じた接続は、この方法では拾えません。
 
 ```python
 # analyze.py
 import json
 from datetime import datetime
-from collections import defaultdict
 from pathlib import Path
 
 run = Path("work/run")
@@ -419,49 +398,6 @@ navigate = start / 1e6 - origin
 if not 0 <= navigate < end / 1e6 - origin <= space["duration_ms"]:
     raise ValueError("Recording too short")
 print("Navigate (ms)", navigate)
-pages = defaultdict(set)
-pairs = defaultdict(lambda: {"sending": [], "receiving": []})
-profiles = [json.loads((run / "profile.json").read_bytes())]
-while profiles:
-    p = profiles.pop()
-    profiles.extend(p["processes"])
-    pid = p["threads"][0]["pid"]
-    for page in p.get("pages", []):
-        if page.get("embedderInnerWindowID") == 0:
-            pages[page["url"]].add(pid)
-
-    for thread in p["threads"]:
-        table = thread["markers"]
-        cols = table["schema"]
-        for row in table["data"]:
-            m = row[cols["data"]] if len(row) > cols["data"] else None
-            if m and m.get("type") == "Network" and m.get("URI") == state["url"]:
-                offset = p["meta"]["startTime"] - origin
-                print(pid, m["status"], m.get("requestMethod"), m.get("responseStatus"),
-                      offset + m["startTime"], offset + m["endTime"])
-            if not m or m.get("type") != "IPC" or m["phase"] != "endpoint":
-                continue
-            t = (p["meta"]["startTime"] - origin) + row[cols["startTime"]]
-            if 0 <= t <= end / 1e6 - origin and pid != m["otherPid"]:
-                direction = m["direction"]
-                a, b = pid, m["otherPid"]
-                if direction == "receiving":
-                    a, b = b, a
-                pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
-
-events = []
-for key, times in pairs.items():
-    sent, received = times["sending"], times["receiving"]
-    if len(sent) == len(received) == 1:
-        events.append((sent[0], received[0], *key))
-with (run / "ipc.tsv").open("w") as out:
-    print("sent_ms\treceived_ms\tsender_pid\treceiver_pid\tmethod\tsequence", file=out)
-    for t, u, a, b, name, seq in sorted(events):
-        print(f"{t:.3f}", f"{u:.3f}", a, b, name, seq, sep="\t", file=out)
-
-content, = pages[state["url"]]
-blank, = {b for t, _, a, b, name, _ in events if t >= navigate and a == parent
-          and name == "PContent::Msg_LoadURI" and b in pages["about:blank"]}
 samples = [s for s in state["samples"] if s["url"] == state["url"] and s["title"] == state["title"]
            and s.get("ad") is False and s.get("paused") is False]
 playing = next((b for a, b in zip(samples, samples[1:])
@@ -471,40 +407,94 @@ if playing is None:
 print("Playback", playing["time"] - origin, playing["position"], playing["frames"])
 snapshots = [e for e in space["events"] if e["type"] == "snapshot"]
 
-def scene(pid, at):
-    for snap in snapshots:
-        if snap["at_ms"] < at:
+def processes(snap):
+    ps = snap["data"]["processes"]
+    tree = [p for p in ps if p["identity"]["pid"] == parent]
+    for p in tree:
+        tree.extend(c for c in ps if c["parent_id"] == p["identity"])
+    return {p["identity"]["pid"]: p for p in tree}
+
+def streams(snap, ps):
+    for r in snap["data"]["fd_relations"]:
+        if r["label"] != "UNIX STREAM" or not r["peer"] or r["candidate"] or r["shared"]:
             continue
-        for proc in snap["data"]["processes"]:
-            if proc["identity"]["pid"] == pid:
-                return [pid, snap["at_ms"] + 50]
-    raise ValueError((pid, at))
+        a, b = r["endpoint"], r["peer"]
+        for x, y in ((a, b), (b, a)):
+            i, j = x["process_id"]["pid"], y["process_id"]["pid"]
+            if (i != j and x["process_id"] == ps.get(i, {}).get("identity")
+                    and y["process_id"] == ps.get(j, {}).get("identity")):
+                yield i, j, x["resource"]
 
-def first(sender, name, after=0, receiver=None):
-    return min(e for e in events if e[2] == sender and e[4] == name
-               and e[0] >= after and (receiver is None or e[3] == receiver))
+def scene(pid, snap):
+    return [pid, snap["at_ms"] + 50]
 
-load = first(parent, "PContent::Msg_LoadURI", navigate, blank)
-resume = first(parent, "PBrowser::Msg_ResumeLoad", navigate, content)
-draw = first(content, "PWebRenderBridge::Msg_SetDisplayList", resume[0], parent)
-rdd, = {p["identity"]["pid"] for s in snapshots for p in s["data"]["processes"]
-        if p["name"] == "RDD Process"}
-decode = first(content, "PRemoteDecoder::Msg_Decode", navigate, rdd)
-targets = {
-    "startup": scene(parent, 0),
-    "empty-tab": scene(blank, navigate - 2000),
-    "navigation": [parent, load[0] + 50],
-    "handoff": scene(content, resume[0]),
-    "render": scene(content, draw[0] + 1500),
-    "playback": scene(decode[3], playing["time"] - origin),
-}
-print(targets)
+startup = next(s for s in snapshots if parent in processes(s))
+before = next(s for s in snapshots if navigate - 2000 <= s["at_ms"] < navigate)
+playing_at = playing["time"] - origin
+playback = next(s for s in snapshots if s["at_ms"] >= playing_at)
+ps = processes(playback)
+pairs = {(i, j) for i, j, _ in streams(playback, ps)
+         if ps[i]["name"] == "Isolated Web Co" and ps[j]["name"] == "RDD Process"}
+if len(pairs) != 1:
+    raise ValueError(f"Expected one content/RDD pair, found {pairs}")
+content, rdd = pairs.pop()
+targets = {"startup": scene(parent, startup), "playback": scene(rdd, playback)}
+identity = ps[content]["identity"]
+if processes(before).get(content, {}).get("identity") == identity:
+    targets["empty-tab"] = scene(content, before)
+else:
+    targets["empty-tab"] = scene(parent, before)
+
+with (run / "activity.tsv").open("w") as out:
+    print("ms", "window_ms", "pid", "peer", "write_bytes", "read_bytes", sep="\t", file=out)
+    links = {}
+    for e in space["events"]:
+        if e["type"] == "snapshot":
+            ps = processes(e)
+            links = {}
+            for i, j, resource in streams(e, ps):
+                if i == content and ps[i]["identity"] == identity:
+                    if ps[j]["name"] in ("RDD Process", "Utility Process"):
+                        links.setdefault(j, []).append(resource)
+        elif e["type"] == "activity":
+            for peer, resources in links.items():
+                rows = [r for r in e["data"].get("ipc", [])
+                        if r["process_id"] == identity and r["resource"] in resources]
+                if rows:
+                    print(round(e["at_ms"]), e["data"]["window_ms"], content, peer,
+                          sum(r["bytes"] for r in rows if r["write"]),
+                          sum(r["bytes"] for r in rows if not r["write"]), sep="\t", file=out)
+
+with (run / "space.tsv").open("w") as out:
+    print("ms", "processes", "pid", "name", "stream_peers", "tcp_443", sep="\t", file=out)
+    for snap in snapshots:
+        ps = processes(snap)
+        if not ps:
+            continue
+        t = snap["at_ms"]
+        current = ps.get(content, {})
+        same = current.get("identity") == identity
+        peers = sorted({j for i, j, _ in streams(snap, ps) if same and i == content})
+        remote = {sock["remote"]["ip"] for r in snap["data"]["fd_relations"]
+                  if r["endpoint"]["process_id"] == ps[parent]["identity"]
+                  and (sock := r["socket"]) and sock["protocol"]["kind"] == "tcp"
+                  and (sock["state"] or {}).get("kind") == "established"
+                  and (sock["remote"] or {}).get("port") == 443}
+        print(round(t), len(ps), content if same else "-", current["name"] if same else "-",
+              ",".join(map(str, peers)) or "-", ",".join(sorted(remote)) or "-", sep="\t", file=out)
+        if t >= navigate:
+            targets.setdefault("navigation", scene(parent, snap))
+            if same and current["name"] == "Isolated Web Co":
+                targets.setdefault("handoff", scene(content, snap))
+            if rdd in peers:
+                targets.setdefault("render", scene(content, snap))
+
 (run / "targets.json").write_text(json.dumps(targets, indent=2))
 ```
 
 ### 各場面の画像を撮る（screenshot.py）
 
-Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。画像は各場面の前後でプロセスの構成がわかる時点を選びます。画像の時刻と個々のメッセージの送信時刻には少しずれがあります。各場面の時刻と PID は `targets.json` から読み取ります。
+Space の再生を止めて検索欄に PID を入力し、Enter を押すと、該当するプロセスの柱にカメラが寄ります。画像は各場面の前後でプロセスの構成がわかる時点を選びます。画像はスナップショットの 50 ミリ秒後に撮ります。各場面の時刻と PID は `targets.json` から読み取ります。
 
 ```python
 # screenshot.py
@@ -540,12 +530,16 @@ with sync_playwright() as api:
     browser.close()
 ```
 
-ホストで以下のコマンドを実行します。通信の一覧は `work/run/ipc.tsv` に、画像は同じディレクトリの 場面ごとの PNG ファイル に保存されます。
+ホストで以下のコマンドを実行します。プロセス数と接続相手は `work/run/space.tsv` に、通信量は `work/run/activity.tsv` に保存されます。画像も同じディレクトリに保存されます。
 
 ```sh
 python3 analyze.py
 work/env/bin/python screenshot.py
 ```
+
+### 補足　Firefox Profiler でページとメッセージ名を確認する
+
+必要に応じて [profiler.py](profiler.py) を保存し、ホストで `python3 profiler.py` を実行します。対象の URL を担当した PID を表示し、送受信の PID、メッセージ名、通し番号が一対一で対応した通信を `work/run/ipc.tsv` に出力します。
 
 ### 実験が終わったら VM を削除する（destroy_vm.sh）
 

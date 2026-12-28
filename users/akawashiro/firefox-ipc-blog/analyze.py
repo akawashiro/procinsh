@@ -1,7 +1,6 @@
 # analyze.py
 import json
 from datetime import datetime
-from collections import defaultdict
 from pathlib import Path
 
 run = Path("work/run")
@@ -14,49 +13,6 @@ navigate = start / 1e6 - origin
 if not 0 <= navigate < end / 1e6 - origin <= space["duration_ms"]:
     raise ValueError("Recording too short")
 print("Navigate (ms)", navigate)
-pages = defaultdict(set)
-pairs = defaultdict(lambda: {"sending": [], "receiving": []})
-profiles = [json.loads((run / "profile.json").read_bytes())]
-while profiles:
-    p = profiles.pop()
-    profiles.extend(p["processes"])
-    pid = p["threads"][0]["pid"]
-    for page in p.get("pages", []):
-        if page.get("embedderInnerWindowID") == 0:
-            pages[page["url"]].add(pid)
-
-    for thread in p["threads"]:
-        table = thread["markers"]
-        cols = table["schema"]
-        for row in table["data"]:
-            m = row[cols["data"]] if len(row) > cols["data"] else None
-            if m and m.get("type") == "Network" and m.get("URI") == state["url"]:
-                offset = p["meta"]["startTime"] - origin
-                print(pid, m["status"], m.get("requestMethod"), m.get("responseStatus"),
-                      offset + m["startTime"], offset + m["endTime"])
-            if not m or m.get("type") != "IPC" or m["phase"] != "endpoint":
-                continue
-            t = (p["meta"]["startTime"] - origin) + row[cols["startTime"]]
-            if 0 <= t <= end / 1e6 - origin and pid != m["otherPid"]:
-                direction = m["direction"]
-                a, b = pid, m["otherPid"]
-                if direction == "receiving":
-                    a, b = b, a
-                pairs[a, b, m["messageType"], m["messageSeqno"]][direction].append(t)
-
-events = []
-for key, times in pairs.items():
-    sent, received = times["sending"], times["receiving"]
-    if len(sent) == len(received) == 1:
-        events.append((sent[0], received[0], *key))
-with (run / "ipc.tsv").open("w") as out:
-    print("sent_ms\treceived_ms\tsender_pid\treceiver_pid\tmethod\tsequence", file=out)
-    for t, u, a, b, name, seq in sorted(events):
-        print(f"{t:.3f}", f"{u:.3f}", a, b, name, seq, sep="\t", file=out)
-
-content, = pages[state["url"]]
-blank, = {b for t, _, a, b, name, _ in events if t >= navigate and a == parent
-          and name == "PContent::Msg_LoadURI" and b in pages["about:blank"]}
 samples = [s for s in state["samples"] if s["url"] == state["url"] and s["title"] == state["title"]
            and s.get("ad") is False and s.get("paused") is False]
 playing = next((b for a, b in zip(samples, samples[1:])
@@ -66,32 +22,86 @@ if playing is None:
 print("Playback", playing["time"] - origin, playing["position"], playing["frames"])
 snapshots = [e for e in space["events"] if e["type"] == "snapshot"]
 
-def scene(pid, at):
-    for snap in snapshots:
-        if snap["at_ms"] < at:
+def processes(snap):
+    ps = snap["data"]["processes"]
+    tree = [p for p in ps if p["identity"]["pid"] == parent]
+    for p in tree:
+        tree.extend(c for c in ps if c["parent_id"] == p["identity"])
+    return {p["identity"]["pid"]: p for p in tree}
+
+def streams(snap, ps):
+    for r in snap["data"]["fd_relations"]:
+        if r["label"] != "UNIX STREAM" or not r["peer"] or r["candidate"] or r["shared"]:
             continue
-        for proc in snap["data"]["processes"]:
-            if proc["identity"]["pid"] == pid:
-                return [pid, snap["at_ms"] + 50]
-    raise ValueError((pid, at))
+        a, b = r["endpoint"], r["peer"]
+        for x, y in ((a, b), (b, a)):
+            i, j = x["process_id"]["pid"], y["process_id"]["pid"]
+            if (i != j and x["process_id"] == ps.get(i, {}).get("identity")
+                    and y["process_id"] == ps.get(j, {}).get("identity")):
+                yield i, j, x["resource"]
 
-def first(sender, name, after=0, receiver=None):
-    return min(e for e in events if e[2] == sender and e[4] == name
-               and e[0] >= after and (receiver is None or e[3] == receiver))
+def scene(pid, snap):
+    return [pid, snap["at_ms"] + 50]
 
-load = first(parent, "PContent::Msg_LoadURI", navigate, blank)
-resume = first(parent, "PBrowser::Msg_ResumeLoad", navigate, content)
-draw = first(content, "PWebRenderBridge::Msg_SetDisplayList", resume[0], parent)
-rdd, = {p["identity"]["pid"] for s in snapshots for p in s["data"]["processes"]
-        if p["name"] == "RDD Process"}
-decode = first(content, "PRemoteDecoder::Msg_Decode", navigate, rdd)
-targets = {
-    "startup": scene(parent, 0),
-    "empty-tab": scene(blank, navigate - 2000),
-    "navigation": [parent, load[0] + 50],
-    "handoff": scene(content, resume[0]),
-    "render": scene(content, draw[0] + 1500),
-    "playback": scene(decode[3], playing["time"] - origin),
-}
-print(targets)
+startup = next(s for s in snapshots if parent in processes(s))
+before = next(s for s in snapshots if navigate - 2000 <= s["at_ms"] < navigate)
+playing_at = playing["time"] - origin
+playback = next(s for s in snapshots if s["at_ms"] >= playing_at)
+ps = processes(playback)
+pairs = {(i, j) for i, j, _ in streams(playback, ps)
+         if ps[i]["name"] == "Isolated Web Co" and ps[j]["name"] == "RDD Process"}
+if len(pairs) != 1:
+    raise ValueError(f"Expected one content/RDD pair, found {pairs}")
+content, rdd = pairs.pop()
+targets = {"startup": scene(parent, startup), "playback": scene(rdd, playback)}
+identity = ps[content]["identity"]
+if processes(before).get(content, {}).get("identity") == identity:
+    targets["empty-tab"] = scene(content, before)
+else:
+    targets["empty-tab"] = scene(parent, before)
+
+with (run / "activity.tsv").open("w") as out:
+    print("ms", "window_ms", "pid", "peer", "write_bytes", "read_bytes", sep="\t", file=out)
+    links = {}
+    for e in space["events"]:
+        if e["type"] == "snapshot":
+            ps = processes(e)
+            links = {}
+            for i, j, resource in streams(e, ps):
+                if i == content and ps[i]["identity"] == identity:
+                    if ps[j]["name"] in ("RDD Process", "Utility Process"):
+                        links.setdefault(j, []).append(resource)
+        elif e["type"] == "activity":
+            for peer, resources in links.items():
+                rows = [r for r in e["data"].get("ipc", [])
+                        if r["process_id"] == identity and r["resource"] in resources]
+                if rows:
+                    print(round(e["at_ms"]), e["data"]["window_ms"], content, peer,
+                          sum(r["bytes"] for r in rows if r["write"]),
+                          sum(r["bytes"] for r in rows if not r["write"]), sep="\t", file=out)
+
+with (run / "space.tsv").open("w") as out:
+    print("ms", "processes", "pid", "name", "stream_peers", "tcp_443", sep="\t", file=out)
+    for snap in snapshots:
+        ps = processes(snap)
+        if not ps:
+            continue
+        t = snap["at_ms"]
+        current = ps.get(content, {})
+        same = current.get("identity") == identity
+        peers = sorted({j for i, j, _ in streams(snap, ps) if same and i == content})
+        remote = {sock["remote"]["ip"] for r in snap["data"]["fd_relations"]
+                  if r["endpoint"]["process_id"] == ps[parent]["identity"]
+                  and (sock := r["socket"]) and sock["protocol"]["kind"] == "tcp"
+                  and (sock["state"] or {}).get("kind") == "established"
+                  and (sock["remote"] or {}).get("port") == 443}
+        print(round(t), len(ps), content if same else "-", current["name"] if same else "-",
+              ",".join(map(str, peers)) or "-", ",".join(sorted(remote)) or "-", sep="\t", file=out)
+        if t >= navigate:
+            targets.setdefault("navigation", scene(parent, snap))
+            if same and current["name"] == "Isolated Web Co":
+                targets.setdefault("handoff", scene(content, snap))
+            if rdd in peers:
+                targets.setdefault("render", scene(content, snap))
+
 (run / "targets.json").write_text(json.dumps(targets, indent=2))
