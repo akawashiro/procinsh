@@ -2,6 +2,7 @@
 
 Google Chrome や Firefox は、複数のプロセスを連携させてウェブブラウザを構成しています。
 Google Chrome のプロセス構成は [Inside look at modern web browser (part 1)](https://developer.chrome.com/blog/inside-browser-part1) で紹介されています。
+Firefox の各プロセスの役割は、Mozilla の公式ドキュメント [Process Model](https://source.firefox.dev/docs/dom/ipc/process_model.html) で解説されています。
 この記事では、Firefox で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。
 実験には、[https://www.youtube.com/watch?v=MGt25mv4-2Q](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] を使います。
 
