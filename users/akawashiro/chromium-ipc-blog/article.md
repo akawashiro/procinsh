@@ -109,7 +109,7 @@ Renderer と右隣の柱の間にも白い粒が見えます。
 
 ![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
 
-## 付録　実験環境と録画方法
+## 付録：実験環境と録画方法
 
 ### Chromium のプロセスを観察する準備
 
@@ -131,7 +131,7 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
 
 実験ごとに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を作ります。
 
-### Ubuntu 26.04 の仮想マシンを起動する（create_vm.sh と exec_on_guest.sh）
+### Ubuntu 26.04 の仮想マシンを起動する
 
 `create_vm.sh` は Ubuntu のクラウドイメージから仮想ディスクを作り、SSH 公開鍵を cloud-init に渡します。
 `work/chromium-vm` に `guest.qcow2`、`key`、`vm.pid` のいずれかが残っていると処理を停止します。
@@ -200,7 +200,7 @@ bash create_vm.sh
 
 起動ログは `work/chromium-vm/console.log` に出力されます。
 
-### ゲストに ProcInSh と Chromium を入れる（install.sh）
+### ゲストに ProcInSh と Chromium を入れる
 
 Ubuntu 26.04 で [`chromium-browser`](https://packages.ubuntu.com/resolute/chromium-browser) を apt でインストールすると、Snap 版の Chromium が入ります。
 
@@ -238,7 +238,7 @@ chromium-browser --version'
 bash install.sh
 ```
 
-### Xvfb と ProcInSh を起動する（space.sh）
+### Xvfb と ProcInSh を起動する
 
 仮想ディスプレイ `:42` と ProcInSh を起動し、SSH でホストの 9426 番ポートをゲストに転送します。
 
@@ -262,7 +262,7 @@ bash space.sh
 
 ホストのブラウザで `http://127.0.0.1:9426/space` を開くと、ゲストのプロセスが表示されます。
 
-### Chromium で動画を再生する（capture.py）
+### Chromium で動画を再生する
 
 ゲストで一時プロファイルを作り、Playwright で Chromium を操作します。
 空白のタブで 4 秒待ってから YouTube を開きます。
@@ -331,7 +331,7 @@ with sync_playwright() as api, tempfile.TemporaryDirectory(dir=run) as profile:
         process.wait(timeout=15)
 ```
 
-### ホストから録画を開始する（record.py と record.sh）
+### ホストから録画を開始する
 
 `record.py` はゲストに `capture.py` を転送します。
 Space で録画が始まったのを確認してから、ゲストで `capture.py` を実行します。
@@ -389,7 +389,7 @@ bash record.sh
 Space の録画はホストの `work/run/space.json` に、再生状態の記録は `work/run/state.json` に保存されます。
 再計測するときはホストの `work/run` を退避し、新しいゲストを用意します。
 
-### Space のリプレイから静止画と GIF を撮る（screenshot.py）
+### Space のリプレイから静止画と GIF を撮る
 
 記事の静止画と GIF は、[ProcInSh の 73dd71e0](https://github.com/akawashiro/procinsh/commit/73dd71e05795455a0b8ca685c7dcceeac1380ad4) で同じ録画を再生して撮影しました。
 
@@ -671,7 +671,7 @@ work/env/bin/python screenshot.py
 `work/run` に静止画 7 枚と、YouTube を開く前後の `connections.gif`、再生前の `audio-fds.gif`、再生前後の `playback-fds.gif` が保存されます。
 録画や画像にはコマンドラインや通信先が含まれるので、共有する前に内容を確認してください。
 
-### 実験が終わったら VM を削除する（destroy_vm.sh）
+### 実験が終わったら VM を削除する
 
 ```sh
 #!/bin/bash
