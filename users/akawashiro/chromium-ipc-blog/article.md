@@ -84,6 +84,10 @@ YouTube を開くと、Renderer から左上の柱に向かって細い線が伸
 左上の柱に PID 17522、下の柱に PID 17592 とあります。
 先ほど外部への通信が見えた Network Service と Renderer が、Unix ドメインソケットで直接やり取りしています。
 
+Network Service とは Chromium の中で外部との通信を司っているプロセスであり、自分が観察している限りではすべての通信がこのプロセスを経由して行われます。
+詳しく解説している資料は見つけられなかったのですが、[https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service](https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service) からリンクされている [Design document](https://docs.google.com/document/d/1wAHLw9h7gGuqJNCgG1mP1BmLtCGfZ2pys-PdZQ1vg7M/edit?pref=2&pli=1&tab=t.0#heading=h.7001qjw7yymp) を見ると、Chromium の Mojoification に伴って導入されたようです。
+Mojoification とはこれも想像になりますが、Chromium の各機能を [Mojo](https://chromium.googlesource.com/chromium/src/+/HEAD/mojo/README.md) というプロセス間通信の仕組みを使ってプロセスに分割していく運動だったようです。
+
 Renderer と右隣の柱の間にも白い粒が見えます。
 こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
 
