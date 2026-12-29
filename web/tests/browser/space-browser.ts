@@ -610,17 +610,24 @@ try {
     "removed connection clears selection",
   );
   assert.deepEqual(await selectionFrame(), { badges: [], lines: 0, dots: 0 });
-  await evaluate(
-    "import(window.spaceTestModule).then(m=>m.renderActivity({window_ms:100,cpu:[{process_id:{pid:424242,start_time_ticks:7},runtime_ns:40000000,switches:2,running_threads:1,cpus:[3]}],ipc:[],status:{cpu:{state:'observing'}}}))",
-  );
-  await until(
-    () =>
-      evaluate(
-        "import(window.spaceTestModule).then(m=>m.cpuGlowVisual('424242:7').g)",
-      ),
-    "CPU activity lights the base",
-    400,
-  );
+  // A slow browser can miss the entire 500 ms glow between CDP calls.
+  const glow = await evaluate<{ lit: number; faded: number }>(`(async()=>{
+    const m=await import(window.spaceTestModule);
+    let now=performance.now();
+    m.setSpaceClock(()=>now);
+    try {
+      m.renderActivity({window_ms:100,cpu:[{process_id:{pid:424242,start_time_ticks:7},runtime_ns:40000000,switches:2,running_threads:1,cpus:[3]}],ipc:[],status:{cpu:{state:'observing'}}});
+      await new Promise(requestAnimationFrame);
+      const lit=m.cpuGlowVisual('424242:7').g;
+      now+=550;
+      await new Promise(requestAnimationFrame);
+      return {lit,faded:m.cpuGlowVisual('424242:7').g};
+    } finally {
+      m.setSpaceClock();
+    }
+  })()`);
+  assert.ok(glow.lit > 0, "CPU activity lights the base");
+  assert.ok(glow.faded < 0.01, "CPU afterglow ends");
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.selectProcess('424242:7'))",
   );
@@ -640,13 +647,6 @@ try {
     ),
     false,
     "stale identity is ignored",
-  );
-  await delay(550);
-  assert.ok(
-    (await evaluate<number>(
-      "import(window.spaceTestModule).then(m=>m.cpuGlowVisual('424242:7').g)",
-    )) < 0.01,
-    "CPU afterglow ends",
   );
   const stableChecks = await evaluate<Record<string, boolean>>(`(async()=>{
     const m=await import(window.spaceTestModule), model=await import(window.spaceTestModule);
