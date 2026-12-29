@@ -1,6 +1,7 @@
 # record.py
 import os, subprocess
 from pathlib import Path
+from shutil import which
 from playwright.sync_api import sync_playwright
 
 os.umask(0o077)
@@ -9,7 +10,10 @@ run.mkdir()
 subprocess.run(["./exec_on_guest.sh", "cat >capture.py"], check=True,
                input=Path("capture.py").read_bytes())
 with sync_playwright() as api:
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    chromium = which("chromium") or which("chromium-browser")
+    if not chromium:
+        raise RuntimeError("Install Chromium on the host")
+    browser = api.chromium.launch(executable_path=chromium)
     page = browser.new_page()
     page.goto("http://127.0.0.1:9426/space")
     page.click("#record")

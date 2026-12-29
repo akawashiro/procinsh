@@ -1,7 +1,8 @@
 # Chromium で YouTube の動画を再生するまでを記録する
 
 [記事](article.md)の実験では、Ubuntu 26.04 の KVM ゲスト（4 vCPU、メモリ 6 GiB、ディスク 32 GiB）で Chromium と ProcInSh を動かします。
-[記事で使った録画をブラウザで再生できます](https://akawashiro.github.io/procinsh-recordings/replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Fchromium-youtube.json.gz)（約 20 MB）。
+[記事で使った録画をブラウザで再生できます](https://akawashiro.github.io/procinsh/main/demo/replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Fchromium-youtube.json.gz)（約 20 MB）。
+ホストにも Chromium をインストールします。
 ホストの準備は[記事の付録](article.md)を参照してください。
 以下のコマンドはホストのこのディレクトリで実行します。
 
@@ -42,7 +43,7 @@ work/env/bin/python screenshot.py
 
 `screenshot.py` は再生を確認した直後に Audio Service と直接つながっていた Renderer を選びます。
 この組が一つに絞れない場合は撮影を停止します。
-Space の検索欄で `chrome` に絞り込み、各場面の静止画を PNG で 7 枚保存します。
+Space の検索欄で `chrome` に絞り込み、[YouTube を開いた直後の Renderer](renderer.png) など、各場面の静止画を PNG で 7 枚保存します。
 続いて、親が上になる向きで 0.5 倍速のリプレイを撮影し、次の GIF を静止画と同じ `work/run` に保存します。
 
 - [YouTube を開く前後の Network Service との通信](connections.gif)

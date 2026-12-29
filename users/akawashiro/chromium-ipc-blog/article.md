@@ -16,7 +16,7 @@ Chromium 本体からプロセスの親子関係をたどると、タブを一�
 
 ![録画開始から 50 秒後の Chromium のプロセス群](overview.png)
 
-[この記事で使った録画をブラウザで再生できます](https://akawashiro.github.io/procinsh-recordings/replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Fchromium-youtube.json.gz)（約 20 MB）。
+[この記事で使った録画をブラウザで再生できます](https://akawashiro.github.io/procinsh/main/demo/replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Fchromium-youtube.json.gz)（約 20 MB）。
 Chromium が起動してから、検索欄に `17592` と入力して Enter を押すと、この記事で追いかけるプロセスに視点が移ります。
 続けて検索欄を `chrome` に書き換えると、通信相手も表示されます。
 
@@ -40,7 +40,10 @@ Chromium が起動してから、検索欄に `17592` と入力して Enter を�
 
 今度は別の `chrome`（PID 17592）を選択しました。
 起動引数に `--type=renderer` とあります。
-ウェブページの HTML を解釈したり、レイアウトを計算したりする Renderer です。
+ウェブページの表示や操作を担当する [Renderer](https://developer.chrome.com/blog/inside-browser-part3?hl=ja) です。
+たとえば YouTube のページを開くと、Renderer は HTML を解析し、CSS をもとに動画のタイトルや再生ボタンの位置と大きさを計算します。
+再生ボタンのクリックに応じて、ページの JavaScript を実行するのも Renderer です。
+
 まだ空白のタブしか開いていないのに、同じ引数を持つプロセスがすでに 5 個ありました。
 
 このうち、動画の再生中に音声を扱うプロセスと直接つながっていた Renderer は PID 17592 だけでした。
@@ -58,9 +61,9 @@ Space の録画を調べると、このプロセスの UDP ソケットの通信
 
 [^google-ip]: [ARIN の登録情報](https://rdap.arin.net/registry/ip/142.251.154.4)によると、`142.251.154.4` を含むアドレス範囲 `142.250.0.0/15` は Google LLC に割り当てられています。
 
-では、先ほどの Renderer はどうなったでしょうか。
+では、PID 17592 の Renderer はどうなったでしょうか。
 
-[同じ時刻に PID 17592 を選択した画面](renderer.png)では、線が重なっていて通信相手を見分けるのが大変です。
+先程の画面では線が重なっていて通信相手を見分けるのが大変です。
 そこで、親プロセスが上、子プロセスが下に来るように、真上から見てみます。
 YouTube を開く少し前まで巻き戻して、半分の速さで再生します。
 
@@ -75,63 +78,21 @@ YouTube を開く少し前まで巻き戻して、半分の速さで再生しま
     共通のライブラリをあらかじめ初期化しておくことで、Renderer を起動するたびに同じ初期化を繰り返さずに済みます。
 
 YouTube を開くと、Renderer から左上の柱に向かって細い線が伸び、白い粒が行き交い始めます。
-この線をクリックすると、両端の柱が黄色い枠で囲まれ、右側に `UNIX STREAM` と表示されました。
+この線をクリックすると、両端の柱が黄色い枠で囲まれました。
+選んだ線は太い黄色の線に変わり、そこを流れる白い粒も大きくなりました。
+右側には `UNIX STREAM` と表示されています。
 左上の柱に PID 17522、下の柱に PID 17592 とあります。
 先ほど外部への通信が見えた Network Service と Renderer が、Unix ドメインソケットで直接やり取りしています。
 
 Renderer と右隣の柱の間にも白い粒が見えます。
 こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
 
-白い粒の動きはソケットの読み書きの向きを表しています。
-Space は約 1 秒間の集計をもとに[粒を描く](https://github.com/akawashiro/procinsh/blob/ab465a32/web/src/space/renderer.ts#L57-L78)ので、粒の数を数えても読み書きの回数やバイト数はわかりません。
-右側の `Latest activity` には、選んだ接続の両端で観測した[読み書きのバイト数と回数の合計](https://github.com/akawashiro/procinsh/blob/ab465a32/web/src/space/data.ts#L563-L569)が表示されます。
-Network Service との接続で最初に表示されたのは `452992 bytes / 743 operations` です。
-これは録画開始から約 6.8 秒の時点で集計された約 1 秒間の記録です。
-同じ区間で Renderer 側だけを調べると、23,920 バイト書き込み、202,688 バイト読み込んでいました。
-
 ### 再生ボタンを押す前に Audio Service が現れる
 
 ![約 7.4 秒後、Audio Service を選択した様子](audio.png)
 
 録画を約 7.4 秒のところで止めると、起動引数に `--utility-sub-type=audio.mojom.AudioService` とあるプロセス（PID 17700）が見えます。
-音声を扱う Audio Service です。
-ここで、関係するプロセスだけを抜き出して親子関係と通信相手を比べてみます。
-実線の矢印は親から子へ、点線は PID 17592 のソケットの接続先を表しています。
-
-```mermaid
-flowchart TD
-    B["Chromium 本体 17333"] --> Z1["zygote 17483"]
-    Z1 --> G["GPU 17520"]
-    B --> Z2["zygote 17484"]
-    Z2 --> Z3["zygote 17486"]
-    Z3 --> R["Renderer 17592"]
-    Z3 --> S["Storage Service 17525"]
-    B --> N["Network Service 17522"]
-    B --> A["Audio Service 17700"]
-    R -.- B
-    R -.- G
-    R -.- N
-    R -.- S
-    R -.- A
-```
-
-Renderer の親は `--type=zygote` で起動した PID 17486 で、Audio Service の親は Chromium 本体です。
-親の異なる二つのプロセスが直接つながっています。
-
-プレーヤーを調べると、録画開始から 7.7 秒の時点では一時停止中で、再生位置は 0 秒でした。
-このとき、Renderer と Audio Service はもう通信していたのでしょうか。
-
-Renderer と Audio Service の間には Unix ドメインソケットが 2 組ありました。
-そのうち、Renderer 側のファイルディスクリプター（FD）が 41、Audio Service 側が 20 の接続を選択してみます。
-
-![再生ボタンを押す前から右下の Renderer と左上の Audio Service の間を白い粒が行き交う様子](audio-fds.gif)
-
-右下の Renderer と左上の Audio Service の間を、白い粒が何度も行き交っています。
-まだ再生ボタンを押していません。
-
-右側の `Latest activity` を見ると、最初は `700 bytes / 175 operations`、次は `768 bytes / 192 operations`、その次は `752 bytes / 188 operations` です。
-バイト数を回数で割ると、どれも 1 回あたり平均 4 バイトです。
-もう一つのソケット（Renderer 側の FD 42）では、再生前に Renderer が 104 バイトを 1 回書き込み、64 バイトを 1 回読み込んだだけでした。
+音声を扱う [Audio Service](https://chromium.googlesource.com/chromium/src/+/HEAD/services/audio/) です。
 
 ### 動画を再生する
 
@@ -148,35 +109,12 @@ Renderer と Audio Service の間には Unix ドメインソケットが 2 組�
 
 ![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
 
-再生ボタンを押す前から白い粒が行き交っていて、粒の動きだけではどこで再生が始まったのかよくわかりません。
-そこで、Renderer の FD 28 と GPU プロセスの FD 43 をつなぐ線を選び、右側の `Latest activity` を見てみます。
-
-再生ボタンを押す直前、録画開始から約 10.8 秒の集計では `1258528 bytes / 158 operations` でした。
-再生が始まったあと、約 13.8 秒の集計では `4632912 bytes / 440 operations` です。
-この二つの区間を比べると、読み書きしたバイト数の合計は 3 倍以上になりました。
-
-一方、先ほどの Audio Service との接続はどうでしょうか。
-同じ二つの区間で Renderer から FD 41 への書き込みを調べると、どちらも 47 回で 188 バイトでした。
-動画を再生しても、1 回あたり平均 4 バイトのままです。
-これだけでどうやって音声を送っているのでしょうか。
-
-Chromium の [audio_data_pipe.mojom](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.112/media/mojo/mojom/audio_data_pipe.mojom#9) に、音声を再生するときの仕組みが説明されています。
-音声データを要求する側が、ソケットに 32 ビットの通し番号を書き込みます。
-相手は共有メモリに音声データを書き終えると、同じ番号をソケットに書き戻します。
-
-32 ビットはちょうど 4 バイトです。
-Space で観察した読み書きの大きさは、この説明と合います。
-ソケットを流れた値までは記録していないので、実際にこの番号をやり取りしたかどうかはわかりません。
-
-今回おもしろかったのは、再生ボタンを押す前から、この短いやり取りが繰り返されていたことです。
-プレーヤーの再生位置が 0 秒のままでも、Renderer と Audio Service はすでに双方向に通信していました。
-
 ## 付録　実験環境と録画方法
 
 ### Chromium のプロセスを観察する準備
 
 Ubuntu 26.04.1 の KVM ゲストで Chromium 159.0.8154.112 と ProcInSh を動かしました。
-ゲストの Chromium で YouTube を開き、ホストの Google Chrome で ProcInSh の Space を操作します。
+ゲストの Chromium で YouTube を開き、ホストの Chromium で ProcInSh の Space を操作します。
 
 以下のスクリプトはホストの同じディレクトリに保存し、そこから実行します。
 ゲストでコマンドを実行するときは `./exec_on_guest.sh` を使います。
@@ -184,12 +122,11 @@ Ubuntu 26.04.1 の KVM ゲストで Chromium 159.0.8154.112 と ProcInSh を動�
 ### Ubuntu 26.04 のホストを準備する
 
 KVM が有効な x86-64 マシンで実験します。
-ホストには Google Chrome（`/usr/bin/google-chrome`）も入れておきます。
 
 ```sh
 sudo apt update
 sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
-  openssh-client curl python3-venv ffmpeg
+  openssh-client curl python3-venv ffmpeg chromium-browser
 ```
 
 実験ごとに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を作ります。
@@ -403,6 +340,7 @@ Space で録画が始まったのを確認してから、ゲストで `capture.p
 # record.py
 import os, subprocess
 from pathlib import Path
+from shutil import which
 from playwright.sync_api import sync_playwright
 
 os.umask(0o077)
@@ -411,7 +349,10 @@ run.mkdir()
 subprocess.run(["./exec_on_guest.sh", "cat >capture.py"], check=True,
                input=Path("capture.py").read_bytes())
 with sync_playwright() as api:
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    chromium = which("chromium") or which("chromium-browser")
+    if not chromium:
+        raise RuntimeError("Install Chromium on the host")
+    browser = api.chromium.launch(executable_path=chromium)
     page = browser.new_page()
     page.goto("http://127.0.0.1:9426/space")
     page.click("#record")
@@ -450,7 +391,7 @@ Space の録画はホストの `work/run/space.json` に、再生状態の記録
 
 ### Space のリプレイから静止画と GIF を撮る（screenshot.py）
 
-記事の静止画と GIF は、[ProcInSh の 71161717](https://github.com/akawashiro/procinsh/commit/7116171787d1d6ebe3157e191fe2c3e224afcafe) で同じ録画を再生して撮影しました。
+記事の静止画と GIF は、[ProcInSh の 73dd71e0](https://github.com/akawashiro/procinsh/commit/73dd71e05795455a0b8ca685c7dcceeac1380ad4) で同じ録画を再生して撮影しました。
 
 `screenshot.py` は `state.json` の再生位置とフレーム数が両方とも増えたことを確認し、その直後に Audio Service と直接つながっていた Renderer を選びます。
 対象が一つに絞れない場合は撮影を停止します。
@@ -461,6 +402,7 @@ Space の録画はホストの `work/run/space.json` に、再生状態の記録
 続いて、Renderer を真上から見下ろし、親が上になるように視点を調整します。
 細い線にマウスを重ねると両端の PID と FD がわかります。
 クリックすると両端の柱に黄色い枠と PID が付き、右側に接続の詳細が表示されます。
+選んだ接続は太い黄色の線で表示され、白い粒も大きくなります。
 
 [screenshot.py](screenshot.py) はこれらの操作を Playwright で行います。
 GIF を作るときは Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影し、ffmpeg でつなぎます。
@@ -477,6 +419,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from shutil import which
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
@@ -702,7 +645,10 @@ def capture_gifs():
 targets = recording_targets(run)
 renderer = targets["renderer"][0]
 with sync_playwright() as api:
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    chromium = which("chromium") or which("chromium-browser")
+    if not chromium:
+        raise RuntimeError("Install Chromium on the host")
+    browser = api.chromium.launch(executable_path=chromium)
     page = browser.new_page(viewport={"width": 1200, "height": 720})
     page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")

@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from shutil import which
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
@@ -229,7 +230,10 @@ def capture_gifs():
 targets = recording_targets(run)
 renderer = targets["renderer"][0]
 with sync_playwright() as api:
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    chromium = which("chromium") or which("chromium-browser")
+    if not chromium:
+        raise RuntimeError("Install Chromium on the host")
+    browser = api.chromium.launch(executable_path=chromium)
     page = browser.new_page(viewport={"width": 1200, "height": 720})
     page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
