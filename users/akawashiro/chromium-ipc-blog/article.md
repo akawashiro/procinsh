@@ -70,12 +70,12 @@ YouTube を開く少し前まで巻き戻して、半分の速さで再生しま
 ![Space で chrome に絞り込み、下の Renderer と左上の Network Service を結ぶ線を選択した様子](connections.gif)
 
 最初に黄色い枠で囲まれている下の柱が Renderer（PID 17592）です。
-白い太線をたどると、右上にある親の zygote[^zygote]（PID 17486）につながっています。
+白い太線をたどると、右上にある親の zygote（PID 17486）につながっています。
 空白のタブを開いている間、この Renderer とソケットで直接つながっていた Chromium のプロセスは、本体と GPU プロセスだけでした。
 
-[^zygote]: 英語の zygote は「受精卵」という意味です。
-    [Linux 版 Chromium の zygote](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/zygote.md) は、ブラウザ本体からの要求に応じて `fork()` で自分自身を複製し、Renderer などの子プロセスを作ります。
-    共通のライブラリをあらかじめ初期化しておくことで、Renderer を起動するたびに同じ初期化を繰り返さずに済みます。
+ちなみに、英語の zygote は「受精卵」という意味です。
+[Linux 版 Chromium の zygote](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/zygote.md) は、ブラウザ本体からの要求に応じて `fork()` で自分自身を複製し、Renderer などの子プロセスを作ります。
+共通のライブラリをあらかじめ初期化しておくことで、Renderer を起動するたびに同じ初期化を繰り返さずに済みます。
 
 YouTube を開くと、Renderer から左上の柱に向かって細い線が伸び、白い粒が行き交い始めます。
 この線をクリックすると、両端の柱が黄色い枠で囲まれました。
