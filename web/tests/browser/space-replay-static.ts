@@ -140,7 +140,7 @@ try {
       url: `http://127.0.0.1:${address.port}${deploymentBase}`,
     });
     await waitFor(
-      "document.querySelectorAll('main a').length===3",
+      "document.querySelectorAll('main a').length===4",
       "demo landing page offers all recordings",
     );
     assert.deepEqual(
@@ -151,6 +151,7 @@ try {
         `${deploymentBase}replay/space/?recording=chromium-ubuntu26`,
         `${deploymentBase}replay/space/?recording=firefox-ubuntu26`,
         `${deploymentBase}replay/space/?recording=linux-build-ubuntu26`,
+        `${deploymentBase}replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Flinux-pipeline.json.gz`,
       ],
     );
     await evaluate("document.querySelector('main a').click()");
