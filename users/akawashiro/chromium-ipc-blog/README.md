@@ -14,7 +14,6 @@
 ./exec_on_guest.sh 'date +%s%3N'
 date +%s%3N
 ./record.sh
-work/env/bin/python screenshot.py
 ```
 
 `install.sh` は apt で Snap 版 Chromium を入れ、公開リポジトリの最新の `main` からゲスト内で ProcInSh をビルドします。
@@ -33,25 +32,18 @@ URL の指定から 6 秒以降に停止中のプレーヤーの再生ボタン�
 - `space.json` は ProcInSh の録画です。
   [リプレイ](http://127.0.0.1:9426/replay/space/)で開けます。
 - `state.json` は URL を開いた時刻、クリック時刻、ページの情報、再生位置、フレーム数などの記録です。
-- `targets.json` は `screenshot.py` が GIF 撮影用に保存する各場面の PID と時刻です。
 
-`screenshot.py` は再生を確認した直後に Audio Service と直接つながっていた Renderer を選び、各場面の画像を PNG で保存します。
-この組が一つに絞れない場合は撮影を停止します。
-
-録画や画像にはコマンドラインや通信先が含まれます。
-共有する前に内容を確認してください。
-
-## Space のリプレイを撮影する
-
-静止画の撮影が終わったら、ホストで次のコマンドを実行します。
+## Space のリプレイから静止画と GIF を撮る
 
 ```sh
 sudo apt install ffmpeg
-work/env/bin/python connections.py
+work/env/bin/python screenshot.py
 ```
 
-`connections.py` は Space で元の `space.json` を開き、検索欄に `chrome` と入力します。
-`targets.json` の PID と時刻をもとに親が上になる向きで 0.5 倍速のリプレイを撮影し、次の GIF を `work/run` に保存します。
+`screenshot.py` は再生を確認した直後に Audio Service と直接つながっていた Renderer を選びます。
+この組が一つに絞れない場合は撮影を停止します。
+Space の検索欄で `chrome` に絞り込み、各場面の静止画を PNG で 7 枚保存します。
+続いて、親が上になる向きで 0.5 倍速のリプレイを撮影し、次の GIF を静止画と同じ `work/run` に保存します。
 
 - [YouTube を開く前後の Network Service との通信](connections.gif)
 - [再生ボタンを押す前の Audio Service との通信](audio-fds.gif)
@@ -59,6 +51,9 @@ work/env/bin/python connections.py
 
 撮影時刻や視点、線を探す範囲と FD は記事の録画に合わせています。
 両端の PID と Renderer 側の FD が一致する線が見つからないときは、Renderer を選択した画面を撮影します。
+
+録画や画像にはコマンドラインや通信先が含まれます。
+共有する前に内容を確認してください。
 
 ## ゲストを削除する
 

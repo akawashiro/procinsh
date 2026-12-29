@@ -189,7 +189,7 @@ KVM が有効な x86-64 マシンで実験します。
 ```sh
 sudo apt update
 sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
-  openssh-client curl python3-venv
+  openssh-client curl python3-venv ffmpeg
 ```
 
 実験ごとに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を作ります。
@@ -448,24 +448,39 @@ bash record.sh
 Space の録画はホストの `work/run/space.json` に、再生状態の記録は `work/run/state.json` に保存されます。
 再計測するときはホストの `work/run` を退避し、新しいゲストを用意します。
 
-### 各場面の画像を撮る（screenshot.py）
+### Space のリプレイから静止画と GIF を撮る（screenshot.py）
 
 記事の静止画と GIF は、[ProcInSh の 71161717](https://github.com/akawashiro/procinsh/commit/7116171787d1d6ebe3157e191fe2c3e224afcafe) で同じ録画を再生して撮影しました。
 
 `screenshot.py` は `state.json` の再生位置とフレーム数が両方とも増えたことを確認し、その直後に Audio Service と直接つながっていた Renderer を選びます。
 対象が一つに絞れない場合は撮影を停止します。
-Space のリプレイで時刻と PID を指定し、検索欄を `chrome` に書き換えてから撮影します。
+[Space のリプレイ](http://127.0.0.1:9426/replay/space/) で録画を開き、各場面の時刻に移動して、検索欄に PID を入力して Enter を押します。
+視点が移動したら検索欄を `chrome` に書き換え、静止画を撮ります。
 50 秒後の画像だけは、プロセス全体が見えるようにズームアウトします。
-GIF の撮影にも使う PID と時刻は `work/run/targets.json` に保存します。
+
+続いて、Renderer を真上から見下ろし、親が上になるように視点を調整します。
+細い線にマウスを重ねると両端の PID と FD がわかります。
+クリックすると両端の柱に黄色い枠と PID が付き、右側に接続の詳細が表示されます。
+
+[screenshot.py](screenshot.py) はこれらの操作を Playwright で行います。
+GIF を作るときは Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影し、ffmpeg でつなぎます。
+録画ごとに柱の配置や FD が変わるので、別の録画では撮影時刻や視点、線を探す範囲と FD を調整してください。
+該当する線が見つからないときは、Renderer を選択した画面を撮影します。
+
+<details>
+<summary>screenshot.py を表示する</summary>
 
 ```python
 # screenshot.py
 import json
+import subprocess
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
+
 
 def role(p):
     args = " ".join(p["command_line"] or []).split()
@@ -477,12 +492,14 @@ def role(p):
         return "browser"
     return p["name"]
 
+
 def processes(data):
     ps = data["processes"]
     tree = [p for p in ps if role(p) == "browser"]
     for p in tree:
         tree.extend(c for c in ps if c["parent_id"] == p["identity"])
     return {p["identity"]["pid"]: p for p in tree}
+
 
 def connections(data, ps):
     pairs = set()
@@ -497,6 +514,7 @@ def connections(data, ps):
                 and ps[i]["identity"] == a and ps[j]["identity"] == b):
             pairs.update(((i, j), (j, i)))
     return pairs
+
 
 def recording_targets(run):
     state = json.loads((run / "state.json").read_text())
@@ -563,6 +581,15 @@ def recording_targets(run):
     }
 
 
+def seek(ms):
+    page.locator("#timeline").evaluate("""(el, ms) => {
+        const seconds = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
+        el.value = ms / 1000 / seconds
+        el.dispatchEvent(new Event("input"))
+    }""", ms)
+    page.clock.run_for(50)
+
+
 def drag(dx, dy, button="left"):
     page.mouse.move(400, 250)
     page.mouse.down(button=button)
@@ -571,32 +598,21 @@ def drag(dx, dy, button="left"):
     page.mouse.move(90, 436)
     page.clock.run_for(1800)
 
-targets = recording_targets(run)
-(run / "targets.json").write_text(json.dumps(targets, indent=2))
-with sync_playwright() as api:
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
-    page = browser.new_page(viewport={"width": 1200, "height": 720})
-    page.clock.install()
-    page.goto("http://127.0.0.1:9426/replay/space/")
-    page.set_input_files("input[type=file]", run / "space.json")
-    page.locator("#play:enabled").wait_for(timeout=120000)
-    if page.inner_text("#play") == "Pause":
-        page.click("#play")
-    page.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=1))
+
+def focus(pid, at):
+    seek(at)
+    search = page.locator("#search")
+    search.fill(str(pid))
+    search.press("Enter")
+    search.fill("chrome")
+    search.blur()
+    page.clock.run_for(200)
+    page.locator("#pid", has_text=f"PID {pid} ·").wait_for()
+
+
+def capture_images():
     for name, (pid, at) in targets.items():
-        page.locator("#timeline").evaluate("""(el, at) => {
-            const duration = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
-            el.value = at / 1000 / duration
-            el.dispatchEvent(new Event('input'))
-        }""", at)
-        page.clock.run_for(100)
-        search = page.locator("#search")
-        search.fill(str(pid))
-        search.press("Enter")
-        search.fill("chrome")
-        search.blur()
-        page.clock.run_for(200)
-        page.locator("#pid", has_text=f"PID {pid} ·").wait_for()
+        focus(pid, at)
         if name == "overview":
             for _ in range(3):
                 page.keyboard.press(".")
@@ -606,68 +622,10 @@ with sync_playwright() as api:
             drag(460, 79)
             drag(-65, 0, "right")
         page.screenshot(path=run / f"{name}.png")
-    browser.close()
-```
 
-```sh
-work/env/bin/python screenshot.py
-```
-
-画像は `work/run` に保存されます。
-録画や画像にはコマンドラインや通信先が含まれるので、共有する前に内容を確認してください。
-
-### Space のリプレイを撮影する（connections.py）
-
-[Space のリプレイ](http://127.0.0.1:9426/replay/space/) で `work/run/space.json` を開きます。
-検索欄に Renderer の PID を入力して Enter を押し、視点が移動したら検索欄を `chrome` に書き換えます。
-左ドラッグで親が上になるように真上から見下ろし、右ドラッグとスクロールで位置と倍率を調整します。
-細い線にマウスを重ねると両端の PID と FD がわかります。
-クリックすると両端の柱に黄色い枠と PID が付き、右側に接続の詳細が表示されます。
-
-[connections.py](connections.py) はこの操作を Playwright で行い、Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影します。
-録画ごとに柱の配置や FD が変わるので、別の録画では撮影時刻や視点、線を探す範囲と FD を調整してください。
-該当する線が見つからないときは、Renderer を選択した画面を撮影します。
-
-<details>
-<summary>connections.py を表示する</summary>
-
-```python
-# connections.py
-import json
-import subprocess
-import tempfile
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from playwright.sync_api import sync_playwright
-
-run = Path("work/run")
-targets = json.loads((run / "targets.json").read_text())
-renderer = targets["renderer"][0]
-
-def seek(ms):
-    page.locator("#timeline").evaluate("""(el, ms) => {
-        const seconds = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
-        el.value = ms / 1000 / seconds
-        el.dispatchEvent(new Event("input"))
-    }""", ms)
-    page.clock.run_for(50)
-
-def drag(dx, dy, button="left"):
-    page.mouse.move(490, 250)
-    page.mouse.down(button=button)
-    page.mouse.move(490 + dx, 250 + dy, steps=5)
-    page.mouse.up(button=button)
-    page.mouse.move(90, 436)
-    page.clock.run_for(1800)
 
 def aim_camera(at, x, y, zoom=0, gpu=False):
-    seek(at)
-    search = page.locator("#search")
-    search.fill(str(renderer))
-    search.press("Enter")
-    search.fill("chrome")
-    search.blur()
-    page.clock.run_for(200)
+    focus(renderer, at)
     if gpu:
         # Pick the GPU socket from the side before returning to the overhead view.
         drag(274, 27)
@@ -682,6 +640,7 @@ def aim_camera(at, x, y, zoom=0, gpu=False):
     for _ in range(zoom):
         page.keyboard.press(",")
     drag(x, y, "right")
+
 
 def select_socket(scene, fd, box):
     peer = targets[scene][0]
@@ -708,7 +667,8 @@ def select_socket(scene, fd, box):
         raise ValueError(details)
     return True
 
-def capture(name, length_ms, network_at=None):
+
+def capture_gif(name, length_ms, network_at=None):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         page.locator("#play").evaluate("el => el.click()")
@@ -724,6 +684,23 @@ def capture(name, length_ms, network_at=None):
                         "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
                         "-loop", "0", run / f"{name}.gif"], check=True)
 
+
+def capture_gifs():
+    page.get_by_label("Playback speed").select_option("0.5")
+    # Camera positions, FDs and timing are for the recording in the article.
+    aim_camera(targets["navigation"][1] - 2100, -18, 136)
+    capture_gif("connections", 4600, network_at=2250)
+
+    aim_camera(targets["audio"][1] + 100, 37, 72, zoom=2)
+    select_socket("audio", 41, (547, 422, 602, 520))
+    capture_gif("audio-fds", 3900)
+
+    aim_camera(targets["playback"][1] - 2650, -26, 80, zoom=1, gpu=True)
+    capture_gif("playback-fds", 4900)
+
+
+targets = recording_targets(run)
+renderer = targets["renderer"][0]
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page(viewport={"width": 1200, "height": 720})
@@ -733,30 +710,20 @@ with sync_playwright() as api:
     page.locator("#play:enabled").wait_for(timeout=120000)
     if page.inner_text("#play") == "Pause":
         page.click("#play")
-    page.get_by_label("Playback speed").select_option("0.5")
     page.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=1))
-
-    # Camera positions, FDs and timing are for the recording in the article.
-    aim_camera(targets["navigation"][1] - 2100, -18, 136)
-    capture("connections", 4600, network_at=2250)
-
-    aim_camera(targets["audio"][1] + 100, 37, 72, zoom=2)
-    select_socket("audio", 41, (547, 422, 602, 520))
-    capture("audio-fds", 3900)
-
-    aim_camera(targets["playback"][1] - 2650, -26, 80, zoom=1, gpu=True)
-    capture("playback-fds", 4900)
+    capture_images()
+    capture_gifs()
     browser.close()
 ```
 
 </details>
 
 ```sh
-sudo apt install ffmpeg
-work/env/bin/python connections.py
+work/env/bin/python screenshot.py
 ```
 
-`work/run` に YouTube を開く前後の `connections.gif`、再生前の Audio Service との通信を示す `audio-fds.gif`、再生前後を比較する `playback-fds.gif` が保存されます。
+`work/run` に静止画 7 枚と、YouTube を開く前後の `connections.gif`、再生前の `audio-fds.gif`、再生前後の `playback-fds.gif` が保存されます。
+録画や画像にはコマンドラインや通信先が含まれるので、共有する前に内容を確認してください。
 
 ### 実験が終わったら VM を削除する（destroy_vm.sh）
 
