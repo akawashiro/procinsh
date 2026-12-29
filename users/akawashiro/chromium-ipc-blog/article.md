@@ -11,6 +11,8 @@ Google Chrome のもとになっている Chromium の各プロセスの役割�
 [ProcInSh](https://github.com/akawashiro/procinsh) を使うとプロセス間の親子関係やプロセス間通信の様子を可視化することができます。
 下の画像は、ProcInSh の Space で録画を開始してから 50 秒後の様子です。
 一本の柱が Linux の一つのプロセスを表しています。
+検索欄に `chrome` と入力して表示を絞り込みました。
+柱を選択すると、黄色い枠とプロセス ID（PID）が表示されます。
 Chromium 本体からプロセスの親子関係をたどると、タブを一つだけ開いたこの時点で、本体を含めて 14 個のプロセスが動いていました。
 
 ![録画開始から 50 秒後の Chromium のプロセス群](overview.png)
@@ -25,8 +27,8 @@ Chromium 本体からプロセスの親子関係をたどると、タブを一�
 
 ![約 2 秒後、Python から起動した Chromium 本体を選択した様子](startup.png)
 
-中央の白枠の `chrome`（PID 17333）が Chromium 本体です。
-手前の `python` は Chromium を起動したプロセスです。
+黄色い枠で囲まれた `chrome`（PID 17333）が、Python スクリプトから起動した Chromium 本体です。
+下に伸びる白い太線をたどると、子プロセスが見えます。
 右側の起動引数の末尾に、最初に開くページの URL として `about:blank` が見えます。
 
 ### まだ空白のタブしか開いていないとき
@@ -56,18 +58,18 @@ Space の録画を調べると、このプロセスの UDP ソケットの通信
 では、先ほどの Renderer はどうなったでしょうか。
 
 [同じ時刻に PID 17592 を選択した画面](renderer.png)では、線が重なっていて通信相手を見分けるのが大変です。
-そこで、Space の検索欄に `chrome` と入力し、親プロセスが上、子プロセスが下に来るように真上から見てみます。
+そこで、親プロセスが上、子プロセスが下に来るように、真上から見てみます。
 YouTube を開く少し前まで巻き戻して、半分の速さで再生します。
 
 ![Space で chrome に絞り込み、下の Renderer と左上の Network Service を結ぶ線を選択した様子](connections.gif)
 
-最初に白い枠で囲まれている下の柱が Renderer（PID 17592）です。
+最初に黄色い枠で囲まれている下の柱が Renderer（PID 17592）です。
 白い太線をたどると、右上にある親の zygote（PID 17486）につながっています。
 空白のタブを開いている間、この Renderer とソケットで直接つながっていた Chromium のプロセスは、本体と GPU プロセスだけでした。
 
 YouTube を開くと、Renderer から左上の柱に向かって細い線が伸び、白い粒が行き交い始めます。
-この線をクリックすると、右側に `UNIX STREAM` と表示されました。
-両端の PID を見ると、17522 と 17592 です。
+この線をクリックすると、両端の柱が黄色い枠で囲まれ、右側に `UNIX STREAM` と表示されました。
+左上の柱に PID 17522、下の柱に PID 17592 とあります。
 先ほど外部への通信が見えた Network Service と Renderer が、Unix ドメインソケットで直接やり取りしています。
 
 Renderer と右隣の柱の間にも白い粒が見えます。
@@ -131,11 +133,11 @@ Renderer と Audio Service の間には Unix ドメインソケットが 2 組�
 
 ![約 12.7 秒後、動画再生中の GPU プロセスを選択した様子](playback.png)
 
-白枠の `chrome`（PID 17520）の起動引数には `--type=gpu-process` とあります。
+黄色い枠の `chrome`（PID 17520）の起動引数には `--type=gpu-process` とあります。
 空白のタブのときから Renderer とつながっていた、描画を担当する GPU プロセスです。
 
 再生ボタンを押す少し前まで巻き戻して、中央に縦に並んだ二つの柱を見てみます。
-上が GPU プロセス、下が Renderer です。
+上が GPU プロセス（PID 17520）、下が Renderer（PID 17592）です。
 
 ![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
 
@@ -581,38 +583,60 @@ python3 analyze.py
 
 ### 各場面の画像を撮る（screenshot.py）
 
-`analyze.py` が出力した `work/run/targets.json` に従って、Space のリプレイで時刻を指定し、PID を検索して撮影します。
+記事の静止画と GIF は、[ProcInSh の 71161717](https://github.com/akawashiro/procinsh/commit/7116171787d1d6ebe3157e191fe2c3e224afcafe) で同じ録画を再生して撮影しました。
+`analyze.py` が出力した `work/run/targets.json` に従って時刻と PID を指定し、検索欄を `chrome` に書き換えてから撮影します。
+50 秒後の画像だけは、プロセス全体が見えるようにズームアウトします。
 
 ```python
 # screenshot.py
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
 targets = json.loads((run / "targets.json").read_text())
+
+def drag(dx, dy, button="left"):
+    page.mouse.move(400, 250)
+    page.mouse.down(button=button)
+    page.mouse.move(400 + dx, 250 + dy, steps=5)
+    page.mouse.up(button=button)
+    page.mouse.move(90, 436)
+    page.clock.run_for(1800)
+
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page(viewport={"width": 1200, "height": 720})
+    page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
     page.set_input_files("input[type=file]", run / "space.json")
-    page.locator("#play:enabled").wait_for(timeout=90000)
+    page.locator("#play:enabled").wait_for(timeout=120000)
     if page.inner_text("#play") == "Pause":
         page.click("#play")
+    page.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=1))
     for name, (pid, at) in targets.items():
         page.locator("#timeline").evaluate("""(el, at) => {
             const duration = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
             el.value = at / 1000 / duration
             el.dispatchEvent(new Event('input'))
         }""", at)
-        page.wait_for_timeout(800)
+        page.clock.run_for(100)
         search = page.locator("#search")
         search.fill(str(pid))
         search.press("Enter")
-        search.fill("")
+        search.fill("chrome")
         search.blur()
-        page.wait_for_timeout(900)
+        page.clock.run_for(200)
         page.locator("#pid", has_text=f"PID {pid} ·").wait_for()
+        if name == "overview":
+            for _ in range(3):
+                page.keyboard.press(".")
+            drag(426, 94)
+            drag(-170, 131, "right")
+        else:
+            drag(460, 79)
+            drag(-65, 0, "right")
         page.screenshot(path=run / f"{name}.png")
     browser.close()
 ```
@@ -630,7 +654,7 @@ work/env/bin/python screenshot.py
 検索欄に Renderer の PID を入力して Enter を押し、視点が移動したら検索欄を `chrome` に書き換えます。
 左ドラッグで親が上になるように真上から見下ろし、右ドラッグとスクロールで位置と倍率を調整します。
 細い線にマウスを重ねると両端の PID と FD がわかります。
-クリックすると右側に接続の詳細が表示されます。
+クリックすると両端の柱に黄色い枠と PID が付き、右側に接続の詳細が表示されます。
 
 [connections.py](connections.py) はこの操作を Playwright で行い、Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影します。
 録画ごとに柱の配置や FD が変わるので、別の録画では撮影時刻や視点、線を探す範囲と FD を調整してください。
