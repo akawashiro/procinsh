@@ -441,6 +441,24 @@ try {
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.selectProcess('424242:7',true))",
   );
+  // Inspect the labels actually painted on the next frame, independently of
+  // the details panel. The scene reuses the same canvas across selections.
+  const processBadges = () =>
+    evaluate<string[]>(`(async()=>{
+      const ctx=document.getElementById("labels").getContext("2d");
+      const draw=ctx.fillText, badges=[];
+      ctx.fillText=function(text,...args){
+        if(text.startsWith("PID ")) badges.push(text);
+        return draw.call(this,text,...args);
+      };
+      try {
+        await new Promise(requestAnimationFrame);
+        return badges.sort();
+      } finally {
+        ctx.fillText=draw;
+      }
+    })()`);
+  assert.deepEqual(await processBadges(), ["PID 424242"]);
   const hoverText = await until(
     () =>
       evaluate<string | null>(`(()=>{
@@ -477,6 +495,7 @@ try {
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.selectConnection('unix-exact'))",
   );
+  assert.deepEqual(await processBadges(), ["PID 424242", "PID 434343"]);
   assert.equal(
     await evaluate("document.getElementById('connection-label').textContent"),
     "UNIX STREAM",
@@ -544,6 +563,7 @@ try {
     ),
     /External \/ unknown/,
   );
+  assert.deepEqual(await processBadges(), ["PID 424242"]);
   assert.equal(
     await evaluate(
       "import(window.spaceTestModule).then(m=>m.connectionVisual('netlink') === undefined)",
@@ -562,6 +582,7 @@ try {
     true,
     "removed connection clears selection",
   );
+  assert.deepEqual(await processBadges(), []);
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.renderActivity({window_ms:100,cpu:[{process_id:{pid:424242,start_time_ticks:7},runtime_ns:40000000,switches:2,running_threads:1,cpus:[3]}],ipc:[],status:{cpu:{state:'observing'}}}))",
   );

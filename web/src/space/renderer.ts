@@ -1,7 +1,7 @@
 // Animate activity, draw the scene and labels, and adapt rendering resolution.
 import { spaceNow } from "./clock.js";
 import type * as T from "three";
-import { key, signalName } from "./model.js";
+import { key, signalName, PROCESS_HEIGHT, PROCESS_SIDE } from "./model.js";
 import { emptyActivityRetention } from "./types.js";
 import type {
   ActivityUpdate,
@@ -93,6 +93,112 @@ function cpuGlowLevel(
       ? Math.min(1, 0.82 + Math.log2(state.running_threads + 1) * 0.12)
       : activity;
   return peak * (1 - (now - state.last) / afterglowMs);
+}
+
+type ScreenPoint = { x: number; y: number };
+
+// The convex hull of the eight projected corners follows the pillar's
+// silhouette from every camera angle, including directly overhead.
+function outline(points: ScreenPoint[]) {
+  points.sort((a, b) => a.x - b.x || a.y - b.y);
+  function half() {
+    const chain: ScreenPoint[] = [];
+    for (const p of points) {
+      while (chain.length >= 2) {
+        const a = chain.at(-2)!,
+          b = chain.at(-1)!;
+        if ((b.x - a.x) * (p.y - a.y) > (b.y - a.y) * (p.x - a.x)) break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    return chain.slice(0, -1);
+  }
+  const lower = half();
+  points.reverse();
+  return lower.concat(half());
+}
+
+function processMarker(pos: T.Vector3, pid: number, camera: T.Camera) {
+  const corners: ScreenPoint[] = [];
+  const point = pos.clone();
+  const radius = PROCESS_SIDE / 2;
+  for (const x of [-radius, radius])
+    for (const y of [-radius, radius])
+      for (const z of [0, PROCESS_HEIGHT]) {
+        point.set(pos.x + x, pos.y + y, pos.z + z).project(camera);
+        // A corner behind the near plane would flip across the viewport.
+        if (point.z < -1 || point.z > 1) return;
+        corners.push({
+          x: ((1 + point.x) * innerWidth) / 2,
+          y: ((1 - point.y) * innerHeight) / 2,
+        });
+      }
+  const path = outline(corners);
+  point
+    .copy(pos)
+    .setZ(pos.z + PROCESS_HEIGHT / 2)
+    .project(camera);
+  return {
+    path,
+    text: `PID ${pid}`,
+    x: ((1 + point.x) * innerWidth) / 2,
+    y: ((1 - point.y) * innerHeight) / 2,
+  };
+}
+
+type ProcessMarker = NonNullable<ReturnType<typeof processMarker>>;
+
+function drawProcessMarkers(
+  ctx: CanvasRenderingContext2D,
+  markers: ProcessMarker[],
+) {
+  if (!markers.length) return;
+  const ink = "#08131b",
+    gold = "#ffd354";
+  ctx.save();
+  ctx.font = "bold 16px ui-monospace, SFMono-Regular, Consolas, monospace";
+  ctx.textBaseline = "middle";
+  for (const { path } of markers) {
+    ctx.beginPath();
+    for (const p of path) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+  const badges = markers.map(({ text, x, y }) => ({
+    text,
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.ceil(ctx.measureText(text).width) + 16,
+  }));
+  const [a, b] = badges;
+  if (
+    b &&
+    Math.abs(a.x - b.x) < (a.width + b.width) / 2 + 4 &&
+    Math.abs(a.y - b.y) < 32
+  ) {
+    const [upper, lower] = a.y <= b.y ? [a, b] : [b, a];
+    const mid = Math.round((upper.y + lower.y) / 2);
+    upper.y = mid - 16;
+    lower.y = mid + 16;
+  }
+  for (const { text, x, y, width } of badges) {
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - 13, width, 26, 5);
+    ctx.fillStyle = gold;
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.fillText(text, x, y + 1);
+  }
+  ctx.restore();
 }
 
 // Labels fade between shown and hidden so overlap culling never flickers.
@@ -303,6 +409,7 @@ export function createSpaceRenderer({
     const {
       nodes,
       hullIds,
+      edgeViews,
       networkViews,
       fileViews,
       netlinkViews,
@@ -377,15 +484,26 @@ export function createSpaceRenderer({
         state,
       });
     };
+    const edge = selectedEdge
+      ? edgeViews.find((v) => v.e.id === selectedEdge)?.e
+      : undefined;
+    const endpoint = edge && key(edge.endpoint.process_id);
+    const peer = edge?.peer && key(edge.peer.process_id);
+    const markers: ProcessMarker[] = [];
     for (const id of hullIds) {
       const n = nodes.get(id);
-      if (n)
-        add(
-          `process:${id}`,
-          n.name,
-          n.pos.clone().setZ(n.pos.z + 8.55),
-          id === selected,
-        );
+      if (!n) continue;
+      const active = id === selected || id === endpoint || id === peer;
+      if (active) {
+        const marker = processMarker(n.pos, n.identity.pid, camera);
+        if (marker) markers.push(marker);
+      }
+      add(
+        `process:${id}`,
+        n.name,
+        n.pos.clone().setZ(n.pos.z + PROCESS_HEIGHT + 0.55),
+        active,
+      );
     }
     for (const v of networkViews)
       add(
@@ -501,6 +619,7 @@ export function createSpaceRenderer({
       labelContext.fillText(name, x, y, max);
     }
     labelContext.globalAlpha = 1;
+    drawProcessMarkers(labelContext, markers);
   }
   resizeLabels();
 
@@ -940,6 +1059,32 @@ if (import.meta.vitest) {
         );
       }
     }
+  });
+  test("process outline excludes hidden corners and duplicate projections", () => {
+    const square = [
+      { x: 1, y: 1 },
+      { x: 5, y: 1 },
+      { x: 5, y: 5 },
+      { x: 1, y: 5 },
+    ];
+    assert.deepEqual(outline([...square, ...square]), square);
+    assert.deepEqual(
+      outline([
+        ...square,
+        { x: 3, y: 2 },
+        { x: 2, y: 5 },
+        { x: 6, y: 2 },
+        { x: 3, y: 6 },
+      ]),
+      [
+        square[0],
+        square[1],
+        { x: 6, y: 2 },
+        square[2],
+        { x: 3, y: 6 },
+        square[3],
+      ],
+    );
   });
   test("label placement fades and keeps shown labels", () => {
     const label = (name: string, depth: number, x = 100, active = false) => ({
