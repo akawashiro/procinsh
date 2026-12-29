@@ -17,6 +17,10 @@ Chromium 本体からプロセスの親子関係をたどると、タブを一�
 
 ![録画開始から 50 秒後の Chromium のプロセス群](overview.png)
 
+[この記事で使った録画をブラウザで再生できます](https://akawashiro.github.io/procinsh-recordings/replay/space/?url=https%3A%2F%2Fakawashiro.github.io%2Fprocinsh-recordings%2Fchromium-youtube.json.gz)（約 20 MB）。
+Chromium が起動してから、検索欄に `17592` と入力して Enter を押すと、この記事で追いかけるプロセスに視点が移ります。
+続けて検索欄を `chrome` に書き換えると、通信相手も表示されます。
+
 ## Chromium を起動してから YouTube の動画を再生するまで
 
 柱の上に書いてあるプロセス名を見ると、どれも `chrome` です。
@@ -440,38 +444,24 @@ bash record.sh
 Space の録画はホストの `work/run/space.json` に、再生状態の記録は `work/run/state.json` に保存されます。
 再計測するときはホストの `work/run` を退避し、新しいゲストを用意します。
 
-### Space の録画からプロセスと通信相手を調べる（analyze.py）
+### 各場面の画像を撮る（screenshot.py）
 
-Space の録画開始を 0 ミリ秒として、ゲストで記録した操作や再生の時刻と照らし合わせます。
-広告や一時停止中のサンプルを除き、対象の動画の再生位置とフレーム数が両方とも増えたことを確認します。
+記事の静止画と GIF は、[ProcInSh の 71161717](https://github.com/akawashiro/procinsh/commit/7116171787d1d6ebe3157e191fe2c3e224afcafe) で同じ録画を再生して撮影しました。
+
+`screenshot.py` は `state.json` の再生位置とフレーム数が両方とも増えたことを確認し、その直後に Audio Service と直接つながっていた Renderer を選びます。
+対象が一つに絞れない場合は撮影を停止します。
+Space のリプレイで時刻と PID を指定し、検索欄を `chrome` に書き換えてから撮影します。
+50 秒後の画像だけは、プロセス全体が見えるようにズームアウトします。
+GIF の撮影にも使う PID と時刻は `work/run/targets.json` に保存します。
 
 ```python
-# analyze.py
+# screenshot.py
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
-state = json.loads((run / "state.json").read_text())
-space = json.loads((run / "space.json").read_bytes())
-origin = round(datetime.fromisoformat(space["started_at"]).timestamp() * 1000)
-navigate = state["navigate"] - origin
-if not 0 < navigate < state["end"] - origin <= space["duration_ms"]:
-    raise ValueError("Check the recording duration and the two clocks")
-
-def playing(s):
-    return (s["url"] == "https://www.youtube.com/watch?v=MGt25mv4-2Q"
-            and "YouTube" in s["title"] and s.get("ad") is False
-            and s.get("paused") is False)
-
-samples = state["samples"]
-first = next((b for a, b in zip(samples, samples[1:]) if playing(a) and playing(b)
-              and b["position"] > a["position"] and b["frames"] > a["frames"]), None)
-if first is None:
-    raise ValueError("Could not verify YouTube playback")
-playback = first["time"] - origin
-print("Navigate (ms)", navigate, "Click (ms)", state["clicked"] and state["clicked"] - origin)
-print("Playback (ms)", playback, "Position (s)", first["position"], "Frames", first["frames"])
 
 def role(p):
     args = " ".join(p["command_line"] or []).split()
@@ -491,111 +481,83 @@ def processes(data):
     return {p["identity"]["pid"]: p for p in tree}
 
 def connections(data, ps):
+    pairs = set()
     for r in data["fd_relations"]:
-        a, b = r["endpoint"], r["peer"]
-        if r["label"] not in ("UNIX STREAM", "UNIX SEQPACKET") or not b:
+        if not r["peer"] or r["candidate"] or r["shared"]:
             continue
-        if r["candidate"] or r["shared"]:
+        if r["label"] not in ("UNIX STREAM", "UNIX SEQPACKET"):
             continue
-        for x, y in ((a, b), (b, a)):
-            i, j = x["process_id"]["pid"], y["process_id"]["pid"]
-            if (i != j and x["process_id"] == ps.get(i, {}).get("identity")
-                    and y["process_id"] == ps.get(j, {}).get("identity")):
-                yield i, j, x["resource"], x["fd"], y["fd"]
+        a, b = r["endpoint"]["process_id"], r["peer"]["process_id"]
+        i, j = a["pid"], b["pid"]
+        if (i != j and i in ps and j in ps
+                and ps[i]["identity"] == a and ps[j]["identity"] == b):
+            pairs.update(((i, j), (j, i)))
+    return pairs
 
-snapshots = []
-links = {}
-with (run / "space.tsv").open("w") as out, (run / "activity.tsv").open("w") as activity:
-    print("ms", "processes", "pid", "parent", "role", "unix_peers", "remote_443",
-          sep="\t", file=out)
-    print("ms", "window_ms", "pid", "fd", "peer", "peer_fd", "write_bytes", "writes",
-          "read_bytes", "reads", sep="\t", file=activity)
+def recording_targets(run):
+    state = json.loads((run / "state.json").read_text())
+    space = json.loads((run / "space.json").read_bytes())
+    origin = round(datetime.fromisoformat(space["started_at"]).timestamp() * 1000)
+    navigate = state["navigate"] - origin
+    if not 0 < navigate < state["end"] - origin <= space["duration_ms"]:
+        raise ValueError("Check the recording duration and the two clocks")
+
+    def playing(s):
+        return (s["url"] == "https://www.youtube.com/watch?v=MGt25mv4-2Q"
+                and "YouTube" in s["title"] and s.get("ad") is False
+                and s.get("paused") is False)
+
+    samples = state["samples"]
+    first = next((b for a, b in zip(samples, samples[1:]) if playing(a) and playing(b)
+                  and b["position"] > a["position"] and b["frames"] > a["frames"]), None)
+    if first is None:
+        raise ValueError("Could not verify YouTube playback")
+    playback = first["time"] - origin
+    print("Navigate (ms)", navigate, "Click (ms)", state["clicked"] and state["clicked"] - origin)
+    print("Playback (ms)", playback, "Position (s)", first["position"], "Frames", first["frames"])
+
+    snapshots = []
     for event in space["events"]:
-        data, t = event["data"], round(event["at_ms"])
-        if event["type"] == "snapshot":
-            ps = processes(data)
-            links = list(connections(data, ps))
-            if not ps:
-                continue
-            roles = {i: role(p) for i, p in ps.items()}
-            snapshots.append((t, roles, links))
-            for i, p in ps.items():
-                peers = sorted({j for pid, j, *_ in links if i == pid})
-                remote = {s["protocol"]["kind"] + "/" + s["remote"]["ip"]
-                          for r in data["fd_relations"]
-                          if r["endpoint"]["process_id"] == p["identity"]
-                          and (s := r["socket"]) and (s["remote"] or {}).get("port") == 443}
-                print(t, len(ps), i, (p["parent_id"] or {}).get("pid", "-"), roles[i],
-                      ",".join(map(str, peers)) or "-", ",".join(sorted(remote)) or "-",
-                      sep="\t", file=out)
-        else:
-            for i, j, resource, fd, other in links:
-                rows = [r for r in data.get("ipc", []) if r["process_id"] == ps[i]["identity"]
-                        and r["resource"] == resource]
-                if rows:
-                    totals = [sum(r[k] for r in rows if r["write"] == write)
-                              for write in (True, False) for k in ("bytes", "count")]
-                    print(t, data["window_ms"], i, fd, j, other, *totals, sep="\t", file=activity)
+        if event["type"] != "snapshot":
+            continue
+        data = event["data"]
+        ps = processes(data)
+        if ps:
+            roles = {pid: role(p) for pid, p in ps.items()}
+            snapshots.append((round(event["at_ms"]), roles, connections(data, ps)))
 
-def find_pid(snap, role_name):
-    return next(i for i, name in snap[1].items() if name == role_name)
+    def find_pid(snap, role_name):
+        return next(i for i, name in snap[1].items() if name == role_name)
 
-def scene(snap, pid):
-    return [pid, snap[0] + 50]
+    def scene(snap, pid):
+        return [pid, snap[0] + 50]
 
-if not snapshots or space["duration_ms"] < 50_000:
-    raise ValueError("Expected at least 50 seconds of Space data with Chromium")
-before = next(s for s in reversed(snapshots) if s[0] + 50 < navigate)
-during = next(s for s in snapshots if s[0] >= playback)
-overview = next(s for s in reversed(snapshots) if s[0] <= 50_000)
-browser = find_pid(during, "browser")
-pairs = {(i, j) for i, j, *_ in during[2]
-         if during[1][i] == "renderer" and during[1][j] == "audio.mojom.AudioService"}
-if len(pairs) != 1:
-    raise ValueError(f"Expected one Renderer/Audio Service pair, found {pairs}")
-renderer, audio = pairs.pop()
-network = find_pid(during, "network.mojom.NetworkService")
-after = next(s for s in snapshots if s[0] >= navigate
-             and any(i == renderer and j == network for i, j, *_ in s[2]))
-connected = next(s for s in snapshots if s[0] >= navigate
-                 and any(i == renderer and j == audio for i, j, *_ in s[2]))
-targets = {
-    "startup": scene(snapshots[0], browser),
-    "empty-tab": scene(before, renderer if renderer in before[1] else browser),
-    "navigation": scene(after, network),
-    "renderer": scene(after, renderer),
-    "audio": scene(connected, audio),
-    "playback": scene(during, find_pid(during, "gpu-process")),
-    "overview": [renderer if renderer in overview[1] else browser, 50_000],
-}
-(run / "targets.json").write_text(json.dumps(targets, indent=2))
-```
+    if not snapshots or space["duration_ms"] < 50_000:
+        raise ValueError("Expected at least 50 seconds of Space data with Chromium")
+    before = next(s for s in reversed(snapshots) if s[0] + 50 < navigate)
+    during = next(s for s in snapshots if s[0] >= playback)
+    overview = next(s for s in reversed(snapshots) if s[0] <= 50_000)
+    browser = find_pid(during, "browser")
+    pairs = {(i, j) for i, j in during[2]
+             if during[1][i] == "renderer" and during[1][j] == "audio.mojom.AudioService"}
+    if len(pairs) != 1:
+        raise ValueError(f"Expected one Renderer/Audio Service pair, found {pairs}")
+    renderer, audio = pairs.pop()
+    network = find_pid(during, "network.mojom.NetworkService")
+    after = next(s for s in snapshots if s[0] >= navigate
+                 and (renderer, network) in s[2])
+    connected = next(s for s in snapshots if s[0] >= navigate
+                     and (renderer, audio) in s[2])
+    return {
+        "startup": scene(snapshots[0], browser),
+        "empty-tab": scene(before, renderer if renderer in before[1] else browser),
+        "navigation": scene(after, network),
+        "renderer": scene(after, renderer),
+        "audio": scene(connected, audio),
+        "playback": scene(during, find_pid(during, "gpu-process")),
+        "overview": [renderer if renderer in overview[1] else browser, 50_000],
+    }
 
-```sh
-python3 analyze.py
-```
-
-`work/run/space.tsv` には各プロセスの親、役割、Unix ドメインソケットの接続相手と、相手のポートが 443 番の通信先を出力します。
-`work/run/activity.tsv` には、直前のスナップショットで相手を特定できたソケットの読み書きの量と回数を出力します。
-
-今回の録画では、再生を確認した直後に Audio Service と直接つながっていた Renderer が一つだけだったので、これを撮影対象にしました。
-この組が一つに絞れない場合は、TSV を出力したところで解析を停止します。
-
-### 各場面の画像を撮る（screenshot.py）
-
-記事の静止画と GIF は、[ProcInSh の 71161717](https://github.com/akawashiro/procinsh/commit/7116171787d1d6ebe3157e191fe2c3e224afcafe) で同じ録画を再生して撮影しました。
-`analyze.py` が出力した `work/run/targets.json` に従って時刻と PID を指定し、検索欄を `chrome` に書き換えてから撮影します。
-50 秒後の画像だけは、プロセス全体が見えるようにズームアウトします。
-
-```python
-# screenshot.py
-import json
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from playwright.sync_api import sync_playwright
-
-run = Path("work/run")
-targets = json.loads((run / "targets.json").read_text())
 
 def drag(dx, dy, button="left"):
     page.mouse.move(400, 250)
@@ -605,6 +567,8 @@ def drag(dx, dy, button="left"):
     page.mouse.move(90, 436)
     page.clock.run_for(1800)
 
+targets = recording_targets(run)
+(run / "targets.json").write_text(json.dumps(targets, indent=2))
 with sync_playwright() as api:
     browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
     page = browser.new_page(viewport={"width": 1200, "height": 720})
