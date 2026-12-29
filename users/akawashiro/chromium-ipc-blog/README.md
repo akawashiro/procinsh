@@ -46,7 +46,7 @@ URL の指定から 6 秒以降に停止中のプレーヤーの再生ボタン�
 撮影する Renderer は、再生を確認した直後に Audio Service と直接つながっていたものを選びます。
 この組が一つに絞れない場合、解析は TSV を保存したところで停止します。
 
-## Renderer の通信を真上から見る
+## Space のリプレイを撮影する
 
 録画と解析が終わったら、ホストで次のコマンドを実行します。
 
@@ -55,14 +55,15 @@ sudo apt install ffmpeg
 work/env/bin/python connections.py
 ```
 
-`connections.py` は `space.json`、`state.json`、`targets.json` から次の 3 つの GIF を作ります。
-`work/run` に画像と、それぞれの撮影に使った Space のリプレイ用 JSON が保存されます。
+`connections.py` は Space で元の `space.json` を開き、検索欄に `chrome` と入力します。
+`targets.json` の PID と時刻をもとに親が上になる向きで 0.5 倍速のリプレイを撮影し、次の GIF を `work/run` に保存します。
 
-- [YouTube を開く前後](connections.gif)では Renderer とその通信相手の 5 プロセスを表示します。
-- [再生前の音声処理](audio-fds.gif)では Audio Service につながる 2 組のソケットを比較します。
-- [再生ボタンを押す前後](playback-fds.gif)では GPU プロセスと Audio Service への書き込みが最も多かったソケットをそれぞれ 1 組ずつ表示します。
+- [YouTube を開く前後の Network Service との通信](connections.gif)
+- [再生ボタンを押す前の Audio Service との通信](audio-fds.gif)
+- [再生ボタンを押す前後の GPU プロセスとの通信](playback-fds.gif)
 
-記事と同様に、比較する 5 プロセスが空白のタブのときから存在し、クリック前に音声用のソケットが 2 組できることを前提にしています。
+撮影時刻や視点、線を探す範囲と FD は記事の録画に合わせています。
+両端の PID と Renderer 側の FD が一致する線が見つからないときは、Renderer を選択した画面を撮影します。
 
 ## ゲストを削除する
 

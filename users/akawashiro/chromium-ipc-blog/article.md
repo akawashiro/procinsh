@@ -56,24 +56,29 @@ Space の録画を調べると、このプロセスの UDP ソケットの通信
 では、先ほどの Renderer はどうなったでしょうか。
 
 [同じ時刻に PID 17592 を選択した画面](renderer.png)では、線が重なっていて通信相手を見分けるのが大変です。
-そこで、Space の録画から Renderer と通信相手の計 5 プロセスを抜き出し、真上から見てみます。
-柱には起動引数からわかった役割と PID を表示し、線は PID 17592 につながる Unix ドメインソケット（`UNIX STREAM`）だけを残しました。
-YouTube を開く前後の 5 秒間を半分の速さで再生します。
+そこで、Space の検索欄に `chrome` と入力し、親プロセスが上、子プロセスが下に来るように真上から見てみます。
+YouTube を開く少し前まで巻き戻して、半分の速さで再生します。
 
-![真上から見た Renderer と通信相手の変化、YouTube を開くと左上の Storage と右下の Network にも白い粒が行き交う](connections.gif)
+![Space で chrome に絞り込み、下の Renderer と左上の Network Service を結ぶ線を選択した様子](connections.gif)
 
-上の中央にあるのが Renderer（PID 17592）です。
-空白のタブを開いているときは、左下の Chromium 本体（Browser）と真下の GPU プロセスにつながっています。
-上の表示が `about:blank` から `YouTube` に切り替わったあと、左上の Storage Service と右下の Network Service にも線が伸びます。
+最初に白い枠で囲まれている下の柱が Renderer（PID 17592）です。
+白い太線をたどると、右上にある親の zygote（PID 17486）につながっています。
+空白のタブを開いている間、この Renderer とソケットで直接つながっていた Chromium のプロセスは、本体と GPU プロセスだけでした。
 
-右下の線を見てください。
-Renderer から Network Service に向かう白い粒と、逆向きに動く白い粒が見えます。
-先ほど外部への通信が見えた Network Service と、Renderer が双方向にやり取りしています。
+YouTube を開くと、Renderer から左上の柱に向かって細い線が伸び、白い粒が行き交い始めます。
+この線をクリックすると、右側に `UNIX STREAM` と表示されました。
+両端の PID を見ると、17522 と 17592 です。
+先ほど外部への通信が見えた Network Service と Renderer が、Unix ドメインソケットで直接やり取りしています。
+
+Renderer と右隣の柱の間にも白い粒が見えます。
+こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
 
 白い粒の動きはソケットの読み書きの向きを表しています。
-Space は約 1 秒間の集計をもとに粒を描くので、粒の数を数えても読み書きの回数やバイト数はわかりません。
-ここで、同じ録画の集計値を見てみます。
-録画開始から 6.8 秒の時点で集計された約 1 秒間に、PID 17592 は Network Service につながるソケットに 23,920 バイト書き込み、202,688 バイト読み込んでいました。
+Space は約 1 秒間の集計をもとに[粒を描く](https://github.com/akawashiro/procinsh/blob/ab465a32/web/src/space/renderer.ts#L57-L78)ので、粒の数を数えても読み書きの回数やバイト数はわかりません。
+右側の `Latest activity` には、選んだ接続の両端で観測した[読み書きのバイト数と回数の合計](https://github.com/akawashiro/procinsh/blob/ab465a32/web/src/space/data.ts#L563-L569)が表示されます。
+Network Service との接続で最初に表示されたのは `452992 bytes / 743 operations` です。
+これは録画開始から約 6.8 秒の時点で集計された約 1 秒間の記録です。
+同じ区間で Renderer 側だけを調べると、23,920 バイト書き込み、202,688 バイト読み込んでいました。
 
 ### 再生ボタンを押す前に Audio Service が現れる
 
@@ -107,21 +112,17 @@ Renderer の親は `--type=zygote` で起動した PID 17486 で、Audio Service
 プレーヤーを調べると、録画開始から 7.7 秒の時点では一時停止中で、再生位置は 0 秒でした。
 このとき、Renderer と Audio Service はもう通信していたのでしょうか。
 
-二つのプロセスの間には Unix ドメインソケットが 2 組ありました。
-先ほどと同じように真上から見てみます。
-上段は Renderer 側のファイルディスクリプター（FD）が 41 のソケット、下段は FD 42 のソケットです。
-どちらも左が Renderer、右が Audio Service です。
+Renderer と Audio Service の間には Unix ドメインソケットが 2 組ありました。
+そのうち、Renderer 側のファイルディスクリプター（FD）が 41、Audio Service 側が 20 の接続を選択してみます。
 
-![再生ボタンを押す前の Renderer と Audio Service の通信、上段の FD 41 では白い粒の往復が続き、下段の FD 42 では途切れる](audio-fds.gif)
+![再生ボタンを押す前から右下の Renderer と左上の Audio Service の間を白い粒が行き交う様子](audio-fds.gif)
 
-最初は上下とも白い粒が両方向に動きます。
-しばらくすると、下段の粒は見えなくなりますが、上段では何度も行き交っています。
+右下の Renderer と左上の Audio Service の間を、白い粒が何度も行き交っています。
 まだ再生ボタンを押していません。
 
-各段の下に、Space が直近の約 1 秒間に集計した Renderer 側の書き込み（`WRITE`）と読み込み（`READ`）の回数とバイト数を表示しました。
-録画開始から 7.84 秒の集計を見ると、下段の FD 42 では 1 回で 104 バイト書き込み、1 回で 64 バイト読み込んでいます。
-上段の FD 41 では、読み書きともに 44 回で 176 バイトです。
-1 回あたり平均 4 バイトのやり取りが、再生前から繰り返されています。
+右側の `Latest activity` を見ると、最初は `700 bytes / 175 operations`、次は `768 bytes / 192 operations`、その次は `752 bytes / 188 operations` です。
+バイト数を回数で割ると、どれも 1 回あたり平均 4 バイトです。
+もう一つのソケット（Renderer 側の FD 42）では、再生前に Renderer が 104 バイトを 1 回書き込み、64 バイトを 1 回読み込んだだけでした。
 
 ### 動画を再生する
 
@@ -133,17 +134,21 @@ Renderer の親は `--type=zygote` で起動した PID 17486 で、Audio Service
 白枠の `chrome`（PID 17520）の起動引数には `--type=gpu-process` とあります。
 空白のタブのときから Renderer とつながっていた、描画を担当する GPU プロセスです。
 
-今度は、再生ボタンを押す少し前まで録画を巻き戻します。
-上段は Renderer と GPU プロセスをつなぐソケット（Renderer 側の FD 28）、下段は先ほど白い粒の往復が続いていた Audio Service とのソケット（FD 41）です。
+再生ボタンを押す少し前まで巻き戻して、中央に縦に並んだ二つの柱を見てみます。
+上が GPU プロセス、下が Renderer です。
 
-![再生ボタンを押す前後の Renderer の通信、上段は GPU プロセスとのやり取り、下段は Audio Service とのやり取り](playback-fds.gif)
+![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
 
-`Before click` から `After click` に切り替わる前後で、各段の `WRITE` を見比べてみてください。
-上段では、10.77 秒の集計で 71 回、629,152 バイトだった書き込みが、13.81 秒の集計では 97 回、2,305,928 バイトに増えました。
-この二つの区間で比べると、書き込んだ量は 3 倍以上です。
+再生ボタンを押す前から白い粒が行き交っていて、粒の動きだけではどこで再生が始まったのかよくわかりません。
+そこで、Renderer の FD 28 と GPU プロセスの FD 43 をつなぐ線を選び、右側の `Latest activity` を見てみます。
 
-一方、下段ではどちらも 47 回で 188 バイトです。
-動画を再生しても、Audio Service への書き込みは 1 回あたり平均 4 バイトのままでした。
+再生ボタンを押す直前、録画開始から約 10.8 秒の集計では `1258528 bytes / 158 operations` でした。
+再生が始まったあと、約 13.8 秒の集計では `4632912 bytes / 440 operations` です。
+この二つの区間を比べると、読み書きしたバイト数の合計は 3 倍以上になりました。
+
+一方、先ほどの Audio Service との接続はどうでしょうか。
+同じ二つの区間で Renderer から FD 41 への書き込みを調べると、どちらも 47 回で 188 バイトでした。
+動画を再生しても、1 回あたり平均 4 バイトのままです。
 これだけでどうやって音声を送っているのでしょうか。
 
 Chromium の [audio_data_pipe.mojom](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.112/media/mojo/mojom/audio_data_pipe.mojom#9) に、音声を再生するときの仕組みが説明されています。
@@ -619,198 +624,136 @@ work/env/bin/python screenshot.py
 画像は `work/run` に保存されます。
 録画や画像にはコマンドラインや通信先が含まれるので、共有する前に内容を確認してください。
 
-### Renderer の通信を真上から見る（connections.py）
+### Space のリプレイを撮影する（connections.py）
 
-[connections.py](connections.py) は、`space.json` から対象のプロセス、ソケット、読み書きの記録を抜き出して Space のリプレイで開きます。
-起動引数で見分けた役割と PID を柱の名前にし、親子関係の線を省きます。
-カメラを真上に移動し、時刻と操作を表示した画面を 50 ミリ秒おきに撮影し、毎秒 10 枚で再生します。
+[Space のリプレイ](http://127.0.0.1:9426/replay/space/) で `work/run/space.json` を開きます。
+検索欄に Renderer の PID を入力して Enter を押し、視点が移動したら検索欄を `chrome` に書き換えます。
+左ドラッグで親が上になるように真上から見下ろし、右ドラッグとスクロールで位置と倍率を調整します。
+細い線にマウスを重ねると両端の PID と FD がわかります。
+クリックすると右側に接続の詳細が表示されます。
 
-白い粒は [Space の描画処理](https://github.com/akawashiro/procinsh/blob/ab465a32/web/src/space/renderer.ts#L57-L78)によるものです。
-上下に並べた画像の右上は録画開始からの時間で、下の行は直近の集計時刻と Renderer 側の読み書きの記録です。
-その集計に該当する読み書きがない場合は `—` と表示しています。
+[connections.py](connections.py) はこの操作を Playwright で行い、Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影します。
+録画ごとに柱の配置や FD が変わるので、別の録画では撮影時刻や視点、線を探す範囲と FD を調整してください。
+該当する線が見つからないときは、Renderer を選択した画面を撮影します。
 
 <details>
 <summary>connections.py を表示する</summary>
 
 ```python
 # connections.py
-import json, subprocess, tempfile
-from datetime import datetime
+import json
+import subprocess
+import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
-space = json.loads((run / "space.json").read_bytes())
-state = json.loads((run / "state.json").read_text())
 targets = json.loads((run / "targets.json").read_text())
-origin = round(datetime.fromisoformat(space["started_at"]).timestamp() * 1000)
-navigate = state["navigate"] - origin
-if state["clicked"] is None:
-    raise ValueError("Expected a click before playback")
-click = state["clicked"] - origin
 renderer = targets["renderer"][0]
-gpu = targets["playback"][0]
-audio, audio_start = targets["audio"]
-labels = {renderer: "Renderer", targets["startup"][0]: "Browser",
-          gpu: "GPU", targets["navigation"][0]: "Network"}
 
-def snapshot(t):
-    return next(e["data"] for e in reversed(space["events"])
-                if e["type"] == "snapshot" and e["at_ms"] <= t)
+def seek(ms):
+    page.locator("#timeline").evaluate("""(el, ms) => {
+        const seconds = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
+        el.value = ms / 1000 / seconds
+        el.dispatchEvent(new Event("input"))
+    }""", ms)
+    page.clock.run_for(50)
 
-def streams(data):
-    for r in data["fd_relations"]:
-        if not r["peer"] or r["label"] != "UNIX STREAM" or r["shared"] or r["candidate"]:
-            continue
-        a, b = r["endpoint"], r["peer"]
-        if b["process_id"]["pid"] == renderer:
-            a, b = b, a
-        if a["process_id"]["pid"] == renderer and b["process_id"]["pid"] != renderer:
-            yield r, a, b
+def drag(dx, dy, button="left"):
+    page.mouse.move(490, 250)
+    page.mouse.down(button=button)
+    page.mouse.move(490 + dx, 250 + dy, steps=5)
+    page.mouse.up(button=button)
+    page.mouse.move(90, 436)
+    page.clock.run_for(1800)
 
-def extract(names, start, end, socket=None):
-    ids = {p["identity"]["pid"]: p["identity"] for p in snapshot(start)["processes"]
-           if p["identity"]["pid"] in names}
-    if ids.keys() != names.keys():
-        raise ValueError("A process is missing at the start of the clip")
-    events = []
-    for event in space["events"]:
-        t, data = event["at_ms"], event["data"]
-        if t > end + 1500:
-            break
-        if event["type"] == "snapshot":
-            nodes = [dict(p, name=f"{names[i]} {i}", parent_id=None)
-                     for p in data["processes"]
-                     if ids.get(i := p["identity"]["pid"]) == p["identity"]]
-            if len(nodes) != len(ids):
-                if t > start:
-                    break
-                continue
-            sockets, resources = [], []
-            for r, a, b in streams(data):
-                if a["process_id"] not in ids.values() or b["process_id"] not in ids.values():
-                    continue
-                if socket and a["resource"] != socket["resource"]:
-                    continue
-                sockets.append(r)
-                resources.extend([a["resource"], b["resource"]])
-            frame = {"processes": nodes, "fd_relations": sockets}
-        elif events:
-            rows = [r for r in data.get("ipc", []) if r["resource"] in resources
-                    and r["process_id"] in ids.values()]
-            frame = {"window_ms": data["window_ms"], "status": data["status"], "ipc": rows}
-        else:
-            continue
-        events.append(dict(event, data=frame))
-    if not events or events[-1]["at_ms"] < end:
-        raise ValueError("Incomplete recording")
-    return dict(space, initial_snapshot=events[0]["data"], events=events,
-                duration_ms=events[-1]["at_ms"])
+def aim_camera(at, x, y, zoom=0, gpu=False):
+    seek(at)
+    search = page.locator("#search")
+    search.fill(str(renderer))
+    search.press("Enter")
+    search.fill("chrome")
+    search.blur()
+    page.clock.run_for(200)
+    if gpu:
+        # Pick the GPU socket from the side before returning to the overhead view.
+        drag(274, 27)
+        drag(-200, 60, "right")
+        seek(at)
+        if not select_socket("playback", 28, (335, 430, 420, 480)):
+            return aim_camera(at, x, y, zoom)
+        drag(200, -60, "right")
+        drag(152, 180)
+    else:
+        drag(426, 207)
+    for _ in range(zoom):
+        page.keyboard.press(",")
+    drag(x, y, "right")
 
-def stats(clip, t):
-    sample = next((e for e in reversed(clip["events"])
-                   if e["type"] == "activity" and e["at_ms"] <= t), None)
-    if not sample:
-        return ""
-    rows = [r for r in sample["data"]["ipc"] if r["process_id"]["pid"] == renderer]
-    values = []
-    for write in (True, False):
-        total = sum(r["bytes"] for r in rows if r["write"] == write)
-        count = sum(r["count"] for r in rows if r["write"] == write)
-        values.append(f"{count} × / {total:,} B" if count else "—")
-    return f'{sample["at_ms"]/1000:.2f} s   Renderer   WRITE  {values[0]}     READ  {values[1]}'
+def select_socket(scene, fd, box):
+    peer = targets[scene][0]
+    # Use Space's tooltip to distinguish overlapping lines in this recording.
+    point = page.locator("#world").evaluate(r"""(canvas, [box, local, peer]) => {
+        const [x1, y1, x2, y2] = box, tip = document.querySelector("#hover")
+        for (let y = y1; y < y2; y += 2) {
+            for (let x = x1; x < x2; x += 2) {
+                canvas.dispatchEvent(new PointerEvent("pointermove", {clientX:x, clientY:y}))
+                const text = tip.textContent
+                if (!tip.hidden && text.startsWith("UNIX STREAM") &&
+                    text.split("\n")[1]?.split(" ↔ ").includes(local) && text.includes(peer)) return [x, y]
+            }
+        }
+    }""", [box, f"PID {renderer} / FD {fd}", f"PID {peer} / FD "])
+    if not point:
+        page.mouse.move(90, 436)
+        print(f"{scene}: no match for {renderer}/{fd} to {peer}, keeping Renderer selected")
+        return False
+    page.mouse.click(*point)
+    page.mouse.move(90, 436)
+    details = page.locator("aside").inner_text()
+    if not all(s in details for s in ("UNIX STREAM", f"PID {renderer} ·", f"FD {fd} ·", f"PID {peer} ·")):
+        raise ValueError(details)
+    return True
 
-def capture(browser, folder, key, clip, start, count, title=None, flip=False):
-    source = run / f"{key}.json"
-    source.write_text(json.dumps(clip))
-    page = browser.new_page(viewport={"width": 1440, "height": 800})
+def capture(name, length_ms, network_at=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        page.locator("#play").evaluate("el => el.click()")
+        # At 0.5x, 100 ms on screen advances the recording by 50 ms.
+        for i in range(length_ms // 50):
+            if i * 50 == network_at:
+                select_socket("navigation", 31, (485, 350, 575, 435))
+            page.clock.run_for(100)
+            page.screenshot(path=folder / f"{i:03}.png")
+        page.locator("#play").evaluate("el => el.click()")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "10",
+                        "-i", folder / "%03d.png", "-filter_complex",
+                        "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
+                        "-loop", "0", run / f"{name}.gif"], check=True)
+
+with sync_playwright() as api:
+    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    page = browser.new_page(viewport={"width": 1200, "height": 720})
+    page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
-    page.set_input_files("input[type=file]", source)
-    page.locator("#play:enabled").wait_for()
+    page.set_input_files("input[type=file]", run / "space.json")
+    page.locator("#play:enabled").wait_for(timeout=120000)
     if page.inner_text("#play") == "Pause":
         page.click("#play")
-    page.click("#reset")
-    page.mouse.move(400, 240)
-    page.mouse.down()
-    # Top view, with the Renderer on the left for both socket comparisons.
-    page.mouse.move(877 if flip else 477, 490, steps=10)
-    page.mouse.up()
-    page.wait_for_timeout(1700)
-    if title:
-        page.keyboard.press(",")
-    page.add_style_tag(content="""
-        #world { filter: brightness(1.5) }
-        #stamp, #stats { position: fixed; left: 391px; width: 658px; color: #97fbe3;
-                 font: bold 16px monospace; }
-        #stamp { display: flex; justify-content: space-between; padding-bottom: 12px;
-                 border-bottom: 1px solid #295459 }
-        #stats { top: 492px; color: #e5f4ff; font-size: 14px; white-space: pre }
-    """)
-    page.evaluate("""top => {
-        document.body.insertAdjacentHTML('beforeend',
-          '<div id="stamp"><span></span><span></span><span></span></div><div id="stats"></div>')
-        document.querySelector('#stamp').style.top = top + 'px'
-    }""", 290 if title else 147)
-    for n in range(count):
-        t = start + n * 50
-        phase = ("Before click" if t < click else "After click") if title else (
-            "about:blank" if t < navigate else "YouTube")
-        page.locator("#timeline").evaluate("""(el, [fraction, text, stats]) => {
-            el.value = fraction
-            el.dispatchEvent(new Event('input'))
-            document.querySelectorAll('#stamp span').forEach((s,i) => s.textContent = text[i])
-            document.querySelector('#stats').textContent = stats
-        }""", [t / clip["duration_ms"], [title or "procinsh · SPACE REPLAY", phase,
-                f"{t/1000:.2f} s"], stats(clip, t) if title else ""])
-        page.screenshot(path=folder / f"{key}-{n:03}.png",
-                        clip={"x": 360, "y": 265 if title else 122,
-                              "width": 720, "height": 270 if title else 506})
-    page.close()
+    page.get_by_label("Playback speed").select_option("0.5")
+    page.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=1))
 
-def encode(folder, name, *keys):
-    inputs = []
-    for key in keys:
-        inputs.extend(["-framerate", "10", "-i", folder / f"{key}-%03d.png"])
-    stack = "vstack," if len(keys) == 2 else ""
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
-                    stack + "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
-                    "-loop", "0", run / f"{name}.gif"], check=True)
+    # Camera positions, FDs and timing are for the recording in the article.
+    aim_camera(targets["navigation"][1] - 2100, -18, 136)
+    capture("connections", 4600, network_at=2250)
 
-storage = next(p for p in snapshot(navigate)["processes"]
-               if "--utility-sub-type=storage.mojom.StorageService" in " ".join(p["command_line"] or []))
-labels[storage["identity"]["pid"]] = "Storage"
-pairs = [(a, b) for _, a, b in streams(snapshot(audio_start)) if b["process_id"]["pid"] == audio]
-def writes(pair):
-    return sum(r["bytes"] for e in space["events"] if e["type"] == "activity"
-               and audio_start <= e["at_ms"] <= click + 3000 for r in e["data"].get("ipc", [])
-               if r["resource"] == pair[0]["resource"] and r["write"])
-primary, other = sorted(pairs, key=writes, reverse=True)
-graphics = max(((a, b) for _, a, b in streams(snapshot(click)) if b["process_id"]["pid"] == gpu),
-               key=writes)
+    aim_camera(targets["audio"][1] + 100, 37, 72, zoom=2)
+    select_socket("audio", 41, (547, 422, 602, 520))
+    capture("audio-fds", 3900)
 
-if click - audio_start < 1000:
-    raise ValueError("Expected at least one second of audio activity before the click")
-
-with tempfile.TemporaryDirectory() as tmp, sync_playwright() as api:
-    folder = Path(tmp)
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
-    clip = extract(labels, navigate - 1500, navigate + 3500)
-    capture(browser, folder, "connections", clip, navigate - 1500, 100)
-    encode(folder, "connections", "connections")
-    for name, start, count, rows in [
-        ("audio-fds", audio_start, min(80, (click - audio_start) // 50), [primary, other]),
-        ("playback-fds", click - 1600, 100, [graphics, primary]),
-    ]:
-        keys = []
-        for a, b in rows:
-            pid = b["process_id"]["pid"]
-            peer = "GPU" if pid == gpu else "Audio"
-            title = f'Renderer FD {a["fd"]} ↔ {peer} FD {b["fd"]}'
-            key = f'{name}-{a["fd"]}'
-            keys.append(key)
-            clip = extract({renderer: "Renderer", pid: peer}, start, start + count * 50, a)
-            capture(browser, folder, key, clip, start, count, title, flip=pid < renderer)
-        encode(folder, name, *keys)
+    aim_camera(targets["playback"][1] - 2650, -26, 80, zoom=1, gpu=True)
+    capture("playback-fds", 4900)
     browser.close()
 ```
 
@@ -821,7 +764,7 @@ sudo apt install ffmpeg
 work/env/bin/python connections.py
 ```
 
-`work/run` に YouTube を開く前後の `connections.gif`、音声用のソケットを比較する `audio-fds.gif`、再生前後を比較する `playback-fds.gif` が保存されます。
+`work/run` に YouTube を開く前後の `connections.gif`、再生前の Audio Service との通信を示す `audio-fds.gif`、再生前後を比較する `playback-fds.gif` が保存されます。
 
 ### 実験が終わったら VM を削除する（destroy_vm.sh）
 

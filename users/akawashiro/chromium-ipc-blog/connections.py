@@ -1,179 +1,115 @@
 # connections.py
-import json, subprocess, tempfile
-from datetime import datetime
+import json
+import subprocess
+import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 run = Path("work/run")
-space = json.loads((run / "space.json").read_bytes())
-state = json.loads((run / "state.json").read_text())
 targets = json.loads((run / "targets.json").read_text())
-origin = round(datetime.fromisoformat(space["started_at"]).timestamp() * 1000)
-navigate = state["navigate"] - origin
-if state["clicked"] is None:
-    raise ValueError("Expected a click before playback")
-click = state["clicked"] - origin
 renderer = targets["renderer"][0]
-gpu = targets["playback"][0]
-audio, audio_start = targets["audio"]
-labels = {renderer: "Renderer", targets["startup"][0]: "Browser",
-          gpu: "GPU", targets["navigation"][0]: "Network"}
 
-def snapshot(t):
-    return next(e["data"] for e in reversed(space["events"])
-                if e["type"] == "snapshot" and e["at_ms"] <= t)
+def seek(ms):
+    page.locator("#timeline").evaluate("""(el, ms) => {
+        const seconds = parseFloat(el.getAttribute("aria-valuetext").split("/")[1])
+        el.value = ms / 1000 / seconds
+        el.dispatchEvent(new Event("input"))
+    }""", ms)
+    page.clock.run_for(50)
 
-def streams(data):
-    for r in data["fd_relations"]:
-        if not r["peer"] or r["label"] != "UNIX STREAM" or r["shared"] or r["candidate"]:
-            continue
-        a, b = r["endpoint"], r["peer"]
-        if b["process_id"]["pid"] == renderer:
-            a, b = b, a
-        if a["process_id"]["pid"] == renderer and b["process_id"]["pid"] != renderer:
-            yield r, a, b
+def drag(dx, dy, button="left"):
+    page.mouse.move(490, 250)
+    page.mouse.down(button=button)
+    page.mouse.move(490 + dx, 250 + dy, steps=5)
+    page.mouse.up(button=button)
+    page.mouse.move(90, 436)
+    page.clock.run_for(1800)
 
-def extract(names, start, end, socket=None):
-    ids = {p["identity"]["pid"]: p["identity"] for p in snapshot(start)["processes"]
-           if p["identity"]["pid"] in names}
-    if ids.keys() != names.keys():
-        raise ValueError("A process is missing at the start of the clip")
-    events = []
-    for event in space["events"]:
-        t, data = event["at_ms"], event["data"]
-        if t > end + 1500:
-            break
-        if event["type"] == "snapshot":
-            nodes = [dict(p, name=f"{names[i]} {i}", parent_id=None)
-                     for p in data["processes"]
-                     if ids.get(i := p["identity"]["pid"]) == p["identity"]]
-            if len(nodes) != len(ids):
-                if t > start:
-                    break
-                continue
-            sockets, resources = [], []
-            for r, a, b in streams(data):
-                if a["process_id"] not in ids.values() or b["process_id"] not in ids.values():
-                    continue
-                if socket and a["resource"] != socket["resource"]:
-                    continue
-                sockets.append(r)
-                resources.extend([a["resource"], b["resource"]])
-            frame = {"processes": nodes, "fd_relations": sockets}
-        elif events:
-            rows = [r for r in data.get("ipc", []) if r["resource"] in resources
-                    and r["process_id"] in ids.values()]
-            frame = {"window_ms": data["window_ms"], "status": data["status"], "ipc": rows}
-        else:
-            continue
-        events.append(dict(event, data=frame))
-    if not events or events[-1]["at_ms"] < end:
-        raise ValueError("Incomplete recording")
-    return dict(space, initial_snapshot=events[0]["data"], events=events,
-                duration_ms=events[-1]["at_ms"])
+def aim_camera(at, x, y, zoom=0, gpu=False):
+    seek(at)
+    search = page.locator("#search")
+    search.fill(str(renderer))
+    search.press("Enter")
+    search.fill("chrome")
+    search.blur()
+    page.clock.run_for(200)
+    if gpu:
+        # Pick the GPU socket from the side before returning to the overhead view.
+        drag(274, 27)
+        drag(-200, 60, "right")
+        seek(at)
+        if not select_socket("playback", 28, (335, 430, 420, 480)):
+            return aim_camera(at, x, y, zoom)
+        drag(200, -60, "right")
+        drag(152, 180)
+    else:
+        drag(426, 207)
+    for _ in range(zoom):
+        page.keyboard.press(",")
+    drag(x, y, "right")
 
-def stats(clip, t):
-    sample = next((e for e in reversed(clip["events"])
-                   if e["type"] == "activity" and e["at_ms"] <= t), None)
-    if not sample:
-        return ""
-    rows = [r for r in sample["data"]["ipc"] if r["process_id"]["pid"] == renderer]
-    values = []
-    for write in (True, False):
-        total = sum(r["bytes"] for r in rows if r["write"] == write)
-        count = sum(r["count"] for r in rows if r["write"] == write)
-        values.append(f"{count} × / {total:,} B" if count else "—")
-    return f'{sample["at_ms"]/1000:.2f} s   Renderer   WRITE  {values[0]}     READ  {values[1]}'
+def select_socket(scene, fd, box):
+    peer = targets[scene][0]
+    # Use Space's tooltip to distinguish overlapping lines in this recording.
+    point = page.locator("#world").evaluate(r"""(canvas, [box, local, peer]) => {
+        const [x1, y1, x2, y2] = box, tip = document.querySelector("#hover")
+        for (let y = y1; y < y2; y += 2) {
+            for (let x = x1; x < x2; x += 2) {
+                canvas.dispatchEvent(new PointerEvent("pointermove", {clientX:x, clientY:y}))
+                const text = tip.textContent
+                if (!tip.hidden && text.startsWith("UNIX STREAM") &&
+                    text.split("\n")[1]?.split(" ↔ ").includes(local) && text.includes(peer)) return [x, y]
+            }
+        }
+    }""", [box, f"PID {renderer} / FD {fd}", f"PID {peer} / FD "])
+    if not point:
+        page.mouse.move(90, 436)
+        print(f"{scene}: no match for {renderer}/{fd} to {peer}, keeping Renderer selected")
+        return False
+    page.mouse.click(*point)
+    page.mouse.move(90, 436)
+    details = page.locator("aside").inner_text()
+    if not all(s in details for s in ("UNIX STREAM", f"PID {renderer} ·", f"FD {fd} ·", f"PID {peer} ·")):
+        raise ValueError(details)
+    return True
 
-def capture(browser, folder, key, clip, start, count, title=None, flip=False):
-    source = run / f"{key}.json"
-    source.write_text(json.dumps(clip))
-    page = browser.new_page(viewport={"width": 1440, "height": 800})
+def capture(name, length_ms, network_at=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        page.locator("#play").evaluate("el => el.click()")
+        # At 0.5x, 100 ms on screen advances the recording by 50 ms.
+        for i in range(length_ms // 50):
+            if i * 50 == network_at:
+                select_socket("navigation", 31, (485, 350, 575, 435))
+            page.clock.run_for(100)
+            page.screenshot(path=folder / f"{i:03}.png")
+        page.locator("#play").evaluate("el => el.click()")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "10",
+                        "-i", folder / "%03d.png", "-filter_complex",
+                        "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
+                        "-loop", "0", run / f"{name}.gif"], check=True)
+
+with sync_playwright() as api:
+    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
+    page = browser.new_page(viewport={"width": 1200, "height": 720})
+    page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
-    page.set_input_files("input[type=file]", source)
-    page.locator("#play:enabled").wait_for()
+    page.set_input_files("input[type=file]", run / "space.json")
+    page.locator("#play:enabled").wait_for(timeout=120000)
     if page.inner_text("#play") == "Pause":
         page.click("#play")
-    page.click("#reset")
-    page.mouse.move(400, 240)
-    page.mouse.down()
-    # Top view, with the Renderer on the left for both socket comparisons.
-    page.mouse.move(877 if flip else 477, 490, steps=10)
-    page.mouse.up()
-    page.wait_for_timeout(1700)
-    if title:
-        page.keyboard.press(",")
-    page.add_style_tag(content="""
-        #world { filter: brightness(1.5) }
-        #stamp, #stats { position: fixed; left: 391px; width: 658px; color: #97fbe3;
-                 font: bold 16px monospace; }
-        #stamp { display: flex; justify-content: space-between; padding-bottom: 12px;
-                 border-bottom: 1px solid #295459 }
-        #stats { top: 492px; color: #e5f4ff; font-size: 14px; white-space: pre }
-    """)
-    page.evaluate("""top => {
-        document.body.insertAdjacentHTML('beforeend',
-          '<div id="stamp"><span></span><span></span><span></span></div><div id="stats"></div>')
-        document.querySelector('#stamp').style.top = top + 'px'
-    }""", 290 if title else 147)
-    for n in range(count):
-        t = start + n * 50
-        phase = ("Before click" if t < click else "After click") if title else (
-            "about:blank" if t < navigate else "YouTube")
-        page.locator("#timeline").evaluate("""(el, [fraction, text, stats]) => {
-            el.value = fraction
-            el.dispatchEvent(new Event('input'))
-            document.querySelectorAll('#stamp span').forEach((s,i) => s.textContent = text[i])
-            document.querySelector('#stats').textContent = stats
-        }""", [t / clip["duration_ms"], [title or "procinsh · SPACE REPLAY", phase,
-                f"{t/1000:.2f} s"], stats(clip, t) if title else ""])
-        page.screenshot(path=folder / f"{key}-{n:03}.png",
-                        clip={"x": 360, "y": 265 if title else 122,
-                              "width": 720, "height": 270 if title else 506})
-    page.close()
+    page.get_by_label("Playback speed").select_option("0.5")
+    page.clock.pause_at(datetime.now(timezone.utc) + timedelta(seconds=1))
 
-def encode(folder, name, *keys):
-    inputs = []
-    for key in keys:
-        inputs.extend(["-framerate", "10", "-i", folder / f"{key}-%03d.png"])
-    stack = "vstack," if len(keys) == 2 else ""
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
-                    stack + "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none",
-                    "-loop", "0", run / f"{name}.gif"], check=True)
+    # Camera positions, FDs and timing are for the recording in the article.
+    aim_camera(targets["navigation"][1] - 2100, -18, 136)
+    capture("connections", 4600, network_at=2250)
 
-storage = next(p for p in snapshot(navigate)["processes"]
-               if "--utility-sub-type=storage.mojom.StorageService" in " ".join(p["command_line"] or []))
-labels[storage["identity"]["pid"]] = "Storage"
-pairs = [(a, b) for _, a, b in streams(snapshot(audio_start)) if b["process_id"]["pid"] == audio]
-def writes(pair):
-    return sum(r["bytes"] for e in space["events"] if e["type"] == "activity"
-               and audio_start <= e["at_ms"] <= click + 3000 for r in e["data"].get("ipc", [])
-               if r["resource"] == pair[0]["resource"] and r["write"])
-primary, other = sorted(pairs, key=writes, reverse=True)
-graphics = max(((a, b) for _, a, b in streams(snapshot(click)) if b["process_id"]["pid"] == gpu),
-               key=writes)
+    aim_camera(targets["audio"][1] + 100, 37, 72, zoom=2)
+    select_socket("audio", 41, (547, 422, 602, 520))
+    capture("audio-fds", 3900)
 
-if click - audio_start < 1000:
-    raise ValueError("Expected at least one second of audio activity before the click")
-
-with tempfile.TemporaryDirectory() as tmp, sync_playwright() as api:
-    folder = Path(tmp)
-    browser = api.chromium.launch(executable_path="/usr/bin/google-chrome")
-    clip = extract(labels, navigate - 1500, navigate + 3500)
-    capture(browser, folder, "connections", clip, navigate - 1500, 100)
-    encode(folder, "connections", "connections")
-    for name, start, count, rows in [
-        ("audio-fds", audio_start, min(80, (click - audio_start) // 50), [primary, other]),
-        ("playback-fds", click - 1600, 100, [graphics, primary]),
-    ]:
-        keys = []
-        for a, b in rows:
-            pid = b["process_id"]["pid"]
-            peer = "GPU" if pid == gpu else "Audio"
-            title = f'Renderer FD {a["fd"]} ↔ {peer} FD {b["fd"]}'
-            key = f'{name}-{a["fd"]}'
-            keys.append(key)
-            clip = extract({renderer: "Renderer", pid: peer}, start, start + count * 50, a)
-            capture(browser, folder, key, clip, start, count, title, flip=pid < renderer)
-        encode(folder, name, *keys)
+    aim_camera(targets["playback"][1] - 2650, -26, 80, zoom=1, gpu=True)
+    capture("playback-fds", 4900)
     browser.close()
