@@ -10,6 +10,7 @@ import type {
 } from "../shared/api-types.js";
 import type { Region } from "./types.js";
 export const PROCESS_SIDE = 2.2;
+export const PROCESS_HEIGHT = 8;
 export const remoteLabel = (socket: SocketEndpoint | null | undefined) =>
   socket?.remote_hostname && socket.remote
     ? `${socket.remote_hostname}:${socket.remote.port}`
