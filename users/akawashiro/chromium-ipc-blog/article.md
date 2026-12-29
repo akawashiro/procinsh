@@ -2,8 +2,7 @@
 
 Google Chrome や Firefox は、複数のプロセスを連携させてウェブブラウザを構成しています。
 Google Chrome のもとになっている Chromium の各プロセスの役割は、公式ドキュメント [Multi-process Architecture](https://www.chromium.org/developers/design-documents/multi-process-architecture/) で解説されています。
-この記事では、Chromium で YouTube にアクセスする場合を例に、各プロセスの役割を観察します。
-実験には、[https://www.youtube.com/watch?v=MGt25mv4-2Q](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] を使います。
+この記事では、Chromium で [YouTube](https://www.youtube.com/watch?v=MGt25mv4-2Q)[^chrome-miku] にアクセスする場合を例に、各プロセスの役割を観察します。
 
 [^chrome-miku]: 「Google Chrome : Hatsune Miku (初音ミク)」です。
     自分はこの動画が好きなので実験のアクセス先によく使います。
