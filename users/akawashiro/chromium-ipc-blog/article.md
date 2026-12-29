@@ -244,7 +244,8 @@ echo "VM launched. SSH is ready."
 ```
 
 ホストの 22426 番ポートをゲストの SSH ポートに転送しています。
-次の `exec_on_guest.sh` を使うと、たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを確認できます。
+次の `exec_on_guest.sh` を使うと任意のコマンドをゲスト上で実行できます。
+たとえば `./exec_on_guest.sh uname -r` でゲストのカーネルのバージョンを確認できます。
 
 ```sh
 #!/bin/bash
