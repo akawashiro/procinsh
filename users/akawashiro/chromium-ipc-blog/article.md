@@ -90,6 +90,7 @@ Mojoification とはこれも想像になりますが、Chromium の各機能を
 
 Renderer と右隣の柱の間にも白い粒が見えます。
 こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
+[Storage Service](https://chromium.googlesource.com/chromium/src/+/main/components/services/storage?autodive=0%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F/) もあまり情報がないのですが、録画から推測するにログなどをストレージに書き込んでいるように思われます。
 
 ### 再生ボタンを押す前に Audio Service が現れる
 
@@ -107,9 +108,9 @@ Renderer と右隣の柱の間にも白い粒が見えます。
 
 黄色い枠の `chrome`（PID 17520）の起動引数には `--type=gpu-process` とあります。
 空白のタブのときから Renderer とつながっていた、描画を担当する GPU プロセスです。
-
 再生ボタンを押す少し前まで巻き戻して、中央に縦に並んだ二つの柱を見てみます。
 上が GPU プロセス（PID 17520）、下が Renderer（PID 17592）です。
+Renderer プロセスが GPU プロセスにデータを送り描画されているのであろうと思われます。
 
 ![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
 
