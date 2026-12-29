@@ -66,6 +66,12 @@ async fn security_and_embedded_resources() {
             403,
         ),
         ("127.0.0.1:8080", None, "/", 200),
+        (
+            "localhost:8080",
+            None,
+            "/replay/space/?url=https://example.org/demo",
+            200,
+        ),
         ("localhost:8080", None, "/THREE-LICENSE.txt", 200),
         ("localhost:8080", None, "/assets/missing.js", 404),
         ("node.example:9090", None, "/api/config", 200),
@@ -96,6 +102,17 @@ async fn security_and_embedded_resources() {
             .await
             .unwrap();
         assert_eq!(response.status().as_u16(), status);
+        if status == 200 {
+            let csp = response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap();
+            let directive = if path.starts_with("/replay/space/") {
+                "connect-src 'self' https:;"
+            } else {
+                "connect-src 'self';"
+            };
+            assert!(csp.contains(directive), "{path}: {csp}");
+        }
     }
 }
 

@@ -552,6 +552,16 @@ Choose a recording in the live SPACE or replay menu and press **Open demo** for 
 
 Open the Chromium demo at `/replay/space/?recording=chromium-ubuntu26` on the published site. `recording` is an allowlisted ID, not an arbitrary user-supplied fetch URL. Firefox uses `?recording=firefox-ubuntu26`. Embedded and static builds share bundled recordings. Synthetic data exists only in private test fixtures outside published assets.
 
+For larger recordings, pass an absolute HTTPS URL in the separate `url` parameter. The viewer fetches the recording directly in the browser without credentials or a referrer. The host must allow CORS from the viewer origin, including on redirects. Use a public URL since it appears in browser history. Pass the unescaped source URL to `searchParams.set` so nested query parameters survive.
+
+```js
+const replay = new URL("https://akawashiro.github.io/procinsh/main/demo/replay/space/");
+replay.searchParams.set("url", "https://example.org/recordings/build.json.gz");
+console.log(replay.href);
+```
+
+Opening the link loads and validates the entire recording before playback. The local replay limits apply. If both parameters are present, `recording` wins. Choosing a bundled demo or local file cancels an outstanding remote fetch and removes `url`. If the host blocks browser access, download the recording and drop it onto the viewer.
+
 To meet [Cloudflare Pages Free limits](https://developers.cloudflare.com/pages/platform/limits/), the build fails if any static asset, including a published demo, exceeds 25 MiB. No conversion into a split format or sidecar files is required.
 
 For deployment under a path prefix, build with `PROCINSH_REPLAY_BASE=/prefix/ npm --prefix web run build:replay` and serve output under that prefix. Asset URLs and demo fetches follow the base path.
