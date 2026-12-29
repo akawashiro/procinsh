@@ -85,8 +85,13 @@ YouTube を開くと、Renderer から左上の柱に向かって細い線が伸
 先ほど外部への通信が見えた Network Service と Renderer が、Unix ドメインソケットで直接やり取りしています。
 
 Network Service とは Chromium の中で外部との通信を司っているプロセスであり、自分が観察している限りではすべての通信がこのプロセスを経由して行われます。
-詳しく解説している資料は見つけられなかったのですが、[https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service](https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service) からリンクされている [Design document](https://docs.google.com/document/d/1wAHLw9h7gGuqJNCgG1mP1BmLtCGfZ2pys-PdZQ1vg7M/edit?pref=2&pli=1&tab=t.0#heading=h.7001qjw7yymp) を見ると、Chromium の Mojoification に伴って導入されたようです。
+詳しく解説している資料は見つけられなかったのですが、[https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service](https://chromium.googlesource.com/chromium/src/+/main/services/network/README.md#Network-Service) からリンクされている [デザインドキュメント](https://docs.google.com/document/d/1wAHLw9h7gGuqJNCgG1mP1BmLtCGfZ2pys-PdZQ1vg7M/edit?pref=2&pli=1&tab=t.0#heading=h.7001qjw7yymp) を見ると、Chromium の Mojoification に伴って導入されたようです。
 Mojoification とはこれも想像になりますが、Chromium の各機能を [Mojo](https://chromium.googlesource.com/chromium/src/+/HEAD/mojo/README.md) というプロセス間通信の仕組みを使ってプロセスに分割していく運動だったようです。
+
+余談ですが、このような歴史的経緯を見るのは面白いですね。
+このデザインドキュメントが書かれたのは 2016 年でもう 10 年も前のことのようです。
+作者の John Abd-El-Malek さんはいまどこで何をしていらっしゃるんでしょう...?
+AI の台頭に伴ってこんなふうに人間の息遣いを感じるようなことはなくなっていくのかもしれません。
 
 Renderer と右隣の柱の間にも白い粒が見えます。
 こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
@@ -98,6 +103,9 @@ Renderer と右隣の柱の間にも白い粒が見えます。
 
 録画を約 7.4 秒のところで止めると、起動引数に `--utility-sub-type=audio.mojom.AudioService` とあるプロセス（PID 17700）が見えます。
 音声を扱う [Audio Service](https://chromium.googlesource.com/chromium/src/+/HEAD/services/audio/) です。
+[https://docs.google.com/document/d/1s_Fd1WRDdpb5n6C2MSJjeC3fis6hULZwfKMeDd4K5tI/edit?tab=t.0](https://docs.google.com/document/d/1s_Fd1WRDdpb5n6C2MSJjeC3fis6hULZwfKMeDd4K5tI/edit?tab=t.0) に例によって古そうなデザインドキュメントがあります。
+ChromeOS と Linux が分けて書かれているのがちょっと興味深いですね。
+この２つって同じものではないんですか?
 
 ### 動画を再生する
 
@@ -113,6 +121,12 @@ Renderer と右隣の柱の間にも白い粒が見えます。
 Renderer プロセスが GPU プロセスにデータを送り描画されているのであろうと思われます。
 
 ![動画の再生前後に Space で中央上の GPU プロセスと中央下の Renderer を結ぶソケットを選択した様子](playback-fds.gif)
+
+## まとめ
+
+Chromium がどのように仕事をプロセスに分割するかを YouTube の動画を再生する例を通じて見ました。
+ソフトウェアアーキテクチャが興味深いのはもちろんですが、Chromium が 10年以上続く老舗のソフトウェアであることからソフトウェアアーキオロジーとしても興味深いものがありました。
+ついでに、[https://github.com/akawashiro/procinsh](https://github.com/akawashiro/procinsh) をスターしておいてください。
 
 ## 付録：実験環境と録画方法
 
