@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["MemorySampleKind","SampleSource","SensorState"],"struct":["AuxData","EnvironmentData","InstructionBytes","LiveSample","MemoryActivity","MemoryMaps","MemoryRollup","MemorySample","ObservationData","PageFaultBatch","PageFaultSample","ProcessDetailSnapshot","ProcessSceneSample","ProcessSummary","SystemActivity","SystemMonitorStatus"]};

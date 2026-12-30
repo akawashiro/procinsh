@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DISASSEMBLY_RADIUS","FRAME_CONTEXT_INSTRUCTIONS","MAX_REQUEST","MAX_RESPONSE","SESSION_LEASE","TIMEOUT"],"enum":["AcquiredData","MonitorEvent","MonitorRequest","MonitorResponse","ProcessResource"],"struct":["HelperIdentity","InstructionWindow","ProcessId"],"type":["WireResponse"]};
