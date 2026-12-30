@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`initial_observation`] | `pub(crate)` | `fn initial_observation(current: &`[`ProcessSample`]`) -> `[`ProcessObservation`] |
-//! | [`next_observation`] | `pub(crate)` | `fn next_observation(previous: &`[`ProcessSample`]`, current: &`[`ProcessSample`]`) -> `[`ProcessObservation`] |
+//! - [`initial_observation`] (`pub(crate)`) `fn initial_observation(current: &`[`ProcessSample`]`) -> `[`ProcessObservation`]
+//! - [`next_observation`] (`pub(crate)`) `fn next_observation(previous: &`[`ProcessSample`]`, current: &`[`ProcessSample`]`) -> `[`ProcessObservation`]
 
 use crate::ipc::model::process::{
     IoStats, ProcessObservation, ProcessSample, Rates, ticks_per_second,
@@ -90,7 +88,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::process::ProcessObserva
     }
 }
 
-/// Raw process and thread counters with monotonic measurement time; no derived rates.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::process::ProcessSample")]

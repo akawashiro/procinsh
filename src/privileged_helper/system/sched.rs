@@ -6,7 +6,7 @@
 //! | --- | --- | --- |
 //! | [`CpuActivityCollector`] | `pub(super)` | `struct CpuActivityCollector` |
 //! | [`create_cpu_activity_collector`] | `pub(super)` | `fn create_cpu_activity_collector() -> `[`Result`]`<`[`CpuActivityCollector`]`>` |
-//! | [`collect_cpu_activity_collector`] | `pub(super)` | `fn collect_cpu_activity_collector( state: &mut `[`CpuActivityCollector`]`, now: u64, _snapshot: &`[`crate::ipc::model::system::SystemSnapshot`]`, ) -> `[`Result`]`<`[`crate::ipc::activity::CpuCounters`]`>` |
+//! | [`collect_cpu_activity_collector`] | `pub(super)` | `fn collect_cpu_activity_collector(state: &mut `[`CpuActivityCollector`]`, now: u64) -> `[`Result`]`<`[`crate::ipc::activity::CpuCounters`]`>` |
 
 use anyhow::{Context, Result};
 use libbpf_rs::{MapCore, MapFlags, ObjectBuilder};
@@ -36,7 +36,6 @@ pub(super) fn create_cpu_activity_collector() -> Result<CpuActivityCollector> {
 pub(super) fn collect_cpu_activity_collector(
     state: &mut CpuActivityCollector,
     now: u64,
-    _snapshot: &crate::ipc::model::system::SystemSnapshot,
 ) -> Result<crate::ipc::activity::CpuCounters> {
     let current = state
         .obj

@@ -15,6 +15,8 @@ bpftool version
 npm --prefix web ci
 npm --prefix web run build
 
+# Keep test process inspection offline. Debuginfod tests use a loopback fixture.
+export DEBUGINFOD_URLS=
 suite=$1
 shift
 case "$suite" in

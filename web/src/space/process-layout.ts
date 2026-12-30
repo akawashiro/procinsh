@@ -359,16 +359,16 @@ export function stableLayout(
 
 if (import.meta.vitest) {
   const { test } = import.meta.vitest;
+  const assert: typeof import("node:assert/strict") = (
+    await import("node:assert/strict")
+  ).default;
   const processNode = (pid: number, parent: number | null = null) => ({
     identity: { pid, start_time_ticks: pid * 10 },
     parent_id:
       parent !== null ? { pid: parent, start_time_ticks: parent * 10 } : null,
   });
 
-  test("kthreadd root is packed before systemd without changing tree internals", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("kthreadd root is packed before systemd without changing tree internals", () => {
     const nodes = [
       { ...processNode(1), name: "systemd" },
       { ...processNode(2), name: "kthreadd" },
@@ -410,10 +410,7 @@ if (import.meta.vitest) {
     assert.deepEqual(stableLayout(nodes), layout);
   });
 
-  test("names do not reorder ordinary roots or kthreadd-named children", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("names do not reorder ordinary roots or kthreadd-named children", () => {
     const nodes = [
       processNode(1),
       processNode(2),
@@ -428,10 +425,7 @@ if (import.meta.vitest) {
     assert.deepEqual(treeLayout(named), treeLayout(nodes));
   });
 
-  test("leaf siblings wrap while recursive branches stay side by side", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("leaf siblings wrap while recursive branches stay side by side", () => {
     const nodes = [processNode(1)];
     const branches: string[][] = [];
     for (let i = 0; i < 12; i++) {
@@ -469,10 +463,7 @@ if (import.meta.vitest) {
       );
   });
 
-  test("mixed leaf blocks and recursive branches occupy separate horizontal ranges", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("mixed leaf blocks and recursive branches occupy separate horizontal ranges", () => {
     const leaves = [
       processNode(2, 1),
       ...Array.from({ length: 30 }, (_, i) => processNode(i + 4, 1)),
@@ -519,10 +510,7 @@ if (import.meta.vitest) {
     assert.deepEqual(treeLayout([...nodes].reverse()), layout);
   });
 
-  test("root trees can wrap while preserving internal leaf rows", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("root trees can wrap while preserving internal leaf rows", () => {
     const trees = Array.from({ length: 20 }, (_, i) => [
       processNode(i * 100 + 1),
       ...Array.from({ length: 15 }, (_, j) =>
@@ -561,10 +549,7 @@ if (import.meta.vitest) {
     }
   });
 
-  test("process tree and stable layout", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("process tree and stable layout", () => {
     assert.deepEqual(treeLayout([]), new Map());
     const tree = treeLayout([
       processNode(1),

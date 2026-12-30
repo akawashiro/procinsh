@@ -6,9 +6,7 @@
 //! | --- | --- | --- |
 //! | [`read_mapped_file_ranges`] | `pub(super)` | `fn read_mapped_file_ranges( id: `[`ProcessId`]`, map: &`[`MemoryMap`]`, ranges: &[`[`FileRange`]`], ) -> `[`anyhow::Result`]`<`[`crate::ipc::schema::MonitorResponse`]`>` |
 
-use crate::ipc::elf::{
-    FileChunk, FileRange, MAX_FILE_SIZE, MAX_RANGES, MAX_READ_SIZE, MappedFileData,
-};
+use crate::ipc::elf::{FileChunk, FileRange, MAX_RANGES, MAX_READ_SIZE, MappedFileData};
 use crate::ipc::model::memory::MemoryMap;
 use crate::ipc::schema::ProcessId;
 #[cfg(test)]
@@ -80,9 +78,6 @@ pub(super) fn read_mapped_file_ranges(
     let Some((descriptor, before)) = matching_file(id, map) else {
         return Ok(MonitorResponse::MappedFile(None));
     };
-    if before.len() > MAX_FILE_SIZE {
-        return Ok(MonitorResponse::MappedFile(None));
-    }
     let identity = file_identity(&before);
     anyhow::ensure!(ranges.len() <= MAX_RANGES, "too many mapped file ranges");
     let mut total = 0u64;
@@ -200,9 +195,10 @@ mod tests {
         wrong.inode = 0;
         assert!(read_mapped_elf_file(id, &wrong).is_none());
         let large = root.join("large");
+        let offset = 256 * 1024 * 1024;
         fs::File::create(&large)
             .unwrap()
-            .set_len(MAX_FILE_SIZE + 1)
+            .write_all_at(b"symbols", offset)
             .unwrap();
         let meta = fs::metadata(&large).unwrap();
         let large_map = crate::ipc::model::memory::parse_map(&format!(
@@ -214,6 +210,23 @@ mod tests {
         ))
         .unwrap();
         assert!(read_mapped_elf_file(id, &large_map).is_none());
+        let crate::ipc::schema::MonitorResponse::MappedFile(Some(tail)) =
+            read_mapped_file_ranges(id, &large_map, &[FileRange { offset, length: 7 }]).unwrap()
+        else {
+            panic!("a small range at a large offset should be readable");
+        };
+        assert_eq!(tail.chunks[0].bytes, b"symbols");
+        assert!(
+            read_mapped_file_ranges(
+                id,
+                &large_map,
+                &[FileRange {
+                    offset: 0,
+                    length: MAX_READ_SIZE + 1,
+                }]
+            )
+            .is_err()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

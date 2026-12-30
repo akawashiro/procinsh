@@ -1,6 +1,7 @@
 // Apply full/delta snapshots and validate the sequence and process-map baselines.
 import { key } from "./model.js";
 import type {
+  EntryDelta,
   SystemSnapshot,
   SystemSnapshotUpdate,
 } from "../shared/api-types.js";
@@ -19,32 +20,18 @@ export function mergeSnapshot(
   )
     throw new Error("Snapshot baseline mismatch");
   const known = new Map(previous.processes.map((p) => [key(p.identity), p]));
-  const relations = new Map(
-    (update.kind === "full" ? [] : previous.fd_relations).map((r) => [r.id, r]),
-  );
-  if (update.fd_relations_delta) {
-    for (const id of update.fd_relations_delta.remove) relations.delete(id);
-    for (const r of update.fd_relations_delta.upsert) relations.set(r.id, r);
-  }
-  const handles = new Map(
-    (update.kind === "full" ? [] : (previous.device_handles ?? [])).map((h) => [
-      h.id,
-      h,
-    ]),
-  );
-  if (update.device_handles_delta) {
-    for (const id of update.device_handles_delta.remove) handles.delete(id);
-    for (const h of update.device_handles_delta.upsert) handles.set(h.id, h);
-  }
-  const rdma = new Map(
-    (update.kind === "full" ? [] : (previous.rdma_relations ?? [])).map((r) => [
-      r.id,
-      r,
-    ]),
-  );
-  if (update.rdma_relations_delta) {
-    for (const id of update.rdma_relations_delta.remove) rdma.delete(id);
-    for (const r of update.rdma_relations_delta.upsert) rdma.set(r.id, r);
+  function mergeEntries<T extends { id: string }>(
+    before: T[] = [],
+    delta?: EntryDelta<T>,
+  ) {
+    const entries = new Map(
+      (update.kind === "full" ? [] : before).map((entry) => [entry.id, entry]),
+    );
+    if (delta) {
+      for (const id of delta.remove) entries.delete(id);
+      for (const entry of delta.upsert) entries.set(entry.id, entry);
+    }
+    return [...entries.values()];
   }
   const {
     device_handles_delta: _handles,
@@ -53,13 +40,19 @@ export function mergeSnapshot(
   } = update;
   return {
     ...rest,
-    fd_relations: update.fd_relations ?? [...relations.values()],
-    rdma_relations: update.rdma_relations ?? [...rdma.values()],
+    fd_relations:
+      update.fd_relations ??
+      mergeEntries(previous.fd_relations, update.fd_relations_delta),
+    rdma_relations:
+      update.rdma_relations ??
+      mergeEntries(previous.rdma_relations, update.rdma_relations_delta),
     rdma_ports: update.rdma_ports ?? previous.rdma_ports ?? [],
     hardware_devices:
       update.hardware_devices ?? previous.hardware_devices ?? [],
     hardware_paths: update.hardware_paths ?? previous.hardware_paths ?? [],
-    device_handles: update.device_handles ?? [...handles.values()],
+    device_handles:
+      update.device_handles ??
+      mergeEntries(previous.device_handles, update.device_handles_delta),
     processes: update.processes.map((p) => {
       const old =
         update.kind === "full" ? undefined : known.get(key(p.identity));

@@ -11,6 +11,8 @@
 //! | [`list_processes`] | `pub(super)` | `async fn list_processes( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`HostQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_observation`] | `pub(super)` | `async fn get_process_observation( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_threads`] | `pub(super)` | `async fn get_process_threads( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
+//! | [`get_process_disassembly`] | `pub(super)` | `async fn get_process_disassembly(`[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`DisassemblyQuery`]`>) -> `[`ApiResult`]` |
+//! | [`DisassemblyQuery`] | `pub(super)` | `struct DisassemblyQuery` |
 //! | [`get_process_maps`] | `pub(super)` | `async fn get_process_maps( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_environment`] | `pub(super)` | `async fn get_process_environment( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
 //! | [`get_process_file_descriptors`] | `pub(super)` | `async fn get_process_file_descriptors( `[`State`]`(s): `[`State`]`<`[`Arc`]`<`[`AppState`]`>>, `[`Query`]`(query): `[`Query`]`<`[`ProcessQuery`]`>, ) -> `[`ApiResult`] |
@@ -54,6 +56,12 @@ impl From<anyhow::Error> for ApiError {
             StatusCode::SERVICE_UNAVAILABLE
         } else if message.contains("Too many viewers") {
             StatusCode::TOO_MANY_REQUESTS
+        } else if message == "Process memory is unavailable in privacy mode." {
+            StatusCode::FORBIDDEN
+        } else if message == "This agent does not support process disassembly." {
+            StatusCode::NOT_IMPLEMENTED
+        } else if message == "Memory mapping changed." {
+            StatusCode::CONFLICT
         } else if message.contains("Process exited") {
             StatusCode::GONE
         } else {
@@ -119,6 +127,61 @@ pub(super) async fn get_process_threads(
     request_process_resource(&s, query, ProcessResource::Threads).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DisassemblyQuery {
+    host: Option<String>,
+    pid: i32,
+    start_time_ticks: u64,
+    mapping_start: String,
+    mapping_end: String,
+    address: String,
+}
+
+fn parse_memory_address(value: &str) -> Result<u64, ApiError> {
+    value
+        .strip_prefix("0x")
+        .filter(|digits| {
+            (1..=16).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .ok_or_else(|| {
+            create_api_error(
+                StatusCode::BAD_REQUEST,
+                "Expected a 0x-prefixed 64-bit hexadecimal address.".into(),
+            )
+        })
+}
+
+pub(super) async fn get_process_disassembly(
+    State(s): State<Arc<AppState>>,
+    Query(query): Query<DisassemblyQuery>,
+) -> ApiResult {
+    let mapping_start = parse_memory_address(&query.mapping_start)?;
+    let mapping_end = parse_memory_address(&query.mapping_end)?;
+    let address = parse_memory_address(&query.address)?;
+    if query.pid <= 0 || !(mapping_start..mapping_end).contains(&address) {
+        return Err(create_api_error(
+            StatusCode::BAD_REQUEST,
+            "Expected a positive PID and an address inside the mapping.".into(),
+        ));
+    }
+    let request = MonitorRequest::ProcessDisassembly {
+        id: ProcessId {
+            pid: query.pid,
+            start_time_ticks: query.start_time_ticks,
+        },
+        mapping_start,
+        mapping_end,
+        address,
+    };
+    let client = resolve_host_client(&s, query.host.as_deref())?;
+    match crate::http_server::client::request_monitor_client(&client, request).await? {
+        MonitorResponse::InstructionWindow(value) => Ok(Json(value)),
+        _ => Err(anyhow::anyhow!("unexpected monitor IPC response").into()),
+    }
+}
+
 pub(super) async fn get_process_maps(
     State(s): State<Arc<AppState>>,
     Query(query): Query<ProcessQuery>,
@@ -167,12 +230,13 @@ pub(super) async fn stream_process_events(
 ) -> Result<Response, ApiError> {
     use crate::http_server::client::observe_monitor_client;
 
-    let session = observe_monitor_client(
-        &(resolve_host_client(&s, query.host.as_deref())?),
-        MonitorRequest::ObserveProcess {
-            id: id_process_query(&query),
-        },
-    )
-    .await?;
-    Ok(super::stream::build_sse_response(s, session))
+    let id = id_process_query(&query);
+    let request = MonitorRequest::ObserveProcess { id };
+    let session =
+        observe_monitor_client(&(resolve_host_client(&s, query.host.as_deref())?), request).await?;
+    Ok(super::stream::build_sse_response(
+        s,
+        session,
+        std::time::Duration::from_millis(50),
+    ))
 }

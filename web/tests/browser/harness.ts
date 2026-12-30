@@ -1,6 +1,16 @@
 import type { Protocol } from "devtools-protocol";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
-import { delay, until } from "../support/runtime.js";
+import {
+  launch as spawnCaptured,
+  delay,
+  until,
+  type TestProcess,
+} from "../support/runtime.js";
+import { processEventRecording } from "./process-events.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
 
 export type Cdp = <M extends keyof ProtocolMapping.Commands>(
   method: M,
@@ -122,4 +132,82 @@ export async function connectPage(url: string, errors: string[] = []) {
       }
     }, label);
   return { socket, cdp, evaluate, waitFor };
+}
+
+export async function createBrowserHarness() {
+  const children: TestProcess[] = [],
+    errors: string[] = [];
+  function launch(program: string, args: string[]) {
+    const child = spawnCaptured(program, args, {
+      env: {
+        ...process.env,
+        PROCINSH_TEST_ENV: "value=with\nline <b>literal</b>",
+      },
+    });
+    children.push(child);
+    return child;
+  }
+  const profile = await mkdtemp(join(tmpdir(), "procinsh-browser-"));
+  let socket: WebSocket | undefined;
+  async function start(initScript?: string) {
+    const app = launch("./target/debug/procinsh", ["--listen", "127.0.0.1:0"]);
+    const url = await until(
+      () => app.output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],
+      "HTTP server",
+    );
+    const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
+      "--headless=new",
+      "--no-sandbox",
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "about:blank",
+    ]);
+    const debugUrl = await until(
+      () =>
+        chromium.output.match(
+          /ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[\w-]+/,
+        )?.[0],
+      "Chromium DevTools",
+    );
+    const debugPort = new URL(debugUrl).port;
+    const page = (await pages(debugPort)).find((page) => page.type === "page");
+    assert.ok(page, "Chromium exposes a browser page");
+    const connection = await connectPage(page.webSocketDebuggerUrl, errors);
+    socket = connection.socket;
+    const { cdp } = connection;
+    if (initScript)
+      await cdp("Page.addScriptToEvaluateOnNewDocument", {
+        source: initScript,
+      });
+    await cdp("Runtime.enable");
+    await cdp("Log.enable");
+    await cdp("Page.enable");
+    await cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: processEventRecording,
+    });
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1100,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    return { ...connection, app, url, debugPort, errors };
+  }
+  async function close() {
+    socket?.close();
+    for (const child of children.reverse())
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGTERM");
+    await delay(300);
+    for (const child of children)
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  }
+  return { launch, start, close };
 }

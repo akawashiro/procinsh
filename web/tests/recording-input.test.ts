@@ -17,7 +17,7 @@ test.each(["chromium", "firefox"])(
         import.meta.url,
       ),
     );
-    const recording = parseRecording(await readRecording(chunks(gzip, 65536)));
+    const recording = await readRecording(chunks(gzip, 65536));
     expect(
       recording.initial_snapshot.processes.filter(
         (p) =>
@@ -42,7 +42,7 @@ test("published kernel build contains 10 seconds of real compiler activity", asy
     ),
   );
   expect(gzip.length).toBeLessThanOrEqual(25 * 1024 * 1024);
-  const recording = parseRecording(await readRecording(chunks(gzip, 65536)));
+  const recording = await readRecording(chunks(gzip, 65536));
   expect(recording.end_reason).toBe("Demo shortened to 10 seconds");
   expect(recording.duration_ms).toBe(10_000);
   const snapshots = [
@@ -116,10 +116,10 @@ function chunks(bytes: Uint8Array, size = 1024) {
 }
 test("plain JSON and gzip expand to identical recordings, including split magic bytes", async () => {
   const plain = new TextEncoder().encode(json);
-  expect(await readRecording(chunks(plain))).toBe(json);
+  expect(await readRecording(chunks(plain))).toEqual(parseRecording(json));
   for (const size of [1, 1024]) {
     const decoded = await readRecording(chunks(gzipSync(plain), size));
-    expect(decoded).toBe(json);
+    expect(decoded).toEqual(parseRecording(json));
   }
 });
 test("truncated gzip and corrupt gzip checksums are rejected", async () => {
@@ -129,14 +129,19 @@ test("truncated gzip and corrupt gzip checksums are rejected", async () => {
   await expect(readRecording(chunks(zipped))).rejects.toThrow();
 });
 test("both input and inflated bytes have a streaming size limit", async () => {
-  const text = new TextEncoder().encode("a".repeat(8192));
+  const text = new TextEncoder().encode(json + " ".repeat(8192));
   for (const bytes of [text, gzipSync(text)])
-    await expect(readRecording(chunks(bytes), 4096)).rejects.toThrow("128 MiB");
-  expect(await readRecording(chunks(text), text.length)).toBe("a".repeat(8192));
+    await expect(readRecording(chunks(bytes), 4096)).rejects.toThrow(
+      "replay limit",
+    );
+  expect(await readRecording(chunks(text), text.length)).toEqual(
+    parseRecording(json),
+  );
 });
 test("invalid JSON remains subject to the shared recording parser", async () => {
   for (const invalid of ["{", "{}"])
     expect(() => parseRecording(invalid)).toThrow();
-  const text = await readRecording(chunks(gzipSync("{}")));
-  expect(() => parseRecording(text)).toThrow("Invalid SPACE recording");
+  await expect(readRecording(chunks(gzipSync("{}")))).rejects.toThrow(
+    "Invalid SPACE recording",
+  );
 });

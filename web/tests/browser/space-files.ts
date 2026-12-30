@@ -1,7 +1,6 @@
 import type { Evaluate, Cdp } from "./harness.js";
-import { delay as pause, repositoryPath, until } from "../support/runtime.js";
+import { delay as pause, until } from "../support/runtime.js";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 export async function checkFileSpace(
   evaluate: Evaluate,
   delay: typeof pause,
@@ -107,11 +106,6 @@ export async function checkFileSpace(
     `import(window.spaceTestModule).then(m=>{m.renderActivity({files:[{...window.fileEvent,write:true}],status:{files:{state:'observing'},files_lost:0}});m.selectFile(m.fileVisuals()[0].id);m.fitScene();})`,
   );
   await delay(100);
-  const png = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-files.png"),
-    Buffer.from(png.data, "base64"),
-  );
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.renderSystemSnapshot({processes:[],fd_relations:[]}))",
   );

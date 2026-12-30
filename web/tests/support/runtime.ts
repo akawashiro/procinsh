@@ -1,12 +1,7 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
 
-export const repositoryRoot = fileURLToPath(
-  new URL("../../../", import.meta.url),
-);
-export const repositoryPath = (...parts: string[]) =>
-  resolve(repositoryRoot, ...parts);
+const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 export const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 

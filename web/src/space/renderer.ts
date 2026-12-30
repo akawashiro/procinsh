@@ -1,11 +1,12 @@
 // Animate activity, draw the scene and labels, and adapt rendering resolution.
 import { spaceNow } from "./clock.js";
 import type * as T from "three";
-import { key, signalName } from "./model.js";
+import { key, signalName, PROCESS_HEIGHT, PROCESS_SIDE } from "./model.js";
 import { emptyActivityRetention } from "./types.js";
 import type {
   ActivityUpdate,
   ConnectionCurve,
+  EdgeView,
   CpuGlow,
   SelectionState,
   HoverState,
@@ -93,6 +94,164 @@ function cpuGlowLevel(
       ? Math.min(1, 0.82 + Math.log2(state.running_threads + 1) * 0.12)
       : activity;
   return peak * (1 - (now - state.last) / afterglowMs);
+}
+
+type ScreenPoint = { x: number; y: number };
+
+// The convex hull of the eight projected corners follows the pillar's
+// silhouette from every camera angle, including directly overhead.
+function outline(points: ScreenPoint[]) {
+  points.sort((a, b) => a.x - b.x || a.y - b.y);
+  function half() {
+    const chain: ScreenPoint[] = [];
+    for (const p of points) {
+      while (chain.length >= 2) {
+        const a = chain.at(-2)!,
+          b = chain.at(-1)!;
+        if ((b.x - a.x) * (p.y - a.y) > (b.y - a.y) * (p.x - a.x)) break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    return chain.slice(0, -1);
+  }
+  const lower = half();
+  points.reverse();
+  return lower.concat(half());
+}
+
+function processMarker(pos: T.Vector3, pid: number, camera: T.Camera) {
+  const corners: ScreenPoint[] = [];
+  const point = pos.clone();
+  const radius = PROCESS_SIDE / 2;
+  for (const x of [-radius, radius])
+    for (const y of [-radius, radius])
+      for (const z of [0, PROCESS_HEIGHT]) {
+        point.set(pos.x + x, pos.y + y, pos.z + z).project(camera);
+        // A corner behind the near plane would flip across the viewport.
+        if (point.z < -1 || point.z > 1) return;
+        corners.push({
+          x: ((1 + point.x) * innerWidth) / 2,
+          y: ((1 - point.y) * innerHeight) / 2,
+        });
+      }
+  const path = outline(corners);
+  point
+    .copy(pos)
+    .setZ(pos.z + PROCESS_HEIGHT / 2)
+    .project(camera);
+  return {
+    path,
+    text: `PID ${pid}`,
+    x: ((1 + point.x) * innerWidth) / 2,
+    y: ((1 - point.y) * innerHeight) / 2,
+  };
+}
+
+type ProcessMarker = NonNullable<ReturnType<typeof processMarker>>;
+
+const SELECTION_INK = "#08131b";
+const SELECTION_GOLD = "#ffd354";
+
+// Draw above the 3D scene like the endpoint badges. Project each sample
+// separately so the stroke and moving dots keep their size while zooming.
+function drawConnection(
+  ctx: CanvasRenderingContext2D,
+  curve: ConnectionCurve,
+  progress: readonly number[],
+  camera: T.Camera,
+  point: T.Vector3,
+) {
+  ctx.save();
+  ctx.beginPath();
+  let visible = false;
+  for (let i = 0; i <= 32; i++) {
+    curve.getPoint(i / 32, point).project(camera);
+    if (point.z < -1 || point.z > 1) {
+      visible = false;
+      continue;
+    }
+    const x = ((1 + point.x) * innerWidth) / 2,
+      y = ((1 - point.y) * innerHeight) / 2;
+    if (visible) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+    visible = true;
+  }
+  ctx.strokeStyle = SELECTION_INK;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.strokeStyle = SELECTION_GOLD;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = "#fff";
+  ctx.strokeStyle = SELECTION_INK;
+  ctx.lineWidth = 2;
+  for (const t of progress) {
+    curve.getPoint(t, point).project(camera);
+    if (point.z < -1 || point.z > 1) continue;
+    ctx.beginPath();
+    ctx.arc(
+      ((1 + point.x) * innerWidth) / 2,
+      ((1 - point.y) * innerHeight) / 2,
+      7,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawProcessMarkers(
+  ctx: CanvasRenderingContext2D,
+  markers: ProcessMarker[],
+) {
+  if (!markers.length) return;
+  ctx.save();
+  ctx.font = "bold 16px ui-monospace, SFMono-Regular, Consolas, monospace";
+  ctx.textBaseline = "middle";
+  for (const { path } of markers) {
+    ctx.beginPath();
+    for (const p of path) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.strokeStyle = SELECTION_INK;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.strokeStyle = SELECTION_GOLD;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+  const badges = markers.map(({ text, x, y }) => ({
+    text,
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.ceil(ctx.measureText(text).width) + 16,
+  }));
+  const [a, b] = badges;
+  if (
+    b &&
+    Math.abs(a.x - b.x) < (a.width + b.width) / 2 + 4 &&
+    Math.abs(a.y - b.y) < 32
+  ) {
+    const [upper, lower] = a.y <= b.y ? [a, b] : [b, a];
+    const mid = Math.round((upper.y + lower.y) / 2);
+    upper.y = mid - 16;
+    lower.y = mid + 16;
+  }
+  for (const { text, x, y, width } of badges) {
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - 13, width, 26, 5);
+    ctx.fillStyle = SELECTION_GOLD;
+    ctx.fill();
+    ctx.strokeStyle = SELECTION_INK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = SELECTION_INK;
+    ctx.fillText(text, x, y + 1);
+  }
+  ctx.restore();
 }
 
 // Labels fade between shown and hidden so overlap culling never flickers.
@@ -228,6 +387,7 @@ export function createSpaceRenderer({
     frame: number | undefined;
   let signalFlights: SignalFlight[] = [];
   const signalPulses = new Map<string, number>();
+  const selectedProgress: number[] = [];
   const labelPoint = new graphics.Vector3();
   const framePoint = new graphics.Vector3();
   const frameColor = new graphics.Color();
@@ -242,8 +402,7 @@ export function createSpaceRenderer({
     });
   } catch (e) {
     failure.hidden = false;
-    failure.textContent =
-      "WebGL2 is unavailable. Use Go to list view to return to the process list.";
+    failure.textContent = "WebGL2 is required to display process space.";
     throw e;
   }
   renderer.setPixelRatio(renderResolution.scale);
@@ -295,7 +454,11 @@ export function createSpaceRenderer({
     labelCanvas.height = Math.round(innerHeight * ratio);
     labelContext.setTransform(ratio, 0, 0, ratio, 0, 0);
   }
-  function drawLabels(now: number, wallTime: number) {
+  function drawLabels(
+    now: number,
+    wallTime: number,
+    edge: EdgeView | undefined,
+  ) {
     const fadeStep =
       labelTime === undefined || reduced
         ? 1
@@ -378,15 +541,23 @@ export function createSpaceRenderer({
         state,
       });
     };
+    const endpoint = edge && key(edge.e.endpoint.process_id);
+    const peer = edge?.e.peer && key(edge.e.peer.process_id);
+    const markers: ProcessMarker[] = [];
     for (const id of hullIds) {
       const n = nodes.get(id);
-      if (n)
-        add(
-          `process:${id}`,
-          n.name,
-          n.pos.clone().setZ(n.pos.z + 8.55),
-          id === selected,
-        );
+      if (!n) continue;
+      const active = id === selected || id === endpoint || id === peer;
+      if (active) {
+        const marker = processMarker(n.pos, n.identity.pid, camera);
+        if (marker) markers.push(marker);
+      }
+      add(
+        `process:${id}`,
+        n.name,
+        n.pos.clone().setZ(n.pos.z + PROCESS_HEIGHT + 0.55),
+        active,
+      );
     }
     for (const v of networkViews)
       add(
@@ -502,6 +673,15 @@ export function createSpaceRenderer({
       labelContext.fillText(name, x, y, max);
     }
     labelContext.globalAlpha = 1;
+    if (edge)
+      drawConnection(
+        labelContext,
+        edge.curve,
+        selectedProgress,
+        camera,
+        labelPoint,
+      );
+    drawProcessMarkers(labelContext, markers);
   }
   resizeLabels();
 
@@ -676,13 +856,26 @@ export function createSpaceRenderer({
       }
     }
     const signalCount = i;
+    const { baseGlow, haloGlow, hullIds, edgeViews } = readView();
+    const selected = readSelection().connection;
+    const edge = selected
+      ? edgeViews.find((v) => v.e.id === selected)
+      : undefined;
+    const endpoint = edge && key(edge.e.endpoint.process_id);
+    selectedProgress.length = 0;
     for (const p of particles) {
       if (i >= CAP) break;
       if (now < p.start) continue;
-      const t = (now - p.start) / p.duration,
-        point = p.curve
-          ? p.curve.getPoint(p.direction === 1 ? t : 1 - t, framePoint)
-          : p.pos;
+      const t = (now - p.start) / p.duration;
+      const progress = p.direction === 1 ? t : 1 - t;
+      if (edge && p.connectionId === selected) {
+        // A new snapshot can list the endpoints in reverse order mid-flight.
+        selectedProgress.push(
+          p.processIds[0] === endpoint ? progress : 1 - progress,
+        );
+        continue;
+      }
+      const point = p.curve ? p.curve.getPoint(progress, framePoint) : p.pos;
       point.toArray(positions, i * 3);
       frameColor
         .set(p.color)
@@ -694,7 +887,6 @@ export function createSpaceRenderer({
     pg.setDrawRange(signalCount, i - signalCount);
     pg.attributes.position.needsUpdate = true;
     pg.attributes.color.needsUpdate = true;
-    const { baseGlow, haloGlow, hullIds } = readView();
     if (baseGlow && haloGlow) {
       for (let j = 0; j < hullIds.length; j++) {
         const level = cpuGlowLevel(cpuGlows.get(hullIds[j]), now);
@@ -724,7 +916,7 @@ export function createSpaceRenderer({
       if (haloGlow.instanceColor) haloGlow.instanceColor.needsUpdate = true;
     }
     renderer.render(scene, camera);
-    drawLabels(now, wallTime);
+    drawLabels(now, wallTime, edge);
     frames++;
     if (wallTime - frameTime > 1000) {
       const fps = Math.round((frames * 1000) / (wallTime - frameTime));
@@ -849,10 +1041,10 @@ export type SpaceRenderer = ReturnType<typeof createSpaceRenderer>;
 
 if (import.meta.vitest) {
   const { test } = import.meta.vitest;
-  test("adaptive render scale", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  const assert: typeof import("node:assert/strict") = (
+    await import("node:assert/strict")
+  ).default;
+  test("adaptive render scale", () => {
     {
       const resolution = new AdaptiveRenderScale(1);
       const sample = (fps: number, count: number) => {
@@ -942,10 +1134,33 @@ if (import.meta.vitest) {
       }
     }
   });
-  test("label placement fades and keeps shown labels", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("process outline excludes hidden corners and duplicate projections", () => {
+    const square = [
+      { x: 1, y: 1 },
+      { x: 5, y: 1 },
+      { x: 5, y: 5 },
+      { x: 1, y: 5 },
+    ];
+    assert.deepEqual(outline([...square, ...square]), square);
+    assert.deepEqual(
+      outline([
+        ...square,
+        { x: 3, y: 2 },
+        { x: 2, y: 5 },
+        { x: 6, y: 2 },
+        { x: 3, y: 6 },
+      ]),
+      [
+        square[0],
+        square[1],
+        { x: 6, y: 2 },
+        square[2],
+        { x: 3, y: 6 },
+        square[3],
+      ],
+    );
+  });
+  test("label placement fades and keeps shown labels", () => {
     const label = (name: string, depth: number, x = 100, active = false) => ({
       name,
       x,
@@ -995,10 +1210,7 @@ if (import.meta.vitest) {
       "priority labels are placed before nearer ordinary ones",
     );
   });
-  test("IPC particle plan and CPU glow", async () => {
-    const assert: typeof import("node:assert/strict") = (
-      await import("node:assert/strict")
-    ).default;
+  test("IPC particle plan and CPU glow", () => {
     assert.deepEqual(ipcParticlePlan(1), { duration: 2000, offsets: [0, 100] });
     assert.deepEqual(ipcParticlePlan(2).offsets, [0, 100, 200]);
     assert.equal(ipcParticlePlan(4).offsets.length, 4);

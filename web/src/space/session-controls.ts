@@ -1,5 +1,10 @@
-// Browser acquisition and transport controls; both loaders use the same parser.
-import { parseRecording, SpaceRecorder, SpaceReplay } from "./recording.js";
+// Browser acquisition and transport controls; all loaders use the same parser.
+import { stringifyChunked } from "@discoveryjs/json-ext";
+import {
+  type SpaceRecording,
+  SpaceRecorder,
+  SpaceReplay,
+} from "./recording.js";
 import { readRecording } from "./recording-input.js";
 import type { RecordingEvent } from "./recording.js";
 import type { SystemSnapshot } from "../shared/api-types.js";
@@ -106,9 +111,15 @@ export function mountRecordingControls(
     recorder.stop();
     if (!recorder.recording) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify(recorder.recording)], {
-        type: "application/json;charset=utf-8",
-      }),
+      new Blob(
+        Array.from(
+          stringifyChunked(recorder.recording),
+          (chunk) => new Blob([chunk]),
+        ),
+        {
+          type: "application/json;charset=utf-8",
+        },
+      ),
     );
     const link = document.createElement("a");
     link.href = url;
@@ -177,7 +188,7 @@ export function mountReplayControls(
   options.append(speed, loopLabel);
   host.append(open, file, play, timeline, options, status);
   let replay: SpaceReplay | null = null;
-  let loading = 0;
+  let loading: AbortController | undefined;
   let message = "";
   let previousWallTime = performance.now();
   function refresh() {
@@ -197,15 +208,16 @@ export function mountReplayControls(
     status.textContent = message;
     status.hidden = !message;
   }
-  async function load(read: () => Promise<string>) {
-    const request = ++loading;
+  async function load(read: (signal: AbortSignal) => Promise<SpaceRecording>) {
+    loading?.abort();
+    const request = new AbortController();
+    loading = request;
     if (replay) replay.playing = false;
     message = "Loading…";
     refresh();
     try {
-      const text = await read();
+      const recording = await read(request.signal);
       if (request !== loading) return;
-      const recording = parseRecording(text);
       replay = new SpaceReplay(recording, reset, apply, clock);
       replay.speed = Number(speed.value);
       loop.checked = true;
@@ -223,6 +235,10 @@ export function mountReplayControls(
   }
   function local(recording: File | undefined) {
     if (!recording) return;
+    const url = new URL(location.href);
+    url.searchParams.delete("url");
+    url.searchParams.delete("recording");
+    history.replaceState(null, "", url);
     void load(() => readRecording(recording.stream()));
   }
   file.onchange = () => {
@@ -267,28 +283,47 @@ export function mountReplayControls(
       refresh();
       return;
     }
-    void load(async () => {
-      // Replay pages are two directories below the movable bundle root.
-      const response = await fetch(
-        new URL(`../../${recording.path}`, document.baseURI),
+    // Replay pages are two directories below the movable bundle root.
+    const url = new URL(`../../${recording.path}`, document.baseURI);
+    void load((signal) => fetchRecording(url, { signal }));
+  }
+  async function fetchRecording(url: URL, options: RequestInit) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        referrerPolicy: "no-referrer",
+      });
+    } catch {
+      throw new Error(
+        "Could not fetch recording. Check the URL and CORS settings, or load a local file.",
       );
-      if (!response.ok)
-        throw new Error(
-          `Unable to load bundled recording (${response.status}).`,
-        );
-      if (!response.body) throw new Error("Recording response has no body.");
-      return readRecording(response.body);
-    });
+    }
+    if (!response.ok)
+      throw new Error(`Unable to load recording (HTTP ${response.status}).`);
+    if (!response.body) throw new Error("Recording response has no body.");
+    return readRecording(response.body);
   }
   const demo = demoControls((id) => {
     const url = new URL(location.href);
+    url.searchParams.delete("url");
     url.searchParams.set("recording", id);
     history.replaceState(null, "", url);
     openDemo(id);
   });
   open.after(demo);
-  const id = new URL(location.href).searchParams.get("recording");
-  if (id) openDemo(id);
+  const params = new URL(location.href).searchParams;
+  const id = params.get("recording");
+  const remote = params.get("url");
+  if (id !== null) openDemo(id);
+  else if (remote !== null) {
+    void load(async (signal) => {
+      const url = URL.parse(remote);
+      if (!url || url.protocol !== "https:" || url.username || url.password)
+        throw new Error("Expected an HTTPS recording URL without credentials.");
+      return fetchRecording(url, { signal, credentials: "omit" });
+    });
+  }
   refresh();
   return () => {
     const wallTime = performance.now();

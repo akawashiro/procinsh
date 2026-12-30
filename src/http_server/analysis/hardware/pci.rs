@@ -48,9 +48,7 @@ use crate::ipc::hardware::HardwareKind;
 #[serde(rename_all = "snake_case")]
 enum HardwareKindJson {
     Gpu,
-    /// An RDMA-capable NIC (InfiniBand or RoCE).
     Rdma,
-    /// A processing accelerator (PCI class 0x12).
     Accelerator,
     NvSwitch,
 }

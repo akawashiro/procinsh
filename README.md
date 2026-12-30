@@ -5,57 +5,51 @@ Like [Ghost in the Shell](https://en.wikipedia.org/wiki/Ghost_in_the_Shell), you
 
 [Interactive demo](https://akawashiro.github.io/procinsh/main/demo/replay/space/?recording=chromium-ubuntu26&tour=1), [Blog post](https://akawashiro.com/articles/procinsh-en), [Discord](https://discord.gg/aQuNSczpw)
 
-## Screenshot
+## Screenshots
 
-<img src="./images/procinsh_movie.gif" alt="Demo of procinsh" width="800">
+<img src="./images/procinsh_movie.gif" alt="Animated tour of the Space view" width="800">
 
-<img src="./images/procinsh_space.png" alt="Screenshot of space view" width="800">
+<img src="./images/procinsh_space.png" alt="Space view of Linux processes and their connections in the Chromium replay" width="800">
 
-<img src="./images/procinsh_space_chromium.png" alt="Screenshot of a process in 3D" width="800">
+<img src="./images/procinsh_process_active.png" alt="Process view of an active Python workload in an Ubuntu virtual machine" width="800">
 
-<img src="./images/procinsh_process_chromium.png" alt="Screenshot of process details" width="800">
-
-<img src="./images/procinsh_list.png" alt="Screenshot of the process list" width="800">
+<img src="./images/procinsh_multi_host.png" alt="Space view with multiple connected hosts" width="800">
 
 ## Usage
 
-Requires Linux x86-64 or AArch64. Both installation methods compile native code and require
-Rust, a C compiler, clang with the BPF backend, bpftool, pkg-config, libelf and
-zlib development files, and BTF information at `/sys/kernel/btf/vmlinux`.
-
-Support on WSL2 is very limited, I recommend building procinsh from source rather than installing it from crates.io.
+ProcInSh runs on Linux x86-64 and AArch64. Both installation methods need Rust, a C compiler, clang with BPF support, bpftool, pkg-config, libelf and zlib development files, and kernel BTF at `/sys/kernel/btf/vmlinux`. WSL2 support is limited. Use the [WSL2 source build](#wsl2-ubuntu) there.
 
 **ProcInSh exposes sensitive information, including process memory and environment variables. Restrict access to trusted users when sharing it beyond localhost.**
 
-### Install from crates.io
+### Ubuntu prerequisites
 
-Install [procinsh from crates.io](https://crates.io/crates/procinsh) and run it:
+Install these packages for either installation method.
 
-(Sorry, we assume you are using Ubuntu, please reinterpret not so)
 ```sh
 sudo apt-get install --yes --no-install-recommends \
          build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
          linux-tools-common linux-tools-generic
-cargo install procinsh --locked
 ```
 
-Cargo installs two executables. Grant inspection capabilities only to the
-helper, then run the main executable as your ordinary user:
+### Install from crates.io
 
-ProcInSh should work even if you drop some capability (for example, you may want not to pass `CAP_SYS_ADMIN` because it is very strong).
-However, the appearance will be worse comparing to full capabilities.
+With [Rust](https://rustup.rs/) installed, build and run [procinsh](https://crates.io/crates/procinsh) as your ordinary user. Grant inspection capabilities only to the helper. Omitting a capability such as `CAP_SYS_ADMIN` limits what ProcInSh can display.
 
 ```sh
+cargo install procinsh --locked
 sudo setcap \
   cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
   "$HOME/.cargo/bin/procinsh-privileged-helper"
 "$HOME/.cargo/bin/procinsh" --listen 127.0.0.1:9090
 ```
 
+Open [`/process/active`](http://127.0.0.1:9090/process/active) to inspect the local process that used the most CPU during a short sample.
+
 ### Multiple hosts
 
-Run procinsh as an agent on each host and connect it to a hub with `--connect`
-to view multiple hosts together in one screen.
+Run procinsh as an agent on each host and connect it to a hub with `--connect`.
+In the hub's Space view, choose **All hosts (layers)** in the host picker to
+see each host on its own layer.
 
 ```sh
 # hub (its own web UI on 127.0.0.1:9090)
@@ -68,8 +62,6 @@ procinsh --listen 127.0.0.1:9090 \
 procinsh --connect 100.64.0.1:9190 --host-name gpu-node-1 \
   --agent-token-file ~/procinsh-token
 ```
-
-<img src="./images/procinsh_multi_host.png" alt="Three KVM virtual machines in the All hosts (layers) view" width="800">
 
 ### Config file
 
@@ -87,6 +79,34 @@ accept-agents = ["100.64.0.1:9190"]
 allow-non-loopback = true
 agent-token-file = "/home/me/procinsh-token"
 ```
+
+### Reading the memory map
+
+Each layer represents one mapping. Height and depth grow logarithmically
+with its size. Select a layer or its label to see page activity on top.
+Addresses increase evenly from front to back. The last four seconds run
+from left to right, with the newest samples on the right.
+
+Bars mark instruction pointers, loads and stores. Dots mark page faults.
+Choose **Last 4 s** to check coverage. Load and store sampling needs AMD
+IBS or Intel PEBS support and is disabled in privacy mode.
+
+Select a caller in the stack to see instructions around its return address.
+Opening a different layer keeps those instructions visible. Choose **Live**
+or the top frame to follow the thread again.
+
+### Stack trace symbols
+
+procinsh uses local debug files to show function names, source lines and inline
+calls. For missing names it queries debuginfod in the background by default.
+The server receives the module's build ID, which can identify the software
+you run. Set `DEBUGINFOD_URLS` to choose servers. Otherwise procinsh uses the
+distribution's `/etc/debuginfod/*.urls` files or `https://debuginfod.elfutils.org`
+when none are installed.
+
+Use `--no-debuginfod` or `no-debuginfod = true` in the config file to keep
+symbol lookup local. Privacy mode also disables downloads. Set the option on
+each agent that should stay offline.
 
 ### Privacy mode
 
@@ -106,31 +126,27 @@ are not matched by address in this mode.
 
 ### Self build on Linux
 
+Clone this repository and run the commands from its root. Install Rust via rustup and Node.js 22.12 or newer with npm. Rustup selects the pinned toolchain automatically.
+
 #### Ubuntu
 
-Also requires Node.js 22.12 or newer with npm and Rust via rustup. The Rust version
-and components are pinned in `rust-toolchain.toml`; rustup installs them
-automatically when needed.
+Install the [Ubuntu prerequisites](#ubuntu-prerequisites), then follow [Build and run](#build-and-run).
 
-Clone this repository and run the following from its root:
+#### WSL2 (Ubuntu)
 
-```sh
-sudo apt-get install --yes --no-install-recommends \
-         build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
-         linux-tools-common linux-tools-generic
-npm --prefix web ci
-npm --prefix web run build
-cargo build --release --locked
-```
-
-Then run:
+Install the [Ubuntu prerequisites](#ubuntu-prerequisites). If Ubuntu's bpftool wrapper cannot find a matching kernel package, select the packaged executable directly and check that it can read kernel BTF.
 
 ```sh
-sudo setcap \
-  cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
-  ./target/release/procinsh-privileged-helper
-./target/release/procinsh --listen 127.0.0.1:9090
+for tool in /usr/lib/linux-tools/*/bpftool; do
+    if [ -x "$tool" ]; then
+        export BPFTOOL="$tool"
+        break
+    fi
+done
+"${BPFTOOL:?No packaged bpftool found}" btf dump file /sys/kernel/btf/vmlinux format c >/dev/null
 ```
+
+Continue with [Build and run](#build-and-run) in the same shell.
 
 #### NixOS
 
@@ -144,55 +160,19 @@ pkgs.mkShell {
 }
 ```
 
-Build the web assets and binary inside the Nix shell:
-
-```sh
-nix-shell --run 'npm --prefix web ci --no-audit --no-fund && npm --prefix web run build && cargo build --release --locked'
-```
-
-The binary links to libraries such as `libelf` in `/nix/store`. Create a GC root
-to keep these dependencies from being removed by `nix-collect-garbage`:
+Keep a GC root so `nix-collect-garbage` preserves linked libraries such as libelf. Enter the shell for the following build.
 
 ```sh
 nix-build shell.nix -A inputDerivation -o .nix-gcroot
+nix-shell
 ```
 
-Keep `.nix-gcroot` while using the binary. Then run:
+#### Build and run
 
 ```sh
-sudo setcap \
-  cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
-  ./target/release/procinsh-privileged-helper
-./target/release/procinsh --listen 127.0.0.1:9090
-```
-
-### Building on WSL2 (Ubuntu)
-
-Ubuntu's `bpftool` wrapper may fail with `bpftool not found for kernel ...`
-because the WSL2 kernel version differs from the Ubuntu tools package. Set
-`BPFTOOL` to the packaged executable directly, bypassing the wrapper:
-
-```sh
-sudo apt-get update
-sudo apt-get install --yes --no-install-recommends \
-         build-essential clang llvm pkg-config libelf-dev zlib1g-dev libcap2-bin python3 \
-         linux-tools-common linux-tools-generic
-for tool in /usr/lib/linux-tools/*/bpftool; do
-    if [ -x "$tool" ]; then
-        export BPFTOOL="$tool"
-        break
-    fi
-done
-"${BPFTOOL:?No packaged bpftool found; install linux-tools-generic}" version
-"$BPFTOOL" btf dump file /sys/kernel/btf/vmlinux format c >/tmp/procinsh-vmlinux.h
 npm --prefix web ci
 npm --prefix web run build
 cargo build --release --locked
-```
-
-Then run:
-
-```sh
 sudo setcap \
   cap_sys_ptrace,cap_bpf,cap_perfmon,cap_dac_read_search,cap_sys_admin=ep \
   ./target/release/procinsh-privileged-helper

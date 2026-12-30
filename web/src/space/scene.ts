@@ -1,3 +1,4 @@
+import { regionColor } from "../shared/memory-layout.js";
 // Compose SPACE geometry builders and own scene updates, selection, and resource disposal.
 import * as T from "three";
 import { buildRdma, RDMA_DEVICE_HEIGHT } from "./scene-rdma.js";
@@ -8,6 +9,7 @@ import {
   key,
   processColors,
   PROCESS_SIDE,
+  PROCESS_HEIGHT,
   socketOwnerKey as ipcOwnerKey,
 } from "./model.js";
 import {
@@ -43,7 +45,6 @@ import type {
 const PARENT_LINE_WIDTH = 0.6;
 const PARENT_LINE_Z = 0.06;
 const PARENT_LINE_BRIGHTNESS = 0.22;
-const PROCESS_HEIGHT = 8;
 const IPC_PORT_COLOR = 0x43c4d4;
 const SHARED_FD_COLOR = 0x54828b;
 const CANDIDATE_PEER_COLOR = 0xc69a50;
@@ -350,18 +351,6 @@ export function createSpaceScene() {
   edgeSelection.name = "selected-connection";
   edgeSelection.visible = false;
   scene.add(edgeSelection);
-  function regionColor(r: Region) {
-    const p = r.pathname || "";
-    return p.includes("[stack")
-      ? 0xab8add
-      : p === "[heap]"
-        ? 0x6cda92
-        : r.executable
-          ? 0x5ddad4
-          : r.writable
-            ? 0x347d91
-            : 0x244b5e;
-  }
   function disposeGroup() {
     geometryGroup.traverse((object) => disposeObject(object, retiredMaterials));
     scene.remove(geometryGroup);
@@ -986,15 +975,11 @@ export function createSpaceScene() {
   }
   function updateSelection(selectionState: SelectionState) {
     updateHardwareOverlay(selectionState);
-    const n = nodes.get(selectionState.process ?? "");
     const device = rdmaDeviceViews.find(
       (v) => v.device.id === selectionState.rdma,
     );
-    selection.visible = !!(n || device);
-    if (n) {
-      selection.position.set(n.pos.x, n.pos.y, n.pos.z + 4);
-      selection.scale.set(1, 1, 1);
-    } else if (device) {
+    selection.visible = !!device;
+    if (device) {
       selection.position.copy(device.pos);
       selection.scale.set(1, 1, (RDMA_DEVICE_HEIGHT + 0.3) / 8.3);
     }

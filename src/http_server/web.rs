@@ -4,15 +4,20 @@
 //! - [`router`]: `pub(super) fn router() -> Router<Arc<AppState>>`; supplies the
 //!   page and asset routes for [`super::AppState`].
 
-use super::AppState;
+use super::{AppState, client::exchange_monitor_client};
+use crate::ipc::{
+    acquisition::ProcessSummary,
+    schema::{AcquiredData, MonitorRequest, MonitorResponse, ProcessId},
+};
 use axum::{
     Router,
     body::Body,
+    extract::State,
     http::{Method, StatusCode, Uri, header},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 fn versioned_html(template: &str) -> Html<String> {
     Html(build_html(
@@ -69,10 +74,58 @@ fn embedded_asset(path: &str) -> Response {
         .into_response()
 }
 
+async fn local_processes(state: &AppState) -> Result<Vec<ProcessSummary>, StatusCode> {
+    match exchange_monitor_client(&state.client, MonitorRequest::Processes).await {
+        Ok(MonitorResponse::Data(AcquiredData::Processes(processes))) => Ok(processes),
+        _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+fn active_process(
+    previous: &HashMap<ProcessId, u64>,
+    current: &[ProcessSummary],
+) -> Option<ProcessId> {
+    // Sampling itself consumes CPU in the server and its helper child.
+    let server = std::process::id() as i32;
+    current
+        .iter()
+        .filter(|p| {
+            p.executable.is_some()
+                && !matches!(p.state.as_str(), "Z" | "X" | "T" | "t")
+                && p.identity.pid != server
+                && p.parent_pid != server
+        })
+        .filter_map(|p| {
+            let delta = p.raw_ticks.checked_sub(*previous.get(&p.identity)?)?;
+            Some(((delta, p.state == "R", p.raw_ticks), p.identity))
+        })
+        .max_by_key(|&(score, _)| score)
+        .map(|(_, id)| id)
+}
+
+async fn redirect_to_active_process(
+    State(state): State<Arc<AppState>>,
+) -> Result<Redirect, StatusCode> {
+    let previous = local_processes(&state)
+        .await?
+        .into_iter()
+        .map(|p| (p.identity, p.raw_ticks))
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let current = local_processes(&state).await?;
+    Ok(match active_process(&previous, &current) {
+        Some(id) => Redirect::temporary(&format!(
+            "/process/{}?start_time_ticks={}",
+            id.pid, id.start_time_ticks
+        )),
+        None => Redirect::temporary("/space"),
+    })
+}
+
 pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(|| async { embedded_asset("space/index.html") }))
-        .route("/list", get(|| async { embedded_asset("list/index.html") }))
+        .route("/process/active", get(redirect_to_active_process))
         .route(
             "/process/{pid}",
             get(|| async { embedded_asset("process/index.html") }),
@@ -108,9 +161,50 @@ mod tests {
         axum::{body::to_bytes, http::StatusCode},
     };
 
+    #[test]
+    fn ranks_recent_cpu_only_for_live_matching_processes() {
+        use super::{ProcessId, active_process};
+        use crate::http_server::hosts_link_tests::process_summary_fixture;
+        let process = |pid, ticks| {
+            let mut p = process_summary_fixture(
+                "example",
+                ProcessId {
+                    pid,
+                    start_time_ticks: 1,
+                },
+            );
+            p.raw_ticks = ticks;
+            p
+        };
+        let mut current = [
+            process(100001, 1001),
+            process(100002, 15),
+            process(100003, 100),
+            process(100004, 100),
+        ];
+        let previous = current
+            .iter()
+            .zip([1000, 10, 1, 1])
+            .map(|(p, ticks)| (p.identity, ticks))
+            .collect();
+        current[2].identity.start_time_ticks += 1;
+        current[3].state = "Z".into();
+        assert_eq!(
+            active_process(&previous, &current),
+            Some(current[1].identity)
+        );
+        current[1].raw_ticks = 10;
+        current[0].raw_ticks = 1000;
+        assert_eq!(
+            active_process(&previous, &current),
+            Some(current[0].identity)
+        );
+        assert_eq!(active_process(&previous, &current[2..]), None);
+    }
+
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
     fn templates() -> Vec<String> {
-        ["list", "process", "space"]
+        ["process", "space"]
             .into_iter()
             .map(|page| {
                 String::from_utf8(
@@ -147,7 +241,7 @@ mod tests {
             }
         }
         assert!(scripts > 0 && styles > 0);
-        for path in ["assets/missing.js", "../Cargo.toml", "src/list/app.ts"] {
+        for path in ["assets/missing.js", "../Cargo.toml", "src/process/app.ts"] {
             assert_eq!(embedded_asset(path).status(), StatusCode::NOT_FOUND);
         }
     }

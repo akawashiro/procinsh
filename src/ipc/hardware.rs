@@ -28,7 +28,7 @@ pub(crate) struct HardwareDevice {
     pub(crate) role: HardwareRole,
     pub(crate) kind: Option<HardwareKind>,
     pub(crate) label: String,
-    /// The 24-bit class code as `0x030000`.
+    /// 24-bit PCI class code.
     pub(crate) class: Option<String>,
     pub(crate) vendor_id: Option<String>,
     pub(crate) device_id: Option<String>,

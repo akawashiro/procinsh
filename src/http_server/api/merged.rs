@@ -4,9 +4,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`build_merged_event_response`] | `pub(super)` | `async fn build_merged_event_response(s: `[`Arc`]`<`[`AppState`]`>) -> `[`Result`](anyhow::Result)`<`[`Response`]`, `[`ApiError`]`>` |
+//! - [`build_merged_event_response`] (`pub(super)`) `async fn build_merged_event_response(s: `[`Arc`]`<`[`AppState`]`>) -> `[`Result`](anyhow::Result)`<`[`Response`]`, `[`ApiError`]`>`
 
 use super::super::{
     AppState,

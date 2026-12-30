@@ -4,13 +4,15 @@
 //!
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
+//! | [`DebugFileId`] | `pub(super)` | `struct DebugFileId` |
 //! | [`ElfSymbols`] | `pub(crate)` | `struct ElfSymbols` |
 //! | [`ElfCache`] | `pub(crate)` | `struct ElfCache` |
-//! | [`parse_reader_elf_symbols`] | `pub(super)` | `fn parse_reader_elf_symbols<'a, R: `[`object::read::ReadRef`]`<'a>>( bytes: R, ) -> `[`Option`]`<`[`ElfSymbols`]`>` |
+//! | [`parse_reader_elf_symbols`] | `pub(super)` | `fn parse_reader_elf_symbols<'a, R: `[`object::read::ReadRef`]`<'a>>( bytes: R, expected: `[`Option`]`<&`[`DebugFileId`]`>, ) -> `[`Option`]`<`[`ElfSymbols`]`>` |
 //! | [`cache_elf_symbols_from_image`] | `pub(crate)` | `fn cache_elf_symbols_from_image( state: &mut `[`ElfCache`]`, map: &`[`MemoryMap`]`, file: &`[`super::image::ElfImage`]`, ) -> `[`Option`]`<`[`Arc`]`<`[`ElfSymbols`]`>>` |
 //! | [`lookup_cached_elf_file_identity`] | `pub(crate)` | `fn lookup_cached_elf_file_identity(state: &`[`ElfCache`]`, map: &`[`MemoryMap`]`) -> `[`Option`]`<`[`ElfFileId`]`>` |
 //! | [`lookup_elf_symbols`] | `pub(crate)` | `fn lookup_elf_symbols(state: &`[`ElfCache`]`, map: &`[`MemoryMap`]`) -> `[`Option`]`<`[`Arc`]`<`[`ElfSymbols`]`>>` |
 
+use super::image::MAX_SECTION_SIZE;
 use crate::ipc::model::memory::MemoryMap;
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::{
@@ -19,135 +21,110 @@ use std::{
 };
 type DwarfReader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 
-/// Parsed ELF data from verified bytes acquired by the helper. The DWARF context uses owned,
-/// bounded section bytes and never opens supplementary or split debug files.
+/// The build ID is rendered as lowercase hex. A companion must also match
+/// the mapped file's machine, word size and byte order.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct DebugFileId {
+    pub(super) hex: String,
+    architecture: object::Architecture,
+    is_64: bool,
+    little_endian: bool,
+}
+
+/// Parsed module data. Only the mapped file supplies load bias and unwind
+/// rules. A separate debug file can supply names and source locations.
 pub(crate) struct ElfSymbols {
-    /// Shared ELF section bytes used by the unwinder.
     pub(in crate::http_server::analysis::snapshot) unwind:
         framehop::ExplicitModuleSectionInfo<Arc<[u8]>>,
     pub(super) segments: Vec<(u64, u64, u64)>,
     pub(super) symbols: Vec<(u64, u64, String)>,
     pub(super) dwarf: Option<Mutex<addr2line::Context<DwarfReader>>>,
+    pub(super) debug_id: Option<DebugFileId>,
+    pub(super) retained_bytes: u64,
 }
 
 #[cfg(test)]
 pub(super) fn parse_elf_symbols(bytes: &[u8]) -> Option<ElfSymbols> {
-    parse_reader_elf_symbols(bytes)
+    parse_reader_elf_symbols(bytes, None)
 }
 
-pub(super) fn parse_reader_elf_symbols<'a, R: object::read::ReadRef<'a>>(
-    bytes: R,
-) -> Option<ElfSymbols> {
-    if bytes.len().ok()? > MAX_FILE_SIZE {
-        return None;
-    }
-    let file = object::File::parse(bytes).ok()?;
-    if file.format() != object::BinaryFormat::Elf {
-        return None;
-    }
-    // Validate decompression sizes before invoking any decompressor. The
-    // aggregate also bounds retained DWARF/unwind section storage.
-    let mut expanded = 0_u64;
-    for section in file.sections() {
-        if !super::image::needed_section(section.name().ok()?) {
-            continue;
-        }
-        let compression = section.compressed_file_range().ok()?;
-        // object's zstd path grows its output with read_to_end and accepts
-        // an untrusted decoder window. Only its fixed-output zlib path is
-        // suitable here; unsupported compression falls back to raw frames.
-        if !matches!(
-            compression.format,
-            object::CompressionFormat::None | object::CompressionFormat::Zlib
-        ) {
-            return None;
-        }
-        let size = compression.uncompressed_size;
-        if size > MAX_SECTION_SIZE {
-            return None;
-        }
-        expanded = expanded.checked_add(size)?;
-        if expanded > MAX_EXPANDED_SIZE {
-            return None;
-        }
-    }
-    if file
-        .symbols()
-        .count()
-        .checked_add(file.dynamic_symbols().count())?
-        > MAX_SYMBOLS
+fn load_section<'a>(section: impl ObjectSection<'a>, remaining: &mut u64) -> Option<Arc<[u8]>> {
+    // Check the declared expansion *before* decompression. Only object's
+    // fixed-output zlib decoder is suitable for untrusted compressed input.
+    let compression = section.compressed_file_range().ok()?;
+    let size = compression.uncompressed_size;
+    if !matches!(
+        compression.format,
+        object::CompressionFormat::None | object::CompressionFormat::Zlib
+    ) || size > MAX_SECTION_SIZE
+        || size > *remaining
     {
         return None;
     }
-    let segments = file
-        .segments()
-        .map(|s| {
-            let (offset, size) = s.file_range();
-            (offset, size, s.address())
-        })
-        .collect();
-    let mut symbols = Vec::new();
-    let mut name_bytes = 0_usize;
-    for symbol in file
-        .symbols()
-        .chain(file.dynamic_symbols())
-        .filter(|s| s.is_definition() && s.kind() == object::SymbolKind::Text)
-    {
-        let Some(name) = symbol.name().ok() else {
-            continue;
-        };
-        if name.len() > 4096 {
-            continue;
-        }
-        name_bytes = name_bytes.checked_add(name.len())?;
-        if name_bytes > 8 * 1024 * 1024 {
-            return None;
-        }
-        symbols.push((symbol.address(), symbol.size(), name.to_owned()));
+    let data = section.uncompressed_data().ok()?;
+    if data.len() as u64 != size {
+        return None;
     }
-    symbols.sort_by_key(|s| s.0);
+    *remaining -= size;
+    Some(Arc::from(data.as_ref()))
+}
+
+fn load_dwarf<'a>(
+    file: &impl Object<'a>,
+    remaining: &mut u64,
+) -> Option<Mutex<addr2line::Context<DwarfReader>>> {
+    if !file.has_debug_symbols() {
+        return None;
+    }
     let endian = if file.is_little_endian() {
         gimli::RunTimeEndian::Little
     } else {
         gimli::RunTimeEndian::Big
     };
+    let mut budget = *remaining;
     let dwarf = gimli::Dwarf::load(|id| {
-        let bytes = file
-            .section_by_name(id.name())
-            .map(|s| s.uncompressed_data())
-            .transpose()
-            .map_err(|_| gimli::Error::Io)?
-            .unwrap_or_default();
-        Ok::<_, gimli::Error>(DwarfReader::new(Arc::from(bytes.as_ref()), endian))
+        let bytes = match file.section_by_name(id.name()) {
+            Some(section) => load_section(section, &mut budget).ok_or(gimli::Error::Io)?,
+            None => Arc::default(),
+        };
+        Ok::<_, gimli::Error>(DwarfReader::new(bytes, endian))
     })
-    .ok()
-    .and_then(|dwarf| {
-        let mut units = dwarf.units();
-        let mut count = 0;
-        while units.next().ok()?.is_some() {
-            count += 1;
-            if count > MAX_UNITS {
-                return None;
-            }
+    .ok()?;
+    let mut units = dwarf.units();
+    let mut count = 0;
+    while units.next().ok()?.is_some() {
+        count += 1;
+        if count > MAX_UNITS {
+            return None;
         }
-        addr2line::Context::from_dwarf(dwarf).ok().map(Mutex::new)
-    });
+    }
+    if count == 0 {
+        return None;
+    }
+    let context = addr2line::Context::from_dwarf(dwarf).ok()?;
+    *remaining = budget;
+    Some(Mutex::new(context))
+}
 
+fn load_unwind_sections<'a>(
+    file: &impl Object<'a>,
+    remaining: &mut u64,
+) -> framehop::ExplicitModuleSectionInfo<Arc<[u8]>> {
     let range = |name| {
         file.section_by_name(name)
             .and_then(|s| Some(s.address()..s.address().checked_add(s.size())?))
     };
-    let data = |name| {
+    let mut data = |name| {
         file.section_by_name(name)
-            .and_then(|s| s.uncompressed_data().ok())
-            .map(|bytes| Arc::<[u8]>::from(bytes.as_ref()))
+            .and_then(|s| load_section(s, remaining))
+            .filter(|bytes| !bytes.is_empty())
     };
     // framehop selects one format per module and prefers .eh_frame. When
     // -fno-unwind-tables produces .debug_frame, CRT-only .eh_frame would
     // shadow the application's CFI. Prefer its complete debug frame data.
     let debug_frame = data(".debug_frame");
     let prefer_debug = debug_frame.is_some();
-    let unwind = framehop::ExplicitModuleSectionInfo {
+    framehop::ExplicitModuleSectionInfo {
         text_svma: range(".text"),
         got_svma: range(".got"),
         eh_frame_svma: range(".eh_frame"),
@@ -156,18 +133,88 @@ pub(super) fn parse_reader_elf_symbols<'a, R: object::read::ReadRef<'a>>(
         eh_frame_hdr: (!prefer_debug).then(|| data(".eh_frame_hdr")).flatten(),
         debug_frame,
         ..Default::default()
+    }
+}
+
+pub(super) fn parse_reader_elf_symbols<'a, R: object::read::ReadRef<'a>>(
+    bytes: R,
+    expected: Option<&DebugFileId>,
+) -> Option<ElfSymbols> {
+    if bytes.read_bytes_at(0, 4).ok()? != b"\x7fELF" {
+        return None;
+    }
+    let file = object::File::parse(bytes).ok()?;
+    let debug_id = file
+        .build_id()
+        .ok()
+        .flatten()
+        .filter(|id| (2..=64).contains(&id.len()))
+        .map(|id| DebugFileId {
+            hex: id.iter().map(|b| format!("{b:02x}")).collect(),
+            architecture: file.architecture(),
+            is_64: file.is_64(),
+            little_endian: file.is_little_endian(),
+        });
+    if expected.is_some() && debug_id.as_ref() != expected {
+        return None;
+    }
+    let mut remaining = MAX_EXPANDED_SIZE;
+    let mut segments = Vec::new();
+    let unwind = if expected.is_none() {
+        // Adjacent LOAD segments can share a file page with different virtual
+        // addresses. Only executable segments describe our instruction maps.
+        for segment in file.segments() {
+            if matches!(segment.flags(), object::SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0)
+            {
+                let (offset, size) = segment.file_range();
+                segments.push((offset, size, segment.address()));
+            }
+        }
+        load_unwind_sections(&file, &mut remaining)
+    } else {
+        Default::default()
     };
+    let mut symbols = Vec::new();
+    let mut name_bytes = 0_usize;
+    for symbol in file
+        .symbols()
+        .chain(file.dynamic_symbols())
+        .take(MAX_SYMBOLS)
+        .filter(|s| s.is_definition() && s.kind() == object::SymbolKind::Text)
+    {
+        let Ok(name) = symbol.name() else {
+            continue;
+        };
+        if name.is_empty() || name.len() > 4096 {
+            continue;
+        }
+        if name_bytes + name.len() > MAX_NAME_BYTES {
+            break;
+        }
+        name_bytes += name.len();
+        symbols.push((symbol.address(), symbol.size(), name.to_owned()));
+    }
+    symbols.sort_by_key(|s| s.0);
+    let dwarf = load_dwarf(&file, &mut remaining);
+    if expected.is_some() && symbols.is_empty() && dwarf.is_none() {
+        return None;
+    }
+    let retained_bytes = MAX_EXPANDED_SIZE - remaining
+        + (name_bytes
+            + symbols.capacity() * size_of::<(u64, u64, String)>()
+            + segments.capacity() * size_of::<(u64, u64, u64)>()) as u64;
     Some(ElfSymbols {
         unwind,
         segments,
         symbols,
         dwarf,
+        debug_id,
+        retained_bytes,
     })
 }
 
 const MAX_FILES: usize = 64;
-const MAX_FILE_SIZE: u64 = 128 * 1024 * 1024;
-const MAX_SECTION_SIZE: u64 = 32 * 1024 * 1024;
+const MAX_NAME_BYTES: usize = 24 * 1024 * 1024;
 const MAX_EXPANDED_SIZE: u64 = 64 * 1024 * 1024;
 const MAX_SYMBOLS: usize = 262_144;
 const MAX_UNITS: usize = 16_384;
@@ -182,7 +229,7 @@ pub(crate) struct ElfFile {
 type MappedFileId = (u32, u32, u64);
 
 /// Main-owned parsed modules keyed by verified file versions and mapping identities.
-/// The cache bounds source-file bytes to 128 MiB and parsed entries to 64;
+/// The cache bounds retained section, name and table bytes to 128 MiB and parsed entries to 64;
 /// it also retains at most 64 rejected versions without their file bytes.
 /// Unwinder-held `Arc`s may outlive cache eviction.
 #[derive(Default)]
@@ -226,7 +273,7 @@ fn insert_reader_elf_cache<'a, R: object::read::ReadRef<'a>>(
     let elf = if let Some(elf) = state.entries.get(&key) {
         Arc::clone(elf)
     } else {
-        let Some(parsed) = parse_reader_elf_symbols(bytes) else {
+        let Some(parsed) = parse_reader_elf_symbols(bytes, None) else {
             state
                 .mappings
                 .remove(&(map.device.major, map.device.minor, map.inode));
@@ -245,10 +292,10 @@ fn insert_reader_elf_cache<'a, R: object::read::ReadRef<'a>>(
         if state.entries.len() >= MAX_FILES
             || state
                 .entries
-                .keys()
-                .map(|key| key.2)
+                .values()
+                .map(|elf| elf.retained_bytes)
                 .sum::<u64>()
-                .saturating_add(key.2)
+                .saturating_add(elf.retained_bytes)
                 > MAX_CACHE_BYTES
         {
             state.entries.clear();

@@ -10,21 +10,20 @@
 //! | [`tables_elf_image`] | `pub(crate)` | `fn tables_elf_image(state: &`[`ElfImage`]`) -> `[`Result`]`<`[`Vec`]`<`[`FileRange`]`>>` |
 //! | [`names_elf_image`] | `pub(crate)` | `fn names_elf_image(state: &`[`ElfImage`]`) -> `[`Result`]`<`[`Vec`]`<`[`FileRange`]`>>` |
 //! | [`sections_elf_image`] | `pub(crate)` | `fn sections_elf_image(state: &`[`ElfImage`]`) -> `[`Result`]`<`[`Vec`]`<`[`FileRange`]`>>` |
-//! | [`needed_section`] | `pub(super)` | `fn needed_section(name: &str) -> bool` |
+//! | [`MAX_SECTION_SIZE`] | `pub(super)` | `const MAX_SECTION_SIZE: u64` |
 
-use crate::ipc::elf::{
-    ElfFileId, FileChunk, FileRange, MAX_FILE_SIZE, MAX_READ_SIZE, MappedFileData,
-};
+use crate::ipc::elf::{ElfFileId, FileChunk, FileRange, MAX_READ_SIZE, MappedFileData};
 use anyhow::{Context, Result, ensure};
 use object::read::ReadRef;
 use std::ops::Range;
+
+pub(super) const MAX_SECTION_SIZE: u64 = 32 * 1024 * 1024;
 
 pub(crate) struct ElfImage {
     pub(super) identity: ElfFileId,
     chunks: Vec<FileChunk>,
 }
 pub(crate) fn create_elf_image(data: MappedFileData) -> Result<ElfImage> {
-    ensure!(data.identity.2 <= MAX_FILE_SIZE, "ELF file exceeds limit");
     let mut image = ElfImage {
         identity: data.identity,
         chunks: Vec::new(),
@@ -119,6 +118,10 @@ pub(crate) fn tables_elf_image(state: &ElfImage) -> Result<Vec<FileRange>> {
     let entry_size = number_elf_image(state, if wide { 54 } else { 42 }, 2)?;
     let entries = number_elf_image(state, if wide { 56 } else { 44 }, 2)?;
     ensure!(entries <= 4096, "too many ELF segments");
+    ensure!(
+        entries == 0 || entry_size == if wide { 56 } else { 32 },
+        "unsupported ELF segment table"
+    );
     ranges_elf_image(
         state,
         vec![
@@ -158,6 +161,7 @@ fn section_elf_image(state: &ElfImage, index: u64) -> Result<(u64, u64, u64, u64
 pub(crate) fn names_elf_image(state: &ElfImage) -> Result<Vec<FileRange>> {
     let (_, _, _, index) = section_table_elf_image(state)?;
     let (_, _, offset, length) = section_elf_image(state, index)?;
+    ensure!(length <= MAX_SECTION_SIZE, "ELF section names exceed limit");
     ranges_elf_image(state, vec![FileRange { offset, length }])
 }
 
@@ -166,6 +170,8 @@ pub(crate) fn sections_elf_image(state: &ElfImage) -> Result<Vec<FileRange>> {
     let (_, _, offset, length) = section_elf_image(state, index)?;
     let names = bytes_elf_image(state, offset, length)?;
     let mut ranges = Vec::new();
+    let mut notes = Vec::new();
+    let mut dwarf = Vec::new();
     for index in 0..count {
         let (name, kind, offset, length) = section_elf_image(state, index)?;
         if kind == 8 || length == 0 {
@@ -179,12 +185,37 @@ pub(crate) fn sections_elf_image(state: &ElfImage) -> Result<Vec<FileRange>> {
             .position(|byte| *byte == 0)
             .context("unterminated ELF section name")?;
         let name = std::str::from_utf8(&name[..end])?;
-        if needed_section(name) || matches!(kind, 2 | 3 | 11 | 18) {
-            ensure!(length <= 32 * 1024 * 1024, "ELF section exceeds limit");
-            ranges.push(FileRange { offset, length });
+        let range = FileRange { offset, length };
+        if matches!(kind, 2 | 3 | 11 | 18)
+            || matches!(
+                name,
+                ".eh_frame" | ".eh_frame_hdr" | ".debug_frame" | ".zdebug_frame"
+            )
+        {
+            if length <= MAX_SECTION_SIZE {
+                ranges.push(range);
+            }
+        } else if kind == 7 {
+            // SHT_NOTE includes the GNU build ID used to find separate debug info.
+            notes.push(range);
+        } else if name.starts_with(".debug_") || name.starts_with(".zdebug_") {
+            dwarf.push(range);
         }
     }
-    ranges_elf_image(state, ranges)
+    // Keep symbol tables and unwind data even when optional sections cannot
+    // be read within the same budget. DWARF is a set of interdependent tables.
+    let mut selected = ranges_elf_image(state, ranges)?;
+    for optional in [notes, dwarf] {
+        if optional
+            .iter()
+            .all(|range| range.length <= MAX_SECTION_SIZE)
+            && let Ok(combined) =
+                ranges_elf_image(state, selected.iter().copied().chain(optional).collect())
+        {
+            selected = combined;
+        }
+    }
+    Ok(selected)
 }
 
 fn ranges_elf_image(state: &ElfImage, mut ranges: Vec<FileRange>) -> Result<Vec<FileRange>> {
@@ -208,26 +239,16 @@ fn ranges_elf_image(state: &ElfImage, mut ranges: Vec<FileRange>) -> Result<Vec<
         }
     }
     ensure!(
-        merged.iter().map(|range| range.length).sum::<u64>() <= MAX_READ_SIZE,
+        merged.iter().map(|range| range.length).sum::<u64>()
+            + state
+                .chunks
+                .iter()
+                .map(|chunk| chunk.bytes.len() as u64)
+                .sum::<u64>()
+            <= MAX_READ_SIZE,
         "ELF ranges exceed limit"
     );
     Ok(merged)
-}
-
-pub(super) fn needed_section(name: &str) -> bool {
-    name.starts_with(".debug_")
-        || name.starts_with(".zdebug_")
-        || matches!(
-            name,
-            ".eh_frame"
-                | ".eh_frame_hdr"
-                | ".symtab"
-                | ".dynsym"
-                | ".strtab"
-                | ".dynstr"
-                | ".shstrtab"
-                | ".symtab_shndx"
-        )
 }
 
 impl<'a> ReadRef<'a> for &'a ElfImage {

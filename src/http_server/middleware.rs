@@ -75,12 +75,18 @@ pub(super) async fn guard_http(
         )
             .into_response();
     }
+    // Only the standalone replay document loads recordings from remote HTTPS URLs.
+    let connect = if request.uri().path() == "/replay/space/" {
+        "'self' https:"
+    } else {
+        "'self'"
+    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".parse().unwrap(),
+        format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src {connect}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'").parse().unwrap(),
     );
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
@@ -103,8 +109,8 @@ fn is_document_navigation(request: &Request) -> bool {
             .is_some_and(|route| {
                 matches!(
                     route.as_str(),
-                    "/" | "/list"
-                        | "/space"
+                    "/" | "/space"
+                        | "/process/active"
                         | "/process/{pid}"
                         | "/replay/space"
                         | "/replay/space/"

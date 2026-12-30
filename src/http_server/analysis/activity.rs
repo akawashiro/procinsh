@@ -213,7 +213,6 @@ pub(crate) fn resolve_signal(
 struct CpuCountersJson {
     now: u64,
     current: Vec<Vec<u8>>,
-    /// Nonzero per-CPU cumulative runtime/switch pairs; CPU indices are in `current`.
     totals: Vec<(Vec<u8>, Vec<[u64; 2]>)>,
 }
 impl serde::Serialize for crate::ipc::activity::CpuCounters {

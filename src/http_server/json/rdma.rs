@@ -3,8 +3,6 @@
 //! # Interface
 //!
 //! No named types or functions are exported.
-//!
-//! Installs serde implementations; no named items are exported.
 
 use crate::ipc::rdma::*;
 use crate::ipc::schema::ProcessId;
@@ -152,9 +150,7 @@ impl<'de> serde::Deserialize<'de> for RdmaAddress {
 struct RdmaPortInfoJson {
     device: String,
     port: u32,
-    /// `InfiniBand` or `Ethernet` (RoCE), as written by the kernel.
     link_layer: Option<String>,
-    /// Logical port state, such as `ACTIVE`.
     state: Option<String>,
     lid: Option<u32>,
     gid: Option<IbGid>,
@@ -176,17 +172,9 @@ impl<'de> serde::Deserialize<'de> for RdmaPortInfo {
 #[serde(remote = "crate::ipc::rdma::RdmaEndpointOwner")]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RdmaEndpointOwnerJson {
-    Process {
-        process_id: ProcessId,
-    },
-    /// Kernel consumer, such as `rpcrdma` or `ib_ipoib`.
-    Kernel {
-        name: String,
-    },
-    /// A PID absent from this snapshot, or no owner information.
-    Unknown {
-        pid: Option<u32>,
-    },
+    Process { process_id: ProcessId },
+    Kernel { name: String },
+    Unknown { pid: Option<u32> },
 }
 impl serde::Serialize for RdmaEndpointOwner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -205,7 +193,6 @@ impl<'de> serde::Deserialize<'de> for RdmaEndpointOwner {
 struct RdmaEndpointJson {
     owner: RdmaEndpointOwner,
     device: String,
-    /// Null until the QP is bound to a port.
     port: Option<u32>,
     qpn: u32,
     qp_type: RdmaQpType,
@@ -227,8 +214,6 @@ impl<'de> serde::Deserialize<'de> for RdmaEndpoint {
 #[serde(remote = "crate::ipc::rdma::RdmaCmInfo")]
 struct RdmaCmInfoJson {
     id: Option<u32>,
-    /// The CM consumer, which can differ from the QP owner (for example
-    /// `rpcrdma` uses QPs created by `rdma_cm`).
     owner: RdmaEndpointOwner,
     state: RdmaCmState,
     port_space: RdmaPortSpace,
@@ -253,12 +238,9 @@ struct RdmaRelationJson {
     id: String,
     endpoint: RdmaEndpoint,
     peer: Option<RdmaEndpoint>,
-    /// Destination QPN of a connected QP; null for datagram types and before connection.
     remote_qpn: Option<u32>,
     cm: Option<RdmaCmInfo>,
-    /// Remote port GID from an IB CM destination or the IPoIB neighbor of an IP destination.
     remote_gid: Option<IbGid>,
-    /// Reverse DNS of an IP CM destination, filled after collection.
     remote_hostname: Option<String>,
     label: String,
 }

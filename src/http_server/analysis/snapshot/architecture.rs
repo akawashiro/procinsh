@@ -2,10 +2,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`Architecture`] | `pub(in crate::http_server)` | `enum Architecture` |
-//! | [`architecture_from_elf_header`] | `pub(in crate::http_server)` | `fn architecture_from_elf_header( header: &[u8; 20], ) -> `[`Option`]`<`[`Architecture`]`>` |
+//! - [`Architecture`] (`pub(in crate::http_server)`) `enum Architecture`
+//! - [`architecture_from_elf_header`] (`pub(in crate::http_server)`) `fn architecture_from_elf_header( header: &[u8; 20], ) -> `[`Option`]`<`[`Architecture`]`>`
 //!
 
 use serde::{Deserialize, Serialize};

@@ -5,7 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`AgentLink`] | `pub(in crate::http_server)` | `struct AgentLink` |
-//! | [`create_agent_link`] | `pub(super)` | `fn create_agent_link() -> (`[`AgentLink`]`, `[`mpsc::Receiver`]`<`[`Message`]`>)` |
+//! | [`create_agent_link`] | `pub(super)` | `fn create_agent_link(process_disassembly: bool) -> (`[`AgentLink`]`, `[`mpsc::Receiver`]`<`[`Message`]`>)` |
 //! | [`request_agent_link`] | `pub(in crate::http_server)` | `async fn request_agent_link( state: &`[`AgentLink`]`, request: `[`MonitorRequest`]`, ) -> `[`Result`]`<`[`MonitorResponse`]`>` |
 //! | [`close_session_agent_link`] | `pub(in crate::http_server)` | `fn close_session_agent_link(state: &`[`AgentLink`]`, session: u64)` |
 //! | [`send_agent_link`] | `pub(super)` | `fn send_agent_link(state: &`[`AgentLink`]`, message: `[`Message`]`) -> `[`Result`]`<()>` |
@@ -35,6 +35,7 @@ const PENDING_LIMIT: usize = 64;
 const REQUEST_TIMEOUT: Duration = TIMEOUT.saturating_add(Duration::from_secs(5));
 
 pub(in crate::http_server) struct AgentLink {
+    process_disassembly: bool,
     outgoing: mpsc::Sender<Message>,
     /// `None` once the link has closed; dropping the senders fails every waiter.
     pending: Mutex<Option<HashMap<u64, oneshot::Sender<AgentResponse>>>>,
@@ -42,9 +43,10 @@ pub(in crate::http_server) struct AgentLink {
 }
 
 /// A link whose messages for the agent are read from the returned receiver.
-pub(super) fn create_agent_link() -> (AgentLink, mpsc::Receiver<Message>) {
+pub(super) fn create_agent_link(process_disassembly: bool) -> (AgentLink, mpsc::Receiver<Message>) {
     let (outgoing, receiver) = mpsc::channel(PENDING_LIMIT + 8);
     let link = AgentLink {
+        process_disassembly,
         outgoing,
         pending: Mutex::new(Some(HashMap::new())),
         next: AtomicU64::new(0),
@@ -56,6 +58,9 @@ pub(in crate::http_server) async fn request_agent_link(
     state: &AgentLink,
     request: MonitorRequest,
 ) -> Result<MonitorResponse> {
+    if matches!(&request, MonitorRequest::ProcessDisassembly { .. }) && !state.process_disassembly {
+        bail!("This agent does not support process disassembly.");
+    }
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (reply, received) = oneshot::channel();
     {
@@ -130,8 +135,33 @@ mod tests {
     use {super::*, serde_json::json};
 
     #[tokio::test]
+    async fn legacy_agent_does_not_receive_disassembly_requests() {
+        let (link, mut outgoing) = create_agent_link(false);
+        let error = request_agent_link(
+            &link,
+            MonitorRequest::ProcessDisassembly {
+                id: crate::ipc::schema::ProcessId {
+                    pid: 1,
+                    start_time_ticks: 1,
+                },
+                mapping_start: 0x1000,
+                mapping_end: 0x2000,
+                address: 0x1000,
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains("does not support"));
+        assert!(matches!(
+            outgoing.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
     async fn responses_match_requests_and_closing_fails_waiters() {
-        let (link, mut outgoing) = super::create_agent_link();
+        let (link, mut outgoing) = super::create_agent_link(true);
         let link = std::sync::Arc::new(link);
         let waiting = tokio::spawn({
             let link = link.clone();

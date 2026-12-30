@@ -8,7 +8,7 @@ use crate::privileged_helper::timestamp_ms;
 use anyhow::{Result, ensure};
 use std::fs::File;
 use {
-    super::{memory, permission_help, validate_process_id},
+    super::{permission_help, validate_process_id},
     crate::ipc::schema::ProcessId,
 };
 
@@ -18,7 +18,7 @@ pub(in crate::privileged_helper) fn read_environment(
     id: ProcessId,
 ) -> Result<crate::ipc::acquisition::EnvironmentData> {
     ensure!(
-        !memory::privacy_enabled(),
+        !crate::privileged_helper::privacy::privacy_enabled(),
         "Environment variables are not read in privacy mode."
     );
     validate_process_id(id)?;

@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`build_ipc_relations`] | `pub(crate)` | `fn build_ipc_relations(result: &mut `[`SystemSnapshot`]`) -> bool` |
+//! - [`build_ipc_relations`] (`pub(crate)`) `fn build_ipc_relations(result: &mut `[`SystemSnapshot`]`) -> bool`
 
 use crate::ipc::model::{
     resource::IpcKind,

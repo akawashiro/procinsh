@@ -6,9 +6,18 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`PerfEventReader`] | `pub(super)` | `struct PerfEventReader` |
+//! | [`MemoryEvent`] | `pub(super)` | `struct MemoryEvent` |
+//! | [`MemoryReaders`] | `pub(super)` | `struct MemoryReaders` |
+//! | [`memory_events`] | `pub(super)` | `fn memory_events() -> `[`Vec`]`<`[`MemoryEvent`]`>` |
+//! | [`open_memory_readers`] | `pub(super)` | `fn open_memory_readers(events: &[`[`MemoryEvent`]`], pid: i32, tid: i32) -> `[`MemoryReaders`] |
+//! | [`drain_memory_readers`] | `pub(super)` | `fn drain_memory_readers(readers: &mut `[`MemoryReaders`]`, record: impl FnMut(u64, u64, `[`MemorySampleKind`]`)) -> u64` |
+//! | [`open_fault_reader`] | `pub(super)` | `fn open_fault_reader(pid: i32, tid: i32, major: bool) -> `[`Result`]`<`[`PerfEventReader`]`>` |
+//! | [`drain_fault_reader`] | `pub(super)` | `fn drain_fault_reader(reader: &mut `[`PerfEventReader`]`, record: impl FnMut(u64, u64)) -> `[`Result`]`<()>` |
 //! | [`open_perf_event_reader`] | `pub(super)` | `fn open_perf_event_reader(tid: i32) -> `[`Result`]`<`[`PerfEventReader`]`>` |
 //! | [`context_switch_perf_event_reader`] | `pub(super)` | `fn context_switch_perf_event_reader(tid: i32) -> `[`Result`]`<`[`PerfEventReader`]`>` |
 //! | [`drain_perf_event_reader`] | `pub(super)` | `fn drain_perf_event_reader(reader: &mut `[`PerfEventReader`]`) -> `[`Result`]`<`[`Option`]`<`[`RawSample`]`>>` |
+
+mod pmu;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -17,14 +26,49 @@ use std::{
 };
 use {
     super::sample::RawSample,
-    crate::ipc::{acquisition::SampleSource, registers::RegisterSet},
+    crate::ipc::{
+        acquisition::{MemorySampleKind, SampleSource},
+        registers::RegisterSet,
+    },
 };
 
 #[cfg(target_arch = "aarch64")]
 use super::arch::aarch64::PERF_REGS_MASK;
 #[cfg(target_arch = "x86_64")]
 use super::arch::x86_64::PERF_REGS_MASK;
-const SAMPLE_TYPE: u64 = (1 << 1) | (1 << 2) | (1 << 7) | (1 << 12) | (1 << 13);
+
+// Linux UAPI include/uapi/linux/perf_event.h: event type and software events.
+const PERF_TYPE_SOFTWARE: u32 = 1;
+const PERF_COUNT_SW_CPU_CLOCK: u64 = 0;
+const PERF_COUNT_SW_CONTEXT_SWITCHES: u64 = 3;
+const PERF_COUNT_SW_PAGE_FAULTS_MIN: u64 = 5;
+const PERF_COUNT_SW_PAGE_FAULTS_MAJ: u64 = 6;
+
+// Bit positions in perf_event_attr's packed flags.
+const PERF_ATTR_EXCLUDE_KERNEL: u64 = 1 << 5;
+const PERF_ATTR_EXCLUDE_HV: u64 = 1 << 6;
+const PERF_ATTR_FREQ: u64 = 1 << 10;
+const PERF_ATTR_PRECISE_IP_2: u64 = 2 << 15;
+const PERF_ATTR_SAMPLE_ID_ALL: u64 = 1 << 18;
+const PERF_ATTR_USE_CLOCKID: u64 = 1 << 25;
+const PERF_ATTR_CONTEXT_SWITCH: u64 = 1 << 26;
+
+const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
+
+const PERF_SAMPLE_TID: u64 = 1 << 1;
+const PERF_SAMPLE_TIME: u64 = 1 << 2;
+const PERF_SAMPLE_ADDR: u64 = 1 << 3;
+const PERF_SAMPLE_CPU: u64 = 1 << 7;
+const PERF_SAMPLE_REGS_USER: u64 = 1 << 12;
+const PERF_SAMPLE_STACK_USER: u64 = 1 << 13;
+const PERF_SAMPLE_DATA_SRC: u64 = 1 << 15;
+
+const SAMPLE_TYPE: u64 = PERF_SAMPLE_TID
+    | PERF_SAMPLE_TIME
+    | PERF_SAMPLE_CPU
+    | PERF_SAMPLE_REGS_USER
+    | PERF_SAMPLE_STACK_USER;
+const ADDRESS_SAMPLE: u64 = PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_ADDR;
 
 // Linux UAPI include/uapi/linux/perf_event.h: sizeof(struct perf_event_header).
 const PERF_EVENT_HEADER_SIZE: usize = 8;
@@ -40,9 +84,9 @@ const PERF_RECORD_MISC_SWITCH_OUT_PREEMPT: u16 = 1 << 14;
 
 // perf_event_attr through PERF_ATTR_SIZE_VER3 (96 bytes); newer fields remain zero.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Attr {
-    kind: u32,
+    r#type: u32,
     size: u32,
     config: u64,
     period: u64,
@@ -58,6 +102,75 @@ struct Attr {
     stack: u32,
     clock: i32,
 }
+
+struct AddressTarget {
+    pid: i32,
+    tid: i32,
+    data_source: bool,
+}
+
+struct AddressSample {
+    time_ns: u64,
+    address: u64,
+    access: Option<MemorySampleKind>,
+}
+
+/// One kernel-advertised PMU event. Some PMUs use one event for both operations.
+pub(super) struct MemoryEvent {
+    attr: Attr,
+    loads: bool,
+    stores: bool,
+}
+
+#[derive(Default)]
+pub(super) struct MemoryReaders {
+    readers: Vec<PerfEventReader>,
+    pub(super) loads: bool,
+    pub(super) stores: bool,
+}
+
+pub(super) fn memory_events() -> Vec<MemoryEvent> {
+    if !cfg!(target_arch = "x86_64") || crate::privileged_helper::privacy::privacy_enabled() {
+        return Vec::new();
+    }
+    pmu::detect_events(|name| {
+        std::fs::read_to_string(format!("/sys/bus/event_source/devices/{name}")).ok()
+    })
+}
+
+pub(super) fn open_memory_readers(events: &[MemoryEvent], pid: i32, tid: i32) -> MemoryReaders {
+    let mut result = MemoryReaders::default();
+    for event in events {
+        if let Ok(reader) = open_address_reader(pid, tid, event.attr) {
+            result.loads |= event.loads;
+            result.stores |= event.stores;
+            result.readers.push(reader);
+        }
+    }
+    result
+}
+
+/// Return losses in this interval separately from the software fault readers.
+pub(super) fn drain_memory_readers(
+    readers: &mut MemoryReaders,
+    mut record: impl FnMut(u64, u64, MemorySampleKind),
+) -> u64 {
+    let mut lost = 0;
+    for reader in &mut readers.readers {
+        let before = reader.lost;
+        let _ = drain_records(
+            reader,
+            Some(&mut |sample| {
+                if let Some(kind) = sample.access {
+                    record(sample.time_ns, sample.address, kind);
+                }
+            }),
+        );
+        lost += reader.lost.saturating_sub(before);
+    }
+    lost
+}
+
 /// Owns a perf event fd and mmap ring buffer and reads thread samples.
 pub(super) struct PerfEventReader {
     _fd: OwnedFd,
@@ -68,6 +181,7 @@ pub(super) struct PerfEventReader {
     tail: u64,
     pub(super) lost: u64,
     context_switch: bool,
+    address_target: Option<AddressTarget>,
     pending: Option<RawSample>,
 }
 // SAFETY: PerfEventReader exclusively owns its mmap and fd. Access requires &mut self;
@@ -76,7 +190,7 @@ unsafe impl Send for PerfEventReader {}
 
 /// The user stack copied with each sample; none in privacy mode.
 fn user_stack_bytes() -> u32 {
-    if crate::privileged_helper::process::privacy_enabled() {
+    if crate::privileged_helper::privacy::privacy_enabled() {
         0
     } else {
         16384
@@ -85,13 +199,13 @@ fn user_stack_bytes() -> u32 {
 
 pub(super) fn open_perf_event_reader(tid: i32) -> Result<PerfEventReader> {
     let attr = Attr {
-        kind: 1,
+        r#type: PERF_TYPE_SOFTWARE,
         size: std::mem::size_of::<Attr>() as u32,
-        config: 0,
+        config: PERF_COUNT_SW_CPU_CLOCK,
         period: 10_000_000,
         sample_type: SAMPLE_TYPE,
         // CPU clock, 100 Hz of scheduled user CPU time, CLOCK_MONOTONIC.
-        flags: (1 << 5) | (1 << 6) | (1 << 25),
+        flags: PERF_ATTR_EXCLUDE_KERNEL | PERF_ATTR_EXCLUDE_HV | PERF_ATTR_USE_CLOCKID,
         wakeup: 1,
         regs: PERF_REGS_MASK,
         stack: user_stack_bytes(),
@@ -105,12 +219,12 @@ pub(super) fn context_switch_perf_event_reader(tid: i32) -> Result<PerfEventRead
     open_attr_perf_event_reader(
         tid,
         Attr {
-            kind: 1,
+            r#type: PERF_TYPE_SOFTWARE,
             size: std::mem::size_of::<Attr>() as u32,
-            config: 3, // PERF_COUNT_SW_CONTEXT_SWITCHES, including kernel switch-out.
+            config: PERF_COUNT_SW_CONTEXT_SWITCHES, // Includes kernel switch-out.
             period: 1,
             sample_type: SAMPLE_TYPE,
-            flags: (1 << 18) | (1 << 25) | (1 << 26),
+            flags: PERF_ATTR_SAMPLE_ID_ALL | PERF_ATTR_USE_CLOCKID | PERF_ATTR_CONTEXT_SWITCH,
             wakeup: 1,
             regs: PERF_REGS_MASK,
             stack: user_stack_bytes(),
@@ -121,19 +235,64 @@ pub(super) fn context_switch_perf_event_reader(tid: i32) -> Result<PerfEventRead
     )
 }
 
+pub(super) fn open_fault_reader(pid: i32, tid: i32, major: bool) -> Result<PerfEventReader> {
+    open_address_reader(
+        pid,
+        tid,
+        Attr {
+            r#type: PERF_TYPE_SOFTWARE,
+            size: std::mem::size_of::<Attr>() as u32,
+            config: if major {
+                PERF_COUNT_SW_PAGE_FAULTS_MAJ
+            } else {
+                PERF_COUNT_SW_PAGE_FAULTS_MIN
+            },
+            period: 1,
+            sample_type: ADDRESS_SAMPLE,
+            flags: PERF_ATTR_USE_CLOCKID,
+            clock: libc::CLOCK_MONOTONIC,
+            ..Attr::default()
+        },
+    )
+}
+
+fn open_address_reader(pid: i32, tid: i32, attr: Attr) -> Result<PerfEventReader> {
+    let mut reader = open_attr_perf_event_reader(tid, attr, false)?;
+    reader.address_target = Some(AddressTarget {
+        pid,
+        tid,
+        data_source: attr.sample_type & PERF_SAMPLE_DATA_SRC != 0,
+    });
+    Ok(reader)
+}
+
 fn open_attr_perf_event_reader(
     tid: i32,
     attr: Attr,
     context_switch: bool,
 ) -> Result<PerfEventReader> {
-    let fd = unsafe { libc::syscall(libc::SYS_perf_event_open, &attr, tid, -1, -1, 8) };
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_perf_event_open,
+            &attr,
+            tid,
+            -1,
+            -1,
+            PERF_FLAG_FD_CLOEXEC,
+        )
+    };
     if fd < 0 {
         return Err(std::io::Error::last_os_error())
             .context("perf_event_open (check CAP_PERFMON / perf_event_paranoid)");
     }
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-    let length = page * 17;
+    let length = page
+        * if attr.sample_type == SAMPLE_TYPE {
+            17
+        } else {
+            3
+        };
     let mapping = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
@@ -167,6 +326,7 @@ fn open_attr_perf_event_reader(
         tail: 0,
         lost: 0,
         context_switch,
+        address_target: None,
         pending: None,
     })
 }
@@ -182,6 +342,58 @@ fn copy_perf_event_reader(reader: &PerfEventReader, position: u64, length: usize
 }
 
 pub(super) fn drain_perf_event_reader(reader: &mut PerfEventReader) -> Result<Option<RawSample>> {
+    drain_records(reader, None)
+}
+pub(super) fn drain_fault_reader(
+    reader: &mut PerfEventReader,
+    mut record: impl FnMut(u64, u64),
+) -> Result<()> {
+    drain_records(
+        reader,
+        Some(&mut |sample| record(sample.time_ns, sample.address)),
+    )
+    .map(|_| ())
+}
+
+fn parse_address_sample(
+    target: &AddressTarget,
+    misc: u16,
+    bytes: &[u8],
+) -> Result<Option<AddressSample>> {
+    let mut cursor = Cursor(bytes);
+    let ids = take_cursor(&mut cursor, 8)?;
+    if i32::from_ne_bytes(ids[..4].try_into()?) != target.pid
+        || i32::from_ne_bytes(ids[4..].try_into()?) != target.tid
+    {
+        return Ok(None);
+    }
+    let time_ns = u64_cursor(&mut cursor)?;
+    let address = u64_cursor(&mut cursor)?;
+    let access = if target.data_source {
+        // PERF_RECORD_MISC_USER and the low five perf_mem_data_src.mem_op bits.
+        // In particular, IBS also samples instructions without a data address.
+        if misc & 7 != 2 || address == 0 {
+            return Ok(None);
+        }
+        match u64_cursor(&mut cursor)? & 0x1f {
+            2 => Some(MemorySampleKind::Load),
+            4 => Some(MemorySampleKind::Store),
+            _ => return Ok(None),
+        }
+    } else {
+        None
+    };
+    Ok(Some(AddressSample {
+        time_ns,
+        address,
+        access,
+    }))
+}
+
+fn drain_records(
+    reader: &mut PerfEventReader,
+    mut address: Option<&mut dyn FnMut(AddressSample)>,
+) -> Result<Option<RawSample>> {
     let head = unsafe { &*reader.mapping.add(1024).cast::<AtomicU64>() }.load(Ordering::Acquire);
     let mut latest = None;
     let result = (|| {
@@ -212,6 +424,14 @@ pub(super) fn drain_perf_event_reader(reader: &mut PerfEventReader) -> Result<Op
             let misc = u16::from_ne_bytes(header[4..6].try_into()?);
             match kind {
                 PERF_RECORD_SAMPLE => {
+                    if let Some(target) = &reader.address_target {
+                        if let Some(record) = address.as_mut()
+                            && let Some(sample) = parse_address_sample(target, misc, &bytes)?
+                        {
+                            record(sample);
+                        }
+                        continue;
+                    }
                     let sample = parse_perf_sample(&bytes)?;
                     if reader.context_switch {
                         reader.pending = sample;
@@ -241,6 +461,9 @@ pub(super) fn drain_perf_event_reader(reader: &mut PerfEventReader) -> Result<Op
                 }
                 PERF_RECORD_THROTTLE | PERF_RECORD_UNTHROTTLE if reader.context_switch => {
                     reader.pending = None;
+                }
+                PERF_RECORD_THROTTLE if address.is_some() => {
+                    reader.lost = reader.lost.saturating_add(1)
                 }
                 PERF_RECORD_LOST => {
                     reader.pending = None;
@@ -322,6 +545,32 @@ fn parse_perf_sample(bytes: &[u8]) -> Result<Option<RawSample>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_write_reports_the_faulting_page() {
+        let tid = unsafe { libc::gettid() };
+        let mut reader = open_fault_reader(std::process::id() as i32, tid, false).unwrap();
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let page = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(page, libc::MAP_FAILED);
+        unsafe { std::ptr::write_volatile(page.cast::<u8>().add(17), 1) };
+        let mut found = false;
+        drain_fault_reader(&mut reader, |time, addr| {
+            found |= time > 0 && addr / size as u64 == page as u64 / size as u64;
+        })
+        .unwrap();
+        unsafe { libc::munmap(page, size) };
+        assert!(found, "missing minor fault for first write to known page");
+    }
+
     fn fake_event() -> PerfEventReader {
         let length = 8192;
         let mapping = unsafe {
@@ -345,6 +594,7 @@ mod tests {
             tail: 0,
             lost: 0,
             context_switch: true,
+            address_target: None,
             pending: None,
         }
     }
@@ -365,6 +615,76 @@ mod tests {
         }
         head.store(position + bytes.len() as u64, Ordering::Release);
     }
+    #[test]
+    fn memory_samples_require_a_user_load_or_store_from_the_observed_thread() {
+        let mut event = fake_event();
+        event.context_switch = false;
+        event.address_target = Some(AddressTarget {
+            pid: 10,
+            tid: 12,
+            data_source: true,
+        });
+        let sample = |pid: i32, tid: i32, addr: u64, source: u64| {
+            let mut buf = Vec::new();
+            buf.extend(pid.to_ne_bytes());
+            buf.extend(tid.to_ne_bytes());
+            buf.extend(123u64.to_ne_bytes());
+            buf.extend(addr.to_ne_bytes());
+            buf.extend(source.to_ne_bytes());
+            buf
+        };
+        for (misc, pid, tid, addr, source) in [
+            (1, 10, 12, 0x1000, 2), // kernel
+            (2, 11, 12, 0x1000, 2),
+            (2, 10, 11, 0x1000, 2),
+            (2, 10, 12, 0, 2),
+            (2, 10, 12, 0x1000, 1), // unavailable
+            (2, 10, 12, 0x1000, 8), // prefetch
+            (2, 10, 12, 0x1000, 0x802),
+            (2 | (1 << 14), 10, 12, 0x2000, 0x104),
+        ] {
+            push(
+                &event,
+                PERF_RECORD_SAMPLE,
+                misc,
+                &sample(pid, tid, addr, source),
+            );
+        }
+        push(&event, PERF_RECORD_THROTTLE, 0, &[]);
+        let mut readers = MemoryReaders {
+            readers: vec![event],
+            loads: true,
+            stores: true,
+        };
+        let mut samples = Vec::new();
+        assert_eq!(
+            drain_memory_readers(&mut readers, |time, addr, kind| samples
+                .push((time, addr, kind))),
+            1
+        );
+        assert_eq!(
+            samples,
+            [
+                (123, 0x1000, MemorySampleKind::Load),
+                (123, 0x2000, MemorySampleKind::Store),
+            ]
+        );
+        assert_eq!(
+            drain_memory_readers(&mut readers, |_, _, _| panic!("repeated sample")),
+            0
+        );
+        push(
+            &readers.readers[0],
+            PERF_RECORD_SAMPLE,
+            2,
+            &sample(10, 12, 0x1000, 2)[..24],
+        );
+        assert_eq!(
+            drain_memory_readers(&mut readers, |_, _, _| panic!("truncated sample")),
+            1
+        );
+    }
+
     fn sample_bytes(time: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
         for value in [(42u64 << 32) | 42, time, 7, 2] {
@@ -496,6 +816,7 @@ mod tests {
             tail: 4090,
             lost: 0,
             context_switch: false,
+            address_target: None,
             pending: None,
         };
         let mut bytes = Vec::new();

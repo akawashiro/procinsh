@@ -52,7 +52,7 @@ pub(crate) fn launch_privileged_helper() -> Result<()> {
     let cli = Cli::parse();
     let parent = cli.parent_pid;
     if cli.privacy {
-        super::process::enable_privacy();
+        super::privacy::enable_privacy();
     }
     let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of_val(&peer) as libc::socklen_t;

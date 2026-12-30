@@ -155,10 +155,9 @@ fn run_activity_system_monitor(state: &SystemMonitor) {
             log::info!("System observation active");
             create_activity_collector()
         });
-        let snapshot = snapshot_system_monitor(state);
-        poll_activity_collector(&mut *collector, &snapshot);
+        poll_activity_collector(collector);
         if last.elapsed() >= Duration::from_secs(1) {
-            let batch = drain_activity_collector(&mut *collector, monotonic_ns(), &snapshot);
+            let batch = drain_activity_collector(collector, monotonic_ns());
             let mut status = status_activity_collector(collector);
             status.active = true;
             send_system_monitor(
@@ -170,12 +169,7 @@ fn run_activity_system_monitor(state: &SystemMonitor) {
                     ipc: Vec::new(),
                     cpu: Vec::new(),
                     signals: Vec::new(),
-                    raw_activity: Some(crate::ipc::activity::RawActivity {
-                        files: batch.files,
-                        ipc: batch.ipc,
-                        cpu: batch.cpu,
-                        signals: batch.signals,
-                    }),
+                    raw_activity: Some(batch),
                     status,
                 })),
             );

@@ -10,6 +10,7 @@
 //! capabilities live in [`crate::ipc::model::socket_types`]; bounded netlink dumps live in [`netlink`].
 
 mod launch;
+mod privacy;
 mod privileges;
 pub(crate) use launch::launch_privileged_helper;
 mod helper_service;

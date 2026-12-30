@@ -128,7 +128,7 @@ impl Drop for Server {
 fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
     let mut server = start_server();
     let mut assets = std::collections::BTreeSet::new();
-    for path in ["/", "/list", "/process/1", "/space", "/api/config"] {
+    for path in ["/", "/process/1", "/space", "/api/config"] {
         let (status, headers, body) = get_server(&server, path);
         assert_eq!(status, 200, "{path}");
         assert!(headers.contains("cache-control: no-store"));
@@ -158,26 +158,13 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
             assert!(headers.contains("text/css; charset=utf-8"));
         }
     }
-    let list = get_server(&server, "/list").2;
     let process = get_server(&server, "/process/1").2;
     let space = get_server(&server, "/space").2;
-    assert!(list.contains("id=\"explorer\""));
-    assert!(!list.contains("id=\"inspector\""));
     assert!(process.contains("id=\"inspector\""));
     assert!(!process.contains("id=\"explorer\""));
     assert!(space.contains("id=\"world\""));
     assert!(!space.contains("id=\"explorer\""));
     assert_eq!(get_server(&server, "/").2, space);
-    for path in [
-        "/app.js",
-        "/display.js",
-        "/style.css",
-        "/space.js",
-        "/space-model.js",
-        "/space.css",
-    ] {
-        assert_eq!(get_server(&server, path).0, 404, "{path}");
-    }
     let mut denied = String::new();
     connect_server(&server, "/api/processes", "evil.test")
         .read_to_string(&mut denied)
@@ -214,11 +201,6 @@ fn binary_serves_assets_process_api_and_sse_and_shuts_down() {
     let pid = identity["pid"].as_u64().unwrap();
     let start = identity["start_time_ticks"].as_u64().unwrap();
     let query = format!("pid={pid}&start_time_ticks={start}");
-    assert_eq!(get_server(&server, "/api/processes/signals").0, 404);
-    assert_eq!(
-        get_server(&server, &format!("/api/processes/signals?{query}")).0,
-        404
-    );
     for endpoint in [
         "observation",
         "threads",

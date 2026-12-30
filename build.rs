@@ -8,7 +8,7 @@ fn main() {
     git::emit(&root);
     let dist = root.join("web/dist");
     println!("cargo:rerun-if-changed={}", dist.display());
-    for page in ["list", "process", "space"] {
+    for page in ["process", "space"] {
         let path = dist.join(page).join("index.html");
         assert!(
             path.is_file(),

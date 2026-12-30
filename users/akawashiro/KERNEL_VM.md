@@ -1,0 +1,55 @@
+# 全部で 20 分ぐらい?
+
+- 開発の動機
+  - 攻殻機動隊っぽいUIに憧れがあった
+  - Linuxのログや内部情報を見るのが好き
+  - 生成AIの登場によって実装可能になった
+- 見た目・デモ
+  - Space View
+  - Process View
+- 全体アーキテクチャ
+  - データ取得・解析・可視化の分離
+  - SSEによるリアルタイム更新
+  - 特権分離
+    - HTTP ServerとPrivileged Helper
+    - Linux Capabilities
+    - 観測処理とデータ解析の分離
+    - `socketpair`によるIPC
+    - `no_new_privs`
+- 情報ソース
+  - procfs
+    - プロセスツリー
+    - メモリマップ
+    - ファイルディスクリプタ
+  - perf
+    - `perf_event_open`
+    - perfのリングバッファ
+    - レジスタとスタックのサンプリング
+    - コンテキストスイッチ
+    - ページフォルト
+  - ptrace / `process_vm_readv`
+    - レジスタとプロセスメモリの取得
+    - スリープ中のスレッドの観測
+    - perfとの使い分け
+  - AMD IBS / Intel PEBS
+    - Load・Storeのサンプリング
+    - PMUイベントの取得
+    - メモリアクセスの可視化
+  - ELF / DWARF
+    - シンボル解決
+    - スタックアンワインド
+  - eBPF
+    - CPUスケジューリング
+    - Socket・Pipeの通信
+    - ファイルI/O
+    - シグナル
+  - Netlink
+    - SOCK_DIAG
+    - UNIX domain socketの通信相手の特定
+    - Network Namespaceへの対応
+  - pidfd
+    - `pidfd_open` / `pidfd_getfd`
+    - `getsockopt`によるソケット情報の取得
+- 今後の展望
+  - FPSの向上
+  - 観測するだけでなく、操作できるUIへ

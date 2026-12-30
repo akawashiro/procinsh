@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`acquire_mapped_elf_image`] | `pub(super)` | `async fn acquire_mapped_elf_image( client: &`[`MonitorClient`]`, id: `[`ProcessId`]`, mapping_start: u64, known: `[`Option`]`<`[`ElfFileId`]`>, ) -> `[`Result`]`<`[`Option`]`<`[`ElfImage`]`>>` |
+//! - [`acquire_mapped_elf_image`] (`pub(super)`) `async fn acquire_mapped_elf_image( client: &`[`MonitorClient`]`, id: `[`ProcessId`]`, mapping_start: u64, known: `[`Option`]`<`[`ElfFileId`]`>, ) -> `[`Result`]`<`[`Option`]`<`[`ElfImage`]`>>`
 //!
 
 use super::client::MonitorClient;

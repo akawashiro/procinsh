@@ -4,10 +4,8 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`deserialize_decimal`] | `pub(crate)` | `fn deserialize_decimal<'de, D: `[`serde::Deserializer`]`<'de>>( deserializer: D, ) -> `[`Result`](anyhow::Result)`<u64, D::Error>` |
-//! | [`decimal`] | `pub(crate)` | `fn decimal<S: `[`serde::Serializer`]`>(value: &u64, serializer: S) -> `[`Result`](anyhow::Result)`<S::Ok, S::Error>` |
+//! - [`deserialize_decimal`] (`pub(crate)`) `fn deserialize_decimal<'de, D: `[`serde::Deserializer`]`<'de>>( deserializer: D, ) -> `[`Result`](anyhow::Result)`<u64, D::Error>`
+//! - [`decimal`] (`pub(crate)`) `fn decimal<S: `[`serde::Serializer`]`>(value: &u64, serializer: S) -> `[`Result`](anyhow::Result)`<S::Ok, S::Error>`
 
 use crate::ipc::model::resource::{DeviceId, IpcKind};
 use serde::Deserialize;

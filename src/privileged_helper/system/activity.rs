@@ -5,19 +5,15 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`ActivityCollector`] | `pub(super)` | `struct ActivityCollector` |
-//! | [`ActivityBatch`] | `pub(super)` | `struct ActivityBatch` |
 //! | [`create_activity_collector`] | `pub(super)` | `fn create_activity_collector() -> `[`ActivityCollector`] |
-//! | [`poll_activity_collector`] | `pub(super)` | `fn poll_activity_collector(state: &mut `[`ActivityCollector`]`, snapshot: &`[`SystemSnapshot`]`)` |
-//! | [`drain_activity_collector`] | `pub(super)` | `fn drain_activity_collector( state: &mut `[`ActivityCollector`]`, now_ns: u64, snapshot: &`[`SystemSnapshot`]`, ) -> `[`ActivityBatch`] |
+//! | [`poll_activity_collector`] | `pub(super)` | `fn poll_activity_collector(state: &mut `[`ActivityCollector`]`)` |
+//! | [`drain_activity_collector`] | `pub(super)` | `fn drain_activity_collector(state: &mut `[`ActivityCollector`]`, now_ns: u64) -> `[`RawActivity`] |
 //! | [`status_activity_collector`] | `pub(super)` | `fn status_activity_collector(state: &`[`ActivityCollector`]`) -> `[`SystemMonitorStatus`] |
 
 use super::signals::SignalCollector;
+use super::{files::FileActivityCollector, ipc::IpcActivityCollector, sched::CpuActivityCollector};
 use crate::ipc::acquisition::{SensorState, SystemMonitorStatus};
-use crate::ipc::activity::FileActivity;
-use {
-    super::{files::FileActivityCollector, ipc::IpcActivityCollector, sched::CpuActivityCollector},
-    crate::ipc::model::system::SystemSnapshot,
-};
+use crate::ipc::activity::RawActivity;
 
 /// Owns independently initialized BPF sensors, without service lifecycle or delivery.
 pub(super) struct ActivityCollector {
@@ -26,13 +22,6 @@ pub(super) struct ActivityCollector {
     files: Option<FileActivityCollector>,
     signals: Option<SignalCollector>,
     status: SystemMonitorStatus,
-}
-
-pub(super) struct ActivityBatch {
-    pub(super) files: Vec<FileActivity>,
-    pub(super) ipc: Vec<crate::ipc::activity::IpcEvent>,
-    pub(super) cpu: crate::ipc::activity::CpuCounters,
-    pub(super) signals: Vec<crate::ipc::activity::SignalSample>,
 }
 
 pub(super) fn create_activity_collector() -> ActivityCollector {
@@ -68,7 +57,7 @@ pub(super) fn create_activity_collector() -> ActivityCollector {
     }
 }
 
-pub(super) fn poll_activity_collector(state: &mut ActivityCollector, snapshot: &SystemSnapshot) {
+pub(super) fn poll_activity_collector(state: &mut ActivityCollector) {
     use crate::privileged_helper::system::{
         files::poll_file_activity_collector, ipc::poll_ipc_activity_collector,
         signals::poll_signal_collector,
@@ -81,21 +70,14 @@ pub(super) fn poll_activity_collector(state: &mut ActivityCollector, snapshot: &
         state.status.files = update_state(poll_file_activity_collector(sensor));
     }
     if let Some(sensor) = state.ipc.as_mut() {
-        state.status.ipc = update_state(poll_ipc_activity_collector(&mut *sensor, snapshot));
+        state.status.ipc = update_state(poll_ipc_activity_collector(sensor));
     }
 }
 
-pub(super) fn drain_activity_collector(
-    state: &mut ActivityCollector,
-    now_ns: u64,
-    snapshot: &SystemSnapshot,
-) -> ActivityBatch {
+pub(super) fn drain_activity_collector(state: &mut ActivityCollector, now_ns: u64) -> RawActivity {
     use crate::privileged_helper::system::{
         files::{count_lost_file_activity_events, drain_file_activity_collector},
-        ipc::{
-            drain_ipc_activity_collector, lost_ipc_activity_collector,
-            unresolved_ipc_activity_collector,
-        },
+        ipc::{drain_ipc_activity_collector, lost_ipc_activity_collector},
         sched::collect_cpu_activity_collector,
         signals::{drain_signal_collector, lost_signal_collector},
     };
@@ -107,7 +89,7 @@ pub(super) fn drain_activity_collector(
     let result = state
         .scheduler
         .as_mut()
-        .map(|sensor| collect_cpu_activity_collector(&mut *sensor, now_ns, snapshot));
+        .map(|sensor| collect_cpu_activity_collector(sensor, now_ns));
     let cpu = match result {
         Some(Ok(activity)) => {
             state.status.cpu = update_state(Ok(()));
@@ -120,12 +102,7 @@ pub(super) fn drain_activity_collector(
         None => Default::default(),
     };
     state.status.lost = Some(state.ipc.as_ref().map_or(0, lost_ipc_activity_collector));
-    state.status.unresolved = Some(
-        state
-            .ipc
-            .as_ref()
-            .map_or(0, unresolved_ipc_activity_collector),
-    );
+    state.status.unresolved = Some(0);
     state.status.files_lost = Some(
         state
             .files
@@ -140,8 +117,8 @@ pub(super) fn drain_activity_collector(
     let signals = state
         .signals
         .as_ref()
-        .map_or_else(Vec::new, |sensor| drain_signal_collector(sensor, snapshot));
-    ActivityBatch {
+        .map_or_else(Vec::new, drain_signal_collector);
+    RawActivity {
         files,
         ipc,
         cpu,
@@ -201,9 +178,8 @@ mod tests {
                 ..SystemMonitorStatus::default()
             },
         };
-        let snapshot = SystemSnapshot::default();
-        super::poll_activity_collector(&mut collector, &snapshot);
-        let batch = super::drain_activity_collector(&mut collector, 123, &snapshot);
+        super::poll_activity_collector(&mut collector);
+        let batch = super::drain_activity_collector(&mut collector, 123);
         assert!(batch.signals.is_empty());
         assert!(batch.ipc.is_empty() && batch.cpu.current.is_empty() && batch.files.is_empty());
         let status = super::status_activity_collector(&collector);

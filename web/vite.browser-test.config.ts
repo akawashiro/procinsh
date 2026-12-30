@@ -72,6 +72,7 @@ function connectionVisual(id: string) {
 }
 export {
   replayTime,
+  setSpaceClock,
   socketVisibilityState,
   ipcPortVisuals,
   selectNetlink,

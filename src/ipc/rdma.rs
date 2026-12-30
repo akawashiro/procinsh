@@ -250,7 +250,7 @@ pub(crate) enum RdmaAddress {
         ip: IpAddr,
         port: u16,
     },
-    /// `struct sockaddr_ib`; the 64-bit service ID is a hexadecimal string.
+    /// InfiniBand socket address (`struct sockaddr_ib`).
     Ib {
         gid: IbGid,
         service_id: u64,

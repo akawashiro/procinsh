@@ -44,6 +44,7 @@ fn scripted_helper(
     let (application, mut helper) = UnixStream::pair().unwrap();
     std::thread::spawn(move || {
         let mut sessions = 0;
+        let mut scene_sessions = std::collections::HashMap::new();
         while let Ok(request) = transport::read::<MonitorRequest>(&mut helper, MAX_REQUEST) {
             let response: WireResponse = match request {
                 MonitorRequest::Processes => {
@@ -89,6 +90,7 @@ fn scripted_helper(
                 }
                 MonitorRequest::ObserveProcess { id } => {
                     sessions += 1;
+                    scene_sessions.insert(sessions, id);
                     Ok(MonitorResponse::Started {
                         session: sessions,
                         initial: MonitorEvent::Observation(Arc::new(process_detail_fixture(
@@ -96,12 +98,50 @@ fn scripted_helper(
                         ))),
                     })
                 }
+                MonitorRequest::ProcessDisassembly { id, address, .. } => {
+                    let mut header = [0; 20];
+                    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+                    header[18..].copy_from_slice(&62u16.to_le_bytes());
+                    let bytes = if host == "hub" {
+                        vec![0xc9, 0xc3]
+                    } else {
+                        vec![0x90, 0xc3]
+                    };
+                    Ok(MonitorResponse::InstructionWindow(InstructionWindow {
+                        process_id: id,
+                        address,
+                        requested_length: bytes.len() as u16,
+                        executable_header: Some(header),
+                        preceding_bytes: vec![0x90],
+                        bytes,
+                    }))
+                }
                 MonitorRequest::MappedElf { .. } => Ok(MonitorResponse::MappedFile(None)),
-                MonitorRequest::Poll { .. } => Ok(MonitorResponse::Event {
-                    event: None,
+                MonitorRequest::Poll { session } => Ok(MonitorResponse::Event {
+                    event: scene_sessions.remove(&session).map(|process_id| {
+                        MonitorEvent::ProcessScene(crate::ipc::acquisition::ProcessSceneSample {
+                            process_id,
+                            captured_at: 101,
+                            executable_header: None,
+                            memory_activity: crate::ipc::acquisition::MemoryActivity {
+                                threads: 1,
+                                load_threads: 1,
+                                samples: vec![crate::ipc::acquisition::MemorySample {
+                                    tid: 7,
+                                    page: 0x20_0000_0000_1000,
+                                    kind: crate::ipc::acquisition::MemorySampleKind::Load,
+                                    count: 2,
+                                    observed_at: 100,
+                                }],
+                                ..Default::default()
+                            },
+                            page_faults: Default::default(),
+                        })
+                    }),
                     closed: false,
                 }),
                 MonitorRequest::Close { session } => {
+                    scene_sessions.remove(&session);
                     closed.lock().unwrap().push(session);
                     Ok(MonitorResponse::Closed)
                 }
@@ -111,7 +151,7 @@ fn scripted_helper(
             }
         }
     });
-    create_monitor_client(application).unwrap()
+    create_monitor_client(application, false).unwrap()
 }
 
 fn build_http_request(path: &str) -> Request<Body> {
@@ -298,6 +338,21 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
         StatusCode::BAD_REQUEST
     );
 
+    for (host, expected) in [("hub", "leave"), ("agent-a", "nop")] {
+        let path = format!(
+            "/api/processes/disassembly?host={host}&pid=7&start_time_ticks=1&mapping_start=0x1000&mapping_end=0x2000&address=0x1234"
+        );
+        let (status, context) = decode_sse_json(&app, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(context.get("bytes").is_none());
+        assert_eq!(context["address"], "0x0000000000001234");
+        assert_eq!(
+            context["previous_instructions"][0]["address"],
+            "0x0000000000001233"
+        );
+        assert_eq!(context["instructions"][0]["text"], expected);
+    }
+
     // Process events stream from the agent; leaving closes the agent's session.
     let mut body = decode_sse_events(
         &app,
@@ -308,6 +363,18 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     assert_eq!(name, "observation");
     assert_eq!(observation["summary"]["name"], "agent");
     assert_eq!(observation["summary"]["identity"]["pid"], 7);
+    let (name, scene) = receive_next_sse_event(&mut body).await;
+    assert_eq!(name, "process_scene");
+    assert_eq!(scene["process_id"], observation["summary"]["identity"]);
+    assert_eq!(scene["captured_at"], 101);
+    assert!(scene.get("pcs").is_none());
+    assert_eq!(scene["memory_activity"]["load_threads"], 1);
+    assert_eq!(
+        scene["memory_activity"]["samples"][0],
+        serde_json::json!({
+            "tid":7, "page":"0x20000000001000", "kind":"load", "count":2, "observed_at":100
+        })
+    );
     drop(body);
     wait_until("agent session closed", || {
         agent_closed.lock().unwrap().contains(&1)
@@ -398,7 +465,7 @@ async fn hub_serves_agent_processes_details_and_space_until_offline() {
     shutdown.send_replace(true);
 }
 
-fn process_summary_fixture(
+pub(super) fn process_summary_fixture(
     host: &str,
     identity: ProcessId,
 ) -> crate::ipc::acquisition::ProcessSummary {
@@ -406,7 +473,7 @@ fn process_summary_fixture(
         identity,
         parent_pid: 0,
         name: host.into(),
-        executable: None,
+        executable: Some("/bin/example".into()),
         command_line: None,
         uid: None,
         username: None,
@@ -438,6 +505,7 @@ fn process_detail_fixture(
         rollup: None,
         live_samples: vec![],
         mapping_snapshots: vec![],
+        page_faults: Default::default(),
         sampling_error: None,
     }
 }

@@ -64,6 +64,12 @@ enum MonitorRequestJson {
     ObserveProcess {
         id: crate::ipc::schema::ProcessId,
     },
+    ProcessDisassembly {
+        id: crate::ipc::schema::ProcessId,
+        mapping_start: u64,
+        mapping_end: u64,
+        address: u64,
+    },
     ObserveSystem,
     Poll {
         session: u64,

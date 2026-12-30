@@ -2,26 +2,15 @@ import type { SystemSnapshot } from "../../src/shared/api-types.js";
 import type { createSpaceCamera } from "../../src/space/camera.js";
 type CameraView = ReturnType<ReturnType<typeof createSpaceCamera>["view"]>;
 // Browser integration via tsx and DevTools Protocol. Requires Chromium.
-import {
-  launch as spawnCaptured,
-  delay,
-  until,
-  repositoryPath,
-  type TestProcess,
-} from "../support/runtime.js";
-import { connectPage, pages } from "./harness.js";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delay, until } from "../support/runtime.js";
+import { createBrowserHarness } from "./harness.js";
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
-import { checkProcessDetails } from "./process-details.js";
-import { checkDescriptors } from "./fds.js";
 import { checkNetlinkSpace } from "./space-netlink.js";
 import { checkFileSpace } from "./space-files.js";
 import { checkNetworkSpace } from "./space-network.js";
 import { checkSocketVisibility } from "./space-socket-visibility.js";
 import { checkRdmaSpace } from "./space-rdma.js";
-import { processEventRecording } from "./process-events.js";
 import { checkSpaceRecording } from "./space-recording.js";
 import { checkSpaceTour, checkSpaceTourUrl } from "./space-tour.js";
 import { checkBuildHeader } from "./build-header.js";
@@ -35,66 +24,11 @@ const manifest = JSON.parse(
 );
 const spaceModule = "/" + manifest["src/space/app.ts"].file;
 
-const children: TestProcess[] = [],
-  errors: string[] = [];
-function launch(program: string, args: string[]) {
-  const child = spawnCaptured(program, args, {
-    env: {
-      ...process.env,
-      PROCINSH_TEST_ENV: "value=with\nline <b>literal</b>",
-    },
-  });
-  children.push(child);
-  return child;
-}
-const profile = await mkdtemp(join(tmpdir(), "procinsh-browser-"));
-let socket: WebSocket | undefined;
+const browser = await createBrowserHarness();
 try {
-  const app = launch("./target/debug/procinsh", ["--listen", "127.0.0.1:0"]);
-  const url = await until(
-    () => app.output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0],
-    "HTTP server",
+  const { app, url, errors, cdp, evaluate, waitFor } = await browser.start(
+    `window.spaceTestModule=${JSON.stringify(spaceModule)}`,
   );
-  const chromium = launch(process.env.CHROMIUM || "/usr/bin/chromium", [
-    "--headless=new",
-    "--no-sandbox",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
-    "--disable-dev-shm-usage",
-    "--no-first-run",
-    "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`,
-    "about:blank",
-  ]);
-  const debugUrl = await until(
-    () =>
-      chromium.output.match(
-        /ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[\w-]+/,
-      )?.[0],
-    "Chromium DevTools",
-  );
-  const debugPort = new URL(debugUrl).port;
-  const page = (await pages(debugPort)).find((page) => page.type === "page");
-  assert.ok(page, "Chromium exposes a browser page");
-  const connection = await connectPage(page.webSocketDebuggerUrl, errors);
-  socket = connection.socket;
-  const { cdp, evaluate, waitFor } = connection;
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: `window.spaceTestModule=${JSON.stringify(spaceModule)}`,
-  });
-  await cdp("Runtime.enable");
-  await cdp("Log.enable");
-  await cdp("Page.enable");
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {
-    source: processEventRecording,
-  });
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1100,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
   await cdp("Page.addScriptToEvaluateOnNewDocument", {
     source: `
     window.spaceTestFetches=[];
@@ -189,16 +123,6 @@ try {
     await evaluate("document.querySelector('.telemetry')"),
     null,
     "sensor status is removed",
-  );
-  assert.equal(
-    await evaluate("document.querySelector('header #back').textContent"),
-    "Go to list view",
-  );
-  assert.equal(
-    await evaluate(
-      "document.querySelector('header #back').getAttribute('href')",
-    ),
-    "/list",
   );
   assert.equal(
     await evaluate("document.querySelector('footer')"),
@@ -517,6 +441,39 @@ try {
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.selectProcess('424242:7',true))",
   );
+  // Inspect the labels actually painted on the next frame, independently of
+  // the details panel. The scene reuses the same canvas across selections.
+  const selectionFrame = () =>
+    evaluate<{ badges: string[]; lines: number; dots: number }>(`(async()=>{
+      const ctx=document.getElementById("labels").getContext("2d");
+      const draw=ctx.fillText, stroke=ctx.stroke, arc=ctx.arc, badges=[];
+      let lines=0, dots=0;
+      ctx.stroke=function(...args){
+        if(this.strokeStyle==="#ffd354" && this.lineWidth===3) lines++;
+        return stroke.apply(this,args);
+      };
+      ctx.arc=function(x,y,r,...args){
+        if(r>=7) dots++;
+        return arc.call(this,x,y,r,...args);
+      };
+      ctx.fillText=function(text,...args){
+        if(text.startsWith("PID ")) badges.push(text);
+        return draw.call(this,text,...args);
+      };
+      try {
+        await new Promise(requestAnimationFrame);
+        return {badges:badges.sort(),lines,dots};
+      } finally {
+        ctx.fillText=draw;
+        ctx.stroke=stroke;
+        ctx.arc=arc;
+      }
+    })()`);
+  assert.deepEqual(await selectionFrame(), {
+    badges: ["PID 424242"],
+    lines: 0,
+    dots: 0,
+  });
   const hoverText = await until(
     () =>
       evaluate<string | null>(`(()=>{
@@ -532,14 +489,9 @@ try {
   assert.ok(hoverText, "process hover retains name and PID");
   assert.match(hoverText, /424242/);
   await delay(300);
-  const socketPortsPng = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-ipc-ports.png"),
-    Buffer.from(socketPortsPng.data, "base64"),
-  );
   assert.deepEqual(
     await evaluate(
-      "window.spaceTestFetches.filter(path=>path==='/api/processes/memory'||path.startsWith('/slug-core/')||path.startsWith('/fonts/')||path.startsWith('/wasm/'))",
+      "window.spaceTestFetches.filter(path=>path==='/api/processes/disassembly'||path.startsWith('/slug-core/')||path.startsWith('/fonts/')||path.startsWith('/wasm/'))",
     ),
     [],
     "SPACE loads and hovers without memory inspection requests or glyph assets",
@@ -555,8 +507,17 @@ try {
     hoverText,
     /Observed CPU|Off CPU|CPU 3|threads|RSS|MiB|%/,
   );
-  await evaluate(
-    "import(window.spaceTestModule).then(m=>m.selectConnection('unix-exact'))",
+  await evaluate(`import(window.spaceTestModule).then(m=>{
+    const {process_id,resource}=window.connectionFixture.fd_relations[0].endpoint;
+    m.renderActivity({window_ms:100,ipc:[{process_id,resource,write:true,bytes:4096,count:16}]});
+    m.selectConnection('unix-exact');
+  })`);
+  const highlighted = await selectionFrame();
+  assert.deepEqual(highlighted.badges, ["PID 424242", "PID 434343"]);
+  assert.equal(highlighted.lines, 1);
+  assert.ok(
+    highlighted.dots > 0,
+    "selecting a connection enlarges in-flight particles",
   );
   assert.equal(
     await evaluate("document.getElementById('connection-label').textContent"),
@@ -625,6 +586,11 @@ try {
     ),
     /External \/ unknown/,
   );
+  assert.deepEqual(await selectionFrame(), {
+    badges: ["PID 424242"],
+    lines: 1,
+    dots: 0,
+  });
   assert.equal(
     await evaluate(
       "import(window.spaceTestModule).then(m=>m.connectionVisual('netlink') === undefined)",
@@ -643,17 +609,25 @@ try {
     true,
     "removed connection clears selection",
   );
-  await evaluate(
-    "import(window.spaceTestModule).then(m=>m.renderActivity({window_ms:100,cpu:[{process_id:{pid:424242,start_time_ticks:7},runtime_ns:40000000,switches:2,running_threads:1,cpus:[3]}],ipc:[],status:{cpu:{state:'observing'}}}))",
-  );
-  await until(
-    () =>
-      evaluate(
-        "import(window.spaceTestModule).then(m=>m.cpuGlowVisual('424242:7').g)",
-      ),
-    "CPU activity lights the base",
-    400,
-  );
+  assert.deepEqual(await selectionFrame(), { badges: [], lines: 0, dots: 0 });
+  // A slow browser can miss the entire 500 ms glow between CDP calls.
+  const glow = await evaluate<{ lit: number; faded: number }>(`(async()=>{
+    const m=await import(window.spaceTestModule);
+    let now=performance.now();
+    m.setSpaceClock(()=>now);
+    try {
+      m.renderActivity({window_ms:100,cpu:[{process_id:{pid:424242,start_time_ticks:7},runtime_ns:40000000,switches:2,running_threads:1,cpus:[3]}],ipc:[],status:{cpu:{state:'observing'}}});
+      await new Promise(requestAnimationFrame);
+      const lit=m.cpuGlowVisual('424242:7').g;
+      now+=550;
+      await new Promise(requestAnimationFrame);
+      return {lit,faded:m.cpuGlowVisual('424242:7').g};
+    } finally {
+      m.setSpaceClock();
+    }
+  })()`);
+  assert.ok(glow.lit > 0, "CPU activity lights the base");
+  assert.ok(glow.faded < 0.01, "CPU afterglow ends");
   await evaluate(
     "import(window.spaceTestModule).then(m=>m.selectProcess('424242:7'))",
   );
@@ -673,13 +647,6 @@ try {
     ),
     false,
     "stale identity is ignored",
-  );
-  await delay(550);
-  assert.ok(
-    (await evaluate<number>(
-      "import(window.spaceTestModule).then(m=>m.cpuGlowVisual('424242:7').g)",
-    )) < 0.01,
-    "CPU afterglow ends",
   );
   const stableChecks = await evaluate<Record<string, boolean>>(`(async()=>{
     const m=await import(window.spaceTestModule), model=await import(window.spaceTestModule);
@@ -752,11 +719,6 @@ try {
   for (const [check, passed] of Object.entries(familyChecks))
     assert.equal(passed, true, check);
   await delay(150);
-  const familyPng = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space-family.png"),
-    Buffer.from(familyPng.data, "base64"),
-  );
   await evaluate(`(async()=>{
     const m=await import(window.spaceTestModule);
     document.getElementById('reset').click();
@@ -907,11 +869,6 @@ try {
   );
   await evaluate("document.getElementById('reset').click()");
   await delay(800);
-  const png = await cdp("Page.captureScreenshot", { format: "png" });
-  await writeFile(
-    repositoryPath("target/browser-space.png"),
-    Buffer.from(png.data, "base64"),
-  );
   await evaluate(`(async()=>{
     const {renderSystemSnapshot,renderActivity,fitScene}=await import(window.spaceTestModule);
     const nodes=Array.from({length:1000},(_,i)=>({identity:{pid:100000+i,start_time_ticks:1},name:'load-'+i,uid:99999,username:'fixture',maps_epoch:1,maps:Array.from({length:16},(_,j)=>({start:'0x'+(4096+j*8192).toString(16),end:'0x'+(8192+j*8192).toString(16),readable:true,private:true,writable:true,executable:false,pathname:j===0?'[heap]':null}))}));
@@ -1049,13 +1006,5 @@ try {
     "Space browser checks passed: WebGL, snapshot, minimal tools, connection details/states/links, CPU base glow/fade, stale identity, process selection, independent graph selection, mobile, SSE connection lifecycle.",
   );
 } finally {
-  socket?.close();
-  for (const child of children.reverse())
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGTERM");
-  await delay(300);
-  for (const child of children)
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  await rm(profile, { recursive: true, force: true }).catch(() => {});
+  await browser.close();
 }

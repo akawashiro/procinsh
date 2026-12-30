@@ -66,8 +66,6 @@ enum SocketProtocolJson {
     Unix {
         socket_type: SocketType,
     },
-    /// Linux domain, socket type and protocol numbers outside TCP/UDP/UNIX.
-    /// A missing socket type means that only a procfs table supplied metadata.
     Other {
         family: u32,
         socket_type: Option<SocketType>,
@@ -86,10 +84,6 @@ impl<'de> serde::Deserialize<'de> for crate::ipc::model::socket_types::SocketPro
     }
 }
 
-/// Independently observed listener/peer availability, not a transport state.
-///
-/// A peer includes an unnamed UNIX endpoint or a Netlink default destination;
-/// it does not identify a process. Unknown observations must remain visible.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::model::socket_types::SocketConnectionStatus")]

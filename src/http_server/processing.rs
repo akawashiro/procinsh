@@ -5,6 +5,7 @@
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
 //! | [`ObservationProcessor`] | `pub(super)` | `struct ObservationProcessor` |
+//! | [`create_observation_processor`] | `pub(super)` | `fn create_observation_processor(debuginfod: bool) -> `[`ObservationProcessor`] |
 //! | [`close_observation_processor`] | `pub(super)` | `fn close_observation_processor(state: &mut `[`ObservationProcessor`]`, session: u64)` |
 //! | [`process_observation_processor`] | `pub(super)` | `async fn process_observation_processor( state: &mut `[`ObservationProcessor`]`, client: &`[`MonitorClient`]`, session: `[`Option`]`<u64>, response: &mut `[`MonitorResponse`]`, ) -> `[`Result`]`<()>` |
 //!
@@ -17,7 +18,10 @@ use crate::{
     http_server::{
         analysis::snapshot::{
             registers::classify_sample_registers,
-            symbol::{ElfCache, elf_address, instruction_address, resolve_frame},
+            symbol::{
+                DebugFileCache, ElfCache, create_debug_file_cache, elf_address,
+                instruction_address, resolve_cached_frame,
+            },
             unwind::StackUnwinder,
         },
         protocol::{MonitorEvent, MonitorResponse},
@@ -54,10 +58,18 @@ pub(super) struct ObservationProcessor {
     known: HashMap<i32, ProcessId>,
     discovery: HashMap<ProcessId, (u64, u64)>,
     symbols: ElfCache,
+    debug_files: DebugFileCache,
     loaded: HashSet<(ProcessId, u64, u64, u64)>,
     unwinders: HashMap<ProcessId, StackUnwinder>,
     reverse_dns: OnceLock<ReverseDnsResolver>,
 }
+pub(super) fn create_observation_processor(debuginfod: bool) -> ObservationProcessor {
+    ObservationProcessor {
+        debug_files: create_debug_file_cache(debuginfod),
+        ..Default::default()
+    }
+}
+
 pub(super) fn close_observation_processor(state: &mut ObservationProcessor, session: u64) {
     let processes: Vec<_> = state
         .histories
@@ -464,7 +476,8 @@ pub(super) async fn process_observation_processor(
                 .find(|map| memory_map_contains(map, address) && map.inode != 0)
                 .and_then(|map| {
                     let elf = lookup_elf_symbols(&state.symbols, map)?;
-                    resolve_frame(
+                    resolve_cached_frame(
+                        &mut state.debug_files,
                         elf_address(address, map, &elf, unsafe {
                             libc::sysconf(libc::_SC_PAGESIZE) as u64
                         })?,

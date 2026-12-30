@@ -2,9 +2,7 @@
 //!
 //! # Interface
 //!
-//! | Definition | Visibility | Kind / signature |
-//! | --- | --- | --- |
-//! | [`build_hardware_paths`] | `pub(super)` | `fn build_hardware_paths(nodes: &[`[`PciNode`]`], numa_nodes: usize) -> `[`Vec`]`<`[`HardwarePath`]`>` |
+//! - [`build_hardware_paths`] (`pub(super)`) `fn build_hardware_paths(nodes: &[`[`PciNode`]`], numa_nodes: usize) -> `[`Vec`]`<`[`HardwarePath`]`>`
 
 use crate::ipc::hardware::{HardwarePath, PathClass};
 use std::collections::HashMap;
@@ -19,15 +17,10 @@ use {
 #[serde(remote = "crate::ipc::hardware::PathClass")]
 #[serde(rename_all = "snake_case")]
 enum PathClassJson {
-    /// At most one PCIe switch (or functions of one device).
     Pix,
-    /// Several PCIe switches without the host bridge.
     Pxb,
-    /// Through the host bridge of one root complex.
     Phb,
-    /// Between host bridges of one NUMA node.
     Node,
-    /// Between NUMA nodes.
     Sys,
 }
 impl serde::Serialize for crate::ipc::hardware::PathClass {
@@ -50,9 +43,7 @@ struct HardwarePathJson {
     a: String,
     b: String,
     class: PathClass,
-    /// Nodes between the ends, in order from `a` to `b`.
     via: Vec<String>,
-    /// The slowest negotiated link on the path; null when no link speed is known.
     bottleneck: Option<PcieLink>,
 }
 impl serde::Serialize for crate::ipc::hardware::HardwarePath {

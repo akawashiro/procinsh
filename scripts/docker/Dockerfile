@@ -16,13 +16,17 @@ RUN set -eu; ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
          if [ "$(. /etc/os-release; echo "$VERSION_ID")" != 24.04 ]; then \
            apt-get install -y --no-install-recommends bpftool; \
          else \
-           apt-get install -y --no-install-recommends linux-tools-generic; \
+           apt-get install -y --no-install-recommends linux-tools-generic || { \
+             apt-get update -o APT::Update::Error-Mode=any && \
+             apt-get install -y --no-install-recommends linux-tools-generic; \
+           } || exit 1; \
            ln -sf /usr/lib/linux-tools/*/bpftool /usr/local/bin/bpftool; \
          fi; \
        else \
          dnf install -y ca-certificates curl git tar gzip gcc gcc-c++ make clang llvm \
            pkgconf-pkg-config elfutils-libelf-devel zlib-devel libcap python3 python3-pip bpftool graphviz; \
        fi \
+    && bpftool version \
     && bash /usr/local/bin/install-procinsh-chromium \
     && if command -v apt-get >/dev/null; then rm -rf /var/lib/apt/lists/*; else dnf clean all; fi
 COPY rust-toolchain.toml /opt/toolchain/rust-toolchain.toml

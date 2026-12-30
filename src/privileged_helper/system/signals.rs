@@ -7,14 +7,13 @@
 //! | [`SignalCollector`] | `pub(super)` | `struct SignalCollector` |
 //! | [`create_signal_collector`] | `pub(super)` | `fn create_signal_collector() -> `[`Result`]`<`[`SignalCollector`]`>` |
 //! | [`poll_signal_collector`] | `pub(super)` | `fn poll_signal_collector(state: &`[`SignalCollector`]`) -> `[`Result`]`<()>` |
-//! | [`drain_signal_collector`] | `pub(super)` | `fn drain_signal_collector( state: &`[`SignalCollector`]`, _snapshot: &`[`SystemSnapshot`]`, ) -> `[`Vec`]`<`[`SignalSample`]`>` |
+//! | [`drain_signal_collector`] | `pub(super)` | `fn drain_signal_collector(state: &`[`SignalCollector`]`) -> `[`Vec`]`<`[`SignalSample`]`>` |
 //! | [`lost_signal_collector`] | `pub(super)` | `fn lost_signal_collector(state: &`[`SignalCollector`]`) -> u64` |
 //!
 //! Drained observations use [`SignalSample`]; main matches them against captured process identities.
 
-use crate::ipc::model::system::SystemSnapshot;
 use anyhow::{Context, Result};
-use libbpf_rs::{MapCore, MapFlags, ObjectBuilder, RingBufferBuilder};
+use libbpf_rs::{MapCore, ObjectBuilder, RingBufferBuilder};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -73,30 +72,15 @@ pub(super) fn create_signal_collector() -> Result<SignalCollector> {
 }
 
 pub(super) fn poll_signal_collector(state: &SignalCollector) -> Result<()> {
-    let consumed = state.ring.consume_raw_n(8192);
-    if consumed < 0 {
-        return Err(std::io::Error::from_raw_os_error(-consumed).into());
-    }
-    Ok(())
+    super::poll_event_ring(&state.ring)
 }
 
-pub(super) fn drain_signal_collector(
-    state: &SignalCollector,
-    _snapshot: &SystemSnapshot,
-) -> Vec<SignalSample> {
+pub(super) fn drain_signal_collector(state: &SignalCollector) -> Vec<SignalSample> {
     state.queue.lock().unwrap().drain(..).collect()
 }
 
 pub(super) fn lost_signal_collector(state: &SignalCollector) -> u64 {
-    state
-        .obj
-        .maps()
-        .find(|m| m.name() == "lost")
-        .and_then(|m| m.lookup(&0u32.to_ne_bytes(), MapFlags::ANY).ok().flatten())
-        .and_then(|v| v.try_into().ok())
-        .map(u64::from_ne_bytes)
-        .unwrap_or(0)
-        .saturating_add(state.drops.load(Ordering::Relaxed))
+    super::lost_bpf_events(&state.obj).saturating_add(state.drops.load(Ordering::Relaxed))
 }
 
 fn decode_signal(bytes: &[u8]) -> Option<SignalSample> {

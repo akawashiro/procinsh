@@ -1,29 +1,24 @@
-//! Read bounded target-process memory and manage the acquisition privacy flag.
+//! Read bounded target-process memory.
 //!
 //! # Interface
 //!
 //! | Definition | Visibility | Kind / signature |
 //! | --- | --- | --- |
-//! | [`enable_privacy`] | `pub(in crate::privileged_helper)` | `fn enable_privacy()` |
-//! | [`privacy_enabled`] | `pub(in crate::privileged_helper)` | `fn privacy_enabled() -> bool` |
+//! | [`acquire_instruction_window`] | `pub(in crate::privileged_helper)` | `fn acquire_instruction_window(id: `[`ProcessId`]`, mapping_start: u64, mapping_end: u64, address: u64) -> `[`Result`]`<`[`InstructionWindow`]`>` |
 //! | [`read_process_memory`] | `pub(super)` | `fn read_process_memory(pid: i32, address: u64, length: usize) -> `[`Result`]`<`[`Vec`]`<u8>>` |
+//! | [`read_preceding_instruction_bytes`] | `pub(super)` | `fn read_preceding_instruction_bytes(pid: i32, mapping_start: u64, address: u64) -> `[`Vec`]`<u8>` |
 
-use super::permission_help;
+use super::{
+    maps::read_maps, permission_help, procfs::read_executable_header, validate_process_id,
+};
+use crate::ipc::schema::{
+    DISASSEMBLY_RADIUS, FRAME_CONTEXT_INSTRUCTIONS, InstructionWindow, ProcessId,
+};
+use crate::privileged_helper::privacy::privacy_enabled;
 use anyhow::{Result, bail, ensure};
-use std::sync::atomic::{AtomicBool, Ordering};
 
+const WINDOW_SIZE: u64 = 15 * (DISASSEMBLY_RADIUS as u64 + 1);
 const MAX_READ: usize = 65536;
-
-/// Set once at startup by `--privacy`: no process memory or environment is read.
-static PRIVACY: AtomicBool = AtomicBool::new(false);
-
-pub(in crate::privileged_helper) fn enable_privacy() {
-    PRIVACY.store(true, Ordering::Relaxed);
-}
-
-pub(in crate::privileged_helper) fn privacy_enabled() -> bool {
-    PRIVACY.load(Ordering::Relaxed)
-}
 
 /// Read memory through a kernel task ID, including a non-leader thread TID.
 /// Callers validate the containing process identity around acquisition.
@@ -61,6 +56,69 @@ pub(super) fn read_process_memory(pid: i32, address: u64, length: usize) -> Resu
     Ok(bytes)
 }
 
+/// A short read lacks the bytes adjacent to the instruction boundary.
+pub(super) fn read_preceding_instruction_bytes(
+    pid: i32,
+    mapping_start: u64,
+    address: u64,
+) -> Vec<u8> {
+    // The longest supported instruction is 15 bytes on x86-64.
+    let length = (address - mapping_start).min(15 * FRAME_CONTEXT_INSTRUCTIONS as u64);
+    if length > 0
+        && let Ok(bytes) = read_process_memory(pid, address - length, length as usize)
+        && bytes.len() == length as usize
+    {
+        return bytes;
+    }
+    Vec::new()
+}
+
+/// Read a window within the expected live mapping without stopping the target.
+/// Compare the mapping on both sides of acquisition before releasing bytes.
+pub(in crate::privileged_helper) fn acquire_instruction_window(
+    id: ProcessId,
+    mapping_start: u64,
+    mapping_end: u64,
+    address: u64,
+) -> Result<InstructionWindow> {
+    ensure!(
+        !privacy_enabled(),
+        "Process memory is unavailable in privacy mode."
+    );
+    ensure!(
+        (mapping_start..mapping_end).contains(&address),
+        "Address is outside the requested mapping."
+    );
+    validate_process_id(id)?;
+    let map = read_maps(id)?
+        .into_iter()
+        .find(|map| map.start == mapping_start && map.end == mapping_end)
+        .ok_or_else(|| anyhow::anyhow!("Memory mapping changed."))?;
+    ensure!(map.readable, "Memory mapping is not readable.");
+    ensure!(map.executable, "Memory mapping is not executable.");
+    let requested_length = (map.end - address).min(WINDOW_SIZE) as u16;
+    let executable_header = read_executable_header(id);
+    let bytes = read_process_memory(id.pid, address, usize::from(requested_length));
+    let preceding_bytes = if executable_header.is_some() && bytes.is_ok() {
+        read_preceding_instruction_bytes(id.pid, map.start, address)
+    } else {
+        Vec::new()
+    };
+    let current_maps = read_maps(id);
+    validate_process_id(id)?;
+    ensure!(current_maps?.contains(&map), "Memory mapping changed.");
+    let bytes = bytes?;
+    ensure!(!bytes.is_empty(), "No process memory could be read.");
+    Ok(InstructionWindow {
+        process_id: id,
+        address,
+        requested_length,
+        executable_header,
+        preceding_bytes,
+        bytes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +133,29 @@ mod tests {
         );
         assert!(read_process_memory(pid, 0, MAX_READ + 1).is_err());
         assert!(read_process_memory(pid, u64::MAX, 16).is_err());
+    }
+
+    #[test]
+    fn instruction_window_stays_inside_executable_mapping() {
+        let id =
+            crate::privileged_helper::process::read_process_id(std::process::id() as i32).unwrap();
+        let maps = read_maps(id).unwrap();
+        let code = maps
+            .iter()
+            .find(|map| map.readable && map.executable)
+            .unwrap();
+        let window = |offset| {
+            acquire_instruction_window(id, code.start, code.end, code.start + offset).unwrap()
+        };
+        let first = window(0);
+        assert!(first.preceding_bytes.is_empty());
+        let selected = window(12);
+        assert_eq!(selected.preceding_bytes, first.bytes[..12]);
+        assert_eq!(window(512).preceding_bytes.len(), 120);
+        let data = maps
+            .iter()
+            .find(|map| map.readable && !map.executable)
+            .unwrap();
+        assert!(acquire_instruction_window(id, data.start, data.end, data.start + 12).is_err());
     }
 }

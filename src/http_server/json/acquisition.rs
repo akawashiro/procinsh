@@ -3,20 +3,67 @@
 //! # Interface
 //!
 //! No named types or functions are exported.
-//!
-//! Serde implementations for IPC acquisition types; no named types or functions are exported.
 
 use crate::ipc::acquisition::*;
 
-fn serialize_architecture<S: serde::Serializer>(
-    header: &Option<[u8; 20]>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    use crate::http_server::analysis::snapshot::architecture::architecture_from_elf_header;
-
-    let architecture = header.as_ref().and_then(architecture_from_elf_header);
-    serde::Serialize::serialize(&architecture, serializer)
+impl serde::Serialize for MemorySample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("MemorySample", 5)?;
+        let kind = match self.kind {
+            MemorySampleKind::Pc => "pc",
+            MemorySampleKind::Load => "load",
+            MemorySampleKind::Store => "store",
+        };
+        s.serialize_field("tid", &self.tid)?;
+        s.serialize_field("page", &format!("{:#x}", self.page))?;
+        s.serialize_field("kind", kind)?;
+        s.serialize_field("count", &self.count)?;
+        s.serialize_field("observed_at", &self.observed_at)?;
+        s.end()
+    }
 }
+
+impl serde::Serialize for MemoryActivity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("MemoryActivity", 5)?;
+        s.serialize_field("samples", &self.samples)?;
+        s.serialize_field("threads", &self.threads)?;
+        s.serialize_field("load_threads", &self.load_threads)?;
+        s.serialize_field("store_threads", &self.store_threads)?;
+        s.serialize_field("lost", &self.lost)?;
+        s.end()
+    }
+}
+
+impl serde::Serialize for PageFaultSample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("PageFaultSample", 5)?;
+        s.serialize_field("tid", &self.tid)?;
+        s.serialize_field("page", &format!("{:#x}", self.page))?;
+        s.serialize_field("major", &self.major)?;
+        s.serialize_field("count", &self.count)?;
+        s.serialize_field("observed_at", &self.observed_at)?;
+        s.end()
+    }
+}
+impl serde::Serialize for PageFaultBatch {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("PageFaultBatch", 3)?;
+        s.serialize_field("pages", &self.pages)?;
+        s.serialize_field("lost", &self.lost)?;
+        s.serialize_field("unavailable_threads", &self.unavailable_threads)?;
+        s.end()
+    }
+}
+
+use crate::http_server::{
+    analysis::snapshot::architecture::{Architecture, architecture_from_elf_header},
+    disasm::{SampledDisassembly, decode_sample},
+};
 
 use crate::ipc::{
     activity::{CpuActivity, FileActivity, IpcActivity, RawActivity, SignalEvent},
@@ -28,7 +75,7 @@ use crate::ipc::{
     schema::ProcessId,
     stack::StackFrame,
 };
-use std::sync::Arc;
+
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::acquisition::ProcessSummary")]
@@ -44,7 +91,6 @@ struct ProcessSummaryJson {
     euid: Option<u32>,
     effective_username: Option<String>,
     state: String,
-    /// Unix milliseconds derived from boot time and process start ticks; absent if unavailable.
     started_at: Option<u64>,
     cpu_percent: Option<f64>,
     rss_bytes: u64,
@@ -89,49 +135,54 @@ impl serde::Serialize for crate::ipc::acquisition::MemoryMaps {
 }
 
 #[derive(serde::Serialize)]
-#[allow(dead_code)]
-#[serde(remote = "crate::ipc::acquisition::InstructionBytes")]
-struct InstructionBytesJson {
-    #[serde(serialize_with = "crate::http_server::model::memory::hex")]
-    address: u64,
-    bytes: Vec<u8>,
-    error: Option<String>,
-}
-impl serde::Serialize for crate::ipc::acquisition::InstructionBytes {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        InstructionBytesJson::serialize(self, s)
-    }
-}
-
-#[derive(serde::Serialize)]
-#[allow(dead_code)]
-#[serde(remote = "crate::ipc::acquisition::LiveSample")]
-struct LiveSampleJson {
+struct LiveSampleJson<'a> {
     tid: i32,
-    #[serde(rename = "architecture", serialize_with = "serialize_architecture")]
-    executable_header: Option<[u8; 20]>,
+    architecture: Option<Architecture>,
     sampled_at: Option<u64>,
     sample_time_ns: Option<u64>,
-    #[cfg(test)]
-    #[serde(skip)]
-    sample_source: Option<SampleSource>,
     sample_age_ms: Option<u64>,
     cpu: Option<u32>,
     lost_samples: u64,
-    registers: Vec<Register>,
-    raw_registers: Option<RegisterSet>,
-    stack_bytes: Vec<u8>,
+    registers: &'a [Register],
+    raw_registers: &'a Option<RegisterSet>,
+    stack_bytes: &'a [u8],
     map_epoch: Option<u64>,
-    #[serde(skip)]
-    context: Option<Arc<MappingSnapshot>>,
-    call_stack: Vec<StackFrame>,
-    disassembly: Option<InstructionBytes>,
-    unwind_stop: String,
-    error: Option<String>,
+    call_stack: &'a [StackFrame],
+    disassembly: Option<SampledDisassembly<'a>>,
+    unwind_stop: &'a str,
+    error: Option<&'a str>,
 }
-impl serde::Serialize for crate::ipc::acquisition::LiveSample {
+
+impl serde::Serialize for LiveSample {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        LiveSampleJson::serialize(self, s)
+        let architecture = self
+            .executable_header
+            .as_ref()
+            .and_then(architecture_from_elf_header);
+        let disassembly = self
+            .disassembly
+            .as_ref()
+            .map(|code| decode_sample(code, architecture))
+            .transpose()
+            .map_err(serde::ser::Error::custom)?;
+        LiveSampleJson {
+            tid: self.tid,
+            architecture,
+            sampled_at: self.sampled_at,
+            sample_time_ns: self.sample_time_ns,
+            sample_age_ms: self.sample_age_ms,
+            cpu: self.cpu,
+            lost_samples: self.lost_samples,
+            registers: &self.registers,
+            raw_registers: &self.raw_registers,
+            stack_bytes: &self.stack_bytes,
+            map_epoch: self.map_epoch,
+            call_stack: &self.call_stack,
+            disassembly,
+            unwind_stop: &self.unwind_stop,
+            error: self.error.as_deref(),
+        }
+        .serialize(s)
     }
 }
 
@@ -149,6 +200,7 @@ struct ProcessDetailSnapshotJson {
     rollup: Option<MemoryRollup>,
     live_samples: Vec<LiveSample>,
     mapping_snapshots: Vec<MappingSnapshot>,
+    page_faults: PageFaultBatch,
     sampling_error: Option<String>,
 }
 impl serde::Serialize for crate::ipc::acquisition::ProcessDetailSnapshot {
@@ -180,7 +232,6 @@ impl serde::Serialize for crate::ipc::acquisition::SystemActivity {
 #[derive(serde::Serialize)]
 #[allow(dead_code)]
 #[serde(remote = "crate::ipc::acquisition::SystemMonitorStatus")]
-/// State and collection health of the system monitoring sensors.
 struct SystemMonitorStatusJson {
     active: bool,
     ipc: SensorState,
