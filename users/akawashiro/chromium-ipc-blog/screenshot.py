@@ -234,7 +234,7 @@ with sync_playwright() as api:
     if not chromium:
         raise RuntimeError("Install Chromium on the host")
     browser = api.chromium.launch(executable_path=chromium)
-    page = browser.new_page(viewport={"width": 1200, "height": 720})
+    page = browser.new_page(device_scale_factor=1.5, viewport={"width": 1200, "height": 720})
     page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
     page.set_input_files("input[type=file]", run / "space.json")

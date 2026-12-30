@@ -414,7 +414,7 @@ Space の録画はホストの `work/run/space.json` に、再生状態の記録
 
 ### Space のリプレイから静止画と GIF を撮る
 
-記事の静止画と GIF は、[ProcInSh の 73dd71e0](https://github.com/akawashiro/procinsh/commit/73dd71e05795455a0b8ca685c7dcceeac1380ad4) で同じ録画を再生して撮影しました。
+[ProcInSh の 73dd71e0](https://github.com/akawashiro/procinsh/commit/73dd71e05795455a0b8ca685c7dcceeac1380ad4) で同じ録画を再生し、静止画と GIF を 1,800 × 1,080 ピクセルで撮影しました。
 
 `screenshot.py` は `state.json` の再生位置とフレーム数が両方とも増えたことを確認し、その直後に Audio Service と直接つながっていた Renderer を選びます。
 対象が一つに絞れない場合は撮影を停止します。
@@ -675,7 +675,7 @@ with sync_playwright() as api:
     if not chromium:
         raise RuntimeError("Install Chromium on the host")
     browser = api.chromium.launch(executable_path=chromium)
-    page = browser.new_page(viewport={"width": 1200, "height": 720})
+    page = browser.new_page(device_scale_factor=1.5, viewport={"width": 1200, "height": 720})
     page.clock.install()
     page.goto("http://127.0.0.1:9426/replay/space/")
     page.set_input_files("input[type=file]", run / "space.json")
