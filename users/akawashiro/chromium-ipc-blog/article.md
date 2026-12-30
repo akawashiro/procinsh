@@ -45,7 +45,6 @@ Chromium が起動してから、検索欄に `17592` と入力して Enter を�
 再生ボタンのクリックに応じて、ページの JavaScript を実行するのも Renderer です。
 
 まだ空白のタブしか開いていないのに、同じ引数を持つプロセスがすでに 5 個ありました。
-
 このうち、動画の再生中に音声を扱うプロセスと直接つながっていた Renderer は PID 17592 だけでした。
 ここからはこのプロセスを追いかけてみます。
 
@@ -62,9 +61,7 @@ Space の録画を調べると、このプロセスの UDP ソケットの通信
 [^google-ip]: [ARIN の登録情報](https://rdap.arin.net/registry/ip/142.251.154.4)によると、`142.251.154.4` を含むアドレス範囲 `142.250.0.0/15` は Google LLC に割り当てられています。
 
 では、PID 17592 の Renderer はどうなったでしょうか。
-
-先程の画面では線が重なっていて通信相手を見分けるのが大変です。
-そこで、親プロセスが上、子プロセスが下に来るように、真上から見てみます。
+先程の画面では線が重なっていて通信相手を見分けるのが大変なので、親プロセスが上、子プロセスが下に来るように、真上から見てみます。
 YouTube を開く少し前まで巻き戻して、半分の速さで再生します。
 
 ![Space で chrome に絞り込み、下の Renderer と左上の Network Service を結ぶ線を選択した様子](connections.gif)
@@ -94,14 +91,22 @@ Mojoification とはこれも想像になりますが、Chromium の各機能を
 AI の台頭に伴ってこんなふうに人間の息遣いを感じるようなことはなくなっていくのかもしれません。
 
 Renderer と右隣の柱の間にも白い粒が見えます。
-こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある Storage Service（PID 17525）です。
-[Storage Service](https://chromium.googlesource.com/chromium/src/+/main/components/services/storage?autodive=0%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F/) もあまり情報がないのですが、録画から推測するにログなどをストレージに書き込んでいるように思われます。
+こちらの通信相手は、起動引数に `--utility-sub-type=storage.mojom.StorageService` とある [Storage Service](https://chromium.googlesource.com/chromium/src/+/main/components/services/storage/)（PID 17525）です。
+
+Storage Service はどのファイルに書き込んでいるのでしょうか。
+録画を 12.8 秒のところまで進めて、Space の検索欄に `17525` と入力してみます。
+
+![Storage Service（PID 17525）から二つの 000003.log に白い粒が流れ、赤丸で囲んだ右側のファイルに WRITE 848 bytes と表示された様子](storage.png)
+
+柱の下に `000003.log` という同じ名前のファイルが二つ見えます。
+赤丸で囲んだ右側のファイルにマウスを重ねると、パスの末尾に `Default/Local Storage/leveldb/000003.log` とあります。
+その下に `PID 17525 · READ 0 bytes · WRITE 848 bytes` とあるので、Storage Service がこのファイルに 848 バイト書き込んだことがわかります。
 
 ### 再生ボタンを押す前に Audio Service が現れる
 
 ![約 7.4 秒後、Audio Service を選択した様子](audio.png)
 
-録画を約 7.4 秒のところで止めると、起動引数に `--utility-sub-type=audio.mojom.AudioService` とあるプロセス（PID 17700）が見えます。
+録画を約 7.4 秒のところまで巻き戻すと、起動引数に `--utility-sub-type=audio.mojom.AudioService` とあるプロセス（PID 17700）が見えます。
 音声を扱う [Audio Service](https://chromium.googlesource.com/chromium/src/+/HEAD/services/audio/) です。
 [https://docs.google.com/document/d/1s_Fd1WRDdpb5n6C2MSJjeC3fis6hULZwfKMeDd4K5tI/edit?tab=t.0](https://docs.google.com/document/d/1s_Fd1WRDdpb5n6C2MSJjeC3fis6hULZwfKMeDd4K5tI/edit?tab=t.0) に例によって古そうなデザインドキュメントがあります。
 ChromeOS と Linux が分けて書かれているのがちょっと興味深いですね。
@@ -126,7 +131,7 @@ Renderer プロセスが GPU プロセスにデータを送り描画されてい
 
 Chromium がどのように仕事をプロセスに分割するかを YouTube の動画を再生する例を通じて見ました。
 ソフトウェアアーキテクチャが興味深いのはもちろんですが、Chromium が 10年以上続く老舗のソフトウェアであることからソフトウェアアーキオロジーとしても興味深いものがありました。
-ついでに、[https://github.com/akawashiro/procinsh](https://github.com/akawashiro/procinsh) をスターしておいてください。
+あと、[https://github.com/akawashiro/procinsh](https://github.com/akawashiro/procinsh) をスターしてください。
 
 ## 付録：実験環境と録画方法
 
@@ -427,6 +432,9 @@ Space の録画はホストの `work/run/space.json` に、再生状態の記録
 GIF を作るときは Space を 0.5 倍速で再生しながら画面全体を毎秒 10 枚撮影し、ffmpeg でつなぎます。
 録画ごとに柱の配置や FD が変わるので、別の録画では撮影時刻や視点、線を探す範囲と FD を調整してください。
 該当する線が見つからないときは、Renderer を選択した画面を撮影します。
+
+`storage.png` は別途、検索欄に Storage Service の PID を入れたまま、ファイルにマウスを重ねて撮影しました。
+ファイル名を強調するために赤丸を加えています。
 
 <details>
 <summary>screenshot.py を表示する</summary>
