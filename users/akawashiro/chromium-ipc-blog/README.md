@@ -12,14 +12,11 @@
 ./create_vm.sh
 ./install.sh
 ./space.sh
-./exec_on_guest.sh 'date +%s%3N'
-date +%s%3N
 ./record.sh
 ```
 
 `install.sh` は apt で Snap 版 Chromium を入れ、公開リポジトリの最新の `main` からゲスト内で ProcInSh をビルドします。
 SSH にはホストの 22426 番、[Space](http://127.0.0.1:9426/space) には 9426 番を使います。
-録画前にホストとゲストの時計が合っていることを確認します。
 
 Space の録画を開始してから Chromium を起動し、空白のタブで 4 秒待って[対象動画](https://www.youtube.com/watch?v=MGt25mv4-2Q)を開きます。
 URL の指定から 6 秒以降に停止中のプレーヤーの再生ボタンを押します。
@@ -52,9 +49,6 @@ Space の検索欄で `chrome` に絞り込み、[YouTube を開いた直後の 
 
 撮影時刻や視点、線を探す範囲と FD は記事の録画に合わせています。
 両端の PID と Renderer 側の FD が一致する線が見つからないときは、Renderer を選択した画面を撮影します。
-
-録画や画像にはコマンドラインや通信先が含まれます。
-共有する前に内容を確認してください。
 
 ## ゲストを削除する
 

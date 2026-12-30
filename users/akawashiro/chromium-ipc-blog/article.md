@@ -133,7 +133,8 @@ Chromium がどのように仕事をプロセスに分割するかを YouTube �
 ソフトウェアアーキテクチャが興味深いのはもちろんですが、Chromium が 10年以上続く老舗のソフトウェアであることからソフトウェアアーキオロジーとしても興味深いものがありました。
 あと、[https://github.com/akawashiro/procinsh](https://github.com/akawashiro/procinsh) をスターしてください。
 
-## 付録：実験環境と録画方法
+<details>
+<summary><strong>付録：実験環境と録画方法</strong></summary>
 
 ### Chromium のプロセスを観察する準備
 
@@ -153,7 +154,7 @@ sudo apt install qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring \
   openssh-client curl python3-venv ffmpeg chromium-browser
 ```
 
-実験ごとに 4 vCPU、メモリ 6 GiB、仮想ディスク 32 GiB の VM を作ります。
+実験ごとに VM を作ります。
 
 ### Ubuntu 26.04 の仮想マシンを起動する
 
@@ -226,7 +227,7 @@ bash create_vm.sh
 
 ### ゲストに ProcInSh と Chromium を入れる
 
-Ubuntu 26.04 で [`chromium-browser`](https://packages.ubuntu.com/resolute/chromium-browser) を apt でインストールすると、Snap 版の Chromium が入ります。
+ゲストに必要なパッケージをインストールします。
 
 ```sh
 #!/bin/bash
@@ -402,11 +403,9 @@ work/env/bin/python -m pip install playwright
 work/env/bin/python record.py
 ```
 
-ホストとゲストの時計が合っていることを確認し、約 100 秒間録画します。
+約 100 秒間録画します。
 
 ```sh
-./exec_on_guest.sh 'date +%s%3N'
-date +%s%3N
 bash record.sh
 ```
 
@@ -696,7 +695,6 @@ work/env/bin/python screenshot.py
 ```
 
 `work/run` に静止画 7 枚と、YouTube を開く前後の `connections.gif`、再生前の `audio-fds.gif`、再生前後の `playback-fds.gif` が保存されます。
-録画や画像にはコマンドラインや通信先が含まれるので、共有する前に内容を確認してください。
 
 ### 実験が終わったら VM を削除する
 
@@ -725,3 +723,5 @@ bash destroy_vm.sh
 
 ゲストを停止してから、`work/chromium-vm` の中の `base.img` 以外を削除します。
 ホストの `work/run` に保存した録画や画像は残ります。
+
+</details>
